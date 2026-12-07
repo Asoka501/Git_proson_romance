@@ -1,0 +1,613 @@
+import React, {useEffect, useRef, useState} from 'react';
+import {getConfig} from './constants';
+
+export interface TouchState {
+  stickX: number;
+  stickY: number;
+  stickActive: boolean;
+  held: Record<string, boolean>;
+  taps: Record<string, number>;
+  usingTouch: boolean;
+}
+
+const isCoarsePointer = () =>
+  typeof window !== 'undefined' &&
+  (window.matchMedia?.('(pointer: coarse)').matches ?? false);
+
+export const createTouchState = (
+  usingTouch = isCoarsePointer(),
+): TouchState => ({
+  stickX: 0,
+  stickY: 0,
+  stickActive: false,
+  held: {},
+  taps: {},
+  usingTouch,
+});
+
+export function shapeStick(
+  x: number,
+  y: number,
+  deadZone = 0.14,
+  expo = 1.5,
+): {x: number; y: number} {
+  const r = Math.hypot(x, y);
+  if (r <= deadZone) return {x: 0, y: 0};
+  const k = Math.pow(Math.min(1, (r - deadZone) / (1 - deadZone)), expo) / r;
+  return {x: x * k, y: y * k};
+}
+
+export function approach(
+  current: number,
+  target: number,
+  rate: number,
+  dt: number,
+): number {
+  return current + (target - current) * (1 - Math.exp(-rate * dt));
+}
+
+export function useTouchMode(
+  touch: React.MutableRefObject<TouchState>,
+): boolean {
+  const [showTouchControls, setShowTouchControls] = useState(isCoarsePointer);
+
+  useEffect(() => {
+    touch.current.usingTouch = isCoarsePointer();
+    let deferredTouch: boolean | null = null;
+    let flushTimer = 0;
+
+    const clearDeferred = () => {
+      deferredTouch = null;
+      if (flushTimer) {
+        window.clearTimeout(flushTimer);
+        flushTimer = 0;
+      }
+    };
+
+    const clearActiveTouches = () => {
+      Object.assign(touch.current, {
+        stickX: 0,
+        stickY: 0,
+        stickActive: false,
+        held: {},
+        taps: {},
+      });
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+      touch.current.usingTouch = isTouch;
+      if (!isTouch) clearActiveTouches();
+      const inModal = (e.target as Element | null)?.closest?.(
+        '[data-playground-modal="true"], [data-overlay-container], dialog, [role="dialog"]',
+      );
+      if (inModal) {
+        if (flushTimer) {
+          window.clearTimeout(flushTimer);
+          flushTimer = 0;
+        }
+        deferredTouch = isTouch;
+        return;
+      }
+      clearDeferred();
+      setShowTouchControls(isTouch);
+    };
+
+    const flushNow = () => {
+      if (deferredTouch === null) return;
+      const next = deferredTouch;
+      clearDeferred();
+      if (!next) clearActiveTouches();
+      setShowTouchControls(next);
+    };
+
+    const scheduleFallbackFlush = () => {
+      if (deferredTouch === null) return;
+      if (flushTimer) window.clearTimeout(flushTimer);
+      flushTimer = window.setTimeout(flushNow, 120);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (
+        e.isComposing ||
+        e.keyCode === 229 ||
+        el?.isContentEditable ||
+        el?.closest?.('input, textarea, select')
+      ) {
+        return;
+      }
+      if (
+        e.key === 'Unidentified' ||
+        e.key.startsWith('AudioVolume') ||
+        e.key.startsWith('Media')
+      ) {
+        return;
+      }
+      clearDeferred();
+      touch.current.usingTouch = false;
+      clearActiveTouches();
+      setShowTouchControls(false);
+    };
+
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('click', flushNow, false);
+    window.addEventListener('pointerup', scheduleFallbackFlush, true);
+    window.addEventListener('pointercancel', scheduleFallbackFlush, true);
+    window.addEventListener('blur', flushNow);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      clearDeferred();
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('click', flushNow, false);
+      window.removeEventListener('pointerup', scheduleFallbackFlush, true);
+      window.removeEventListener('pointercancel', scheduleFallbackFlush, true);
+      window.removeEventListener('blur', flushNow);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [touch]);
+
+  return showTouchControls;
+}
+
+export function useTouchReset(
+  touch: React.MutableRefObject<TouchState>,
+  resetKey?: unknown,
+  showTouchControls?: boolean,
+  isGameMenuOpen?: boolean,
+) {
+  useEffect(() => {
+    touch.current = createTouchState(touch.current.usingTouch);
+  }, [touch, resetKey, isGameMenuOpen]);
+
+  useEffect(() => {
+    if (showTouchControls === false) {
+      touch.current = createTouchState(touch.current.usingTouch);
+    }
+  }, [touch, showTouchControls]);
+
+  useEffect(() => {
+    const reset = () => {
+      touch.current = createTouchState(touch.current.usingTouch);
+    };
+    const onVisibility = () => {
+      if (document.hidden) reset();
+    };
+    window.addEventListener('blur', reset);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', reset);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [touch]);
+}
+
+const showPressed = (el: HTMLElement, pressed: boolean) => {
+  el.style.opacity = pressed ? '0.9' : '';
+};
+
+export function FloatingStick({
+  touch,
+  radius = 58,
+  axis = 'xy',
+  className = '',
+  style,
+}: {
+  touch: React.MutableRefObject<TouchState>;
+  radius?: number;
+  axis?: 'xy' | 'x';
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const pointerId = useRef<number | null>(null);
+  const origin = useRef({x: 0, y: 0});
+  const baseRef = useRef<HTMLDivElement>(null);
+  const knobRef = useRef<HTMLDivElement>(null);
+
+  const centerStick = () => {
+    Object.assign(touch.current, {stickX: 0, stickY: 0, stickActive: false});
+    if (knobRef.current) {
+      knobRef.current.style.transform = 'translate(0px, 0px)';
+    }
+  };
+
+  useEffect(
+    () => () => {
+      Object.assign(touch.current, {stickX: 0, stickY: 0, stickActive: false});
+    },
+    [touch],
+  );
+
+  const release = (e: React.PointerEvent) => {
+    if (e.pointerId !== pointerId.current) return;
+    pointerId.current = null;
+    centerStick();
+    if (baseRef.current) {
+      Object.assign(baseRef.current.style, {left: '50%', top: '50%'});
+    }
+  };
+
+  return (
+    <div
+      aria-label="移動スティック"
+      data-testid="mobile-joystick"
+      className={`absolute touch-none select-none pointer-events-auto ${className}`}
+      style={{WebkitTouchCallout: 'none', ...style}}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        pointerId.current = e.pointerId;
+        if (e.currentTarget.isConnected) {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {}
+        }
+        origin.current = {x: e.clientX, y: e.clientY};
+        const rect = e.currentTarget.getBoundingClientRect();
+        const half = 56;
+        if (baseRef.current) {
+          const cx = Math.max(
+            half,
+            Math.min(Math.max(half, rect.width - half), e.clientX - rect.left),
+          );
+          const cy = Math.max(
+            half,
+            Math.min(Math.max(half, rect.height - half), e.clientY - rect.top),
+          );
+          baseRef.current.style.left = `${cx}px`;
+          baseRef.current.style.top = `${cy}px`;
+        }
+        centerStick();
+        touch.current.stickActive = true;
+      }}
+      onPointerMove={(e) => {
+        if (e.pointerId !== pointerId.current) return;
+        const dx = e.clientX - origin.current.x;
+        const dy = axis === 'x' ? 0 : e.clientY - origin.current.y;
+        const len = Math.hypot(dx, dy);
+        const k = len > radius ? radius / len : 1;
+        touch.current.stickX = (dx * k) / radius;
+        touch.current.stickY = (dy * k) / radius;
+        if (knobRef.current) {
+          knobRef.current.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+        }
+      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}>
+      <div
+        ref={baseRef}
+        className="absolute -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full border-2 border-amber-200/70 bg-slate-900/50 opacity-65 shadow-lg"
+        style={{left: '50%', top: '50%'}}>
+        <div
+          ref={knobRef}
+          className="absolute left-1/2 top-1/2 -ml-6 -mt-6 w-12 h-12 rounded-full bg-amber-300/90 border-2 border-white shadow-md"
+        />
+      </div>
+    </div>
+  );
+}
+
+export function HoldButton({
+  touch,
+  name,
+  className = '',
+  children,
+}: {
+  touch: React.MutableRefObject<TouchState>;
+  name: string;
+  className?: string;
+  children?: React.ReactNode;
+}) {
+  const pointerId = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      touch.current.held[name] = false;
+    },
+    [touch, name],
+  );
+  const release = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerId !== pointerId.current) return;
+    pointerId.current = null;
+    touch.current.held[name] = false;
+    showPressed(e.currentTarget, false);
+  };
+  return (
+    <button
+      type="button"
+      className={`touch-none select-none pointer-events-auto opacity-65 ${className}`}
+      style={{WebkitTouchCallout: 'none'}}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        pointerId.current = e.pointerId;
+        if (e.currentTarget.isConnected) {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {}
+        }
+        touch.current.held[name] = true;
+        touch.current.taps[name] = (touch.current.taps[name] ?? 0) + 1;
+        showPressed(e.currentTarget, true);
+      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}>
+      {children}
+    </button>
+  );
+}
+
+export function TapButton({
+  touch,
+  name,
+  className = '',
+  children,
+}: {
+  touch: React.MutableRefObject<TouchState>;
+  name: string;
+  className?: string;
+  children?: React.ReactNode;
+}) {
+  const unpress = (e: React.PointerEvent<HTMLButtonElement>) =>
+    showPressed(e.currentTarget, false);
+  return (
+    <button
+      type="button"
+      className={`touch-none select-none pointer-events-auto opacity-65 ${className}`}
+      style={{WebkitTouchCallout: 'none'}}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        if (e.currentTarget.isConnected) {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {}
+        }
+        touch.current.taps[name] = (touch.current.taps[name] ?? 0) + 1;
+        showPressed(e.currentTarget, true);
+      }}
+      onPointerUp={unpress}
+      onPointerCancel={unpress}
+      onLostPointerCapture={unpress}>
+      {children}
+    </button>
+  );
+}
+
+import {getText} from './i18n';
+import type {GadgetMode, Lang} from './types';
+
+export function TouchControlsOverlay({
+  touchRef,
+  snacks,
+  roses,
+  bananas,
+  decoys,
+  activeGadget,
+  nearNpc,
+  nearHideSpot,
+  nearBreaker,
+  nearMic,
+  nearSafe,
+  nearDuct,
+  nearCardboardBox,
+  inCardboardBox,
+  nearTunnel,
+  nearEavesdrop,
+  liveSnapReady,
+  isHiding,
+  lang,
+}: {
+  touchRef: React.MutableRefObject<TouchState>;
+  snacks: number;
+  roses: number;
+  bananas: number;
+  decoys: number;
+  activeGadget: GadgetMode;
+  nearNpc: boolean;
+  nearHideSpot: boolean;
+  nearBreaker: boolean;
+  nearMic: boolean;
+  nearSafe: boolean;
+  nearDuct: boolean;
+  nearCardboardBox: boolean;
+  inCardboardBox: boolean;
+  nearTunnel: boolean;
+  nearEavesdrop: boolean;
+  liveSnapReady: boolean;
+  isHiding: boolean;
+  lang: Lang;
+}) {
+  const t = getText(lang);
+  const radius = getConfig('stickRadiusPx');
+  const showSnap = !isHiding && liveSnapReady;
+  const showListen = !showSnap && nearEavesdrop;
+  const showDecoy =
+    !showSnap && !showListen && !isHiding && decoys > 0 && activeGadget === 'decoy';
+  const showRose =
+    !showSnap &&
+    !showListen &&
+    !showDecoy &&
+    !isHiding &&
+    roses > 0 &&
+    (activeGadget === 'rose' || (activeGadget === 'auto' && nearNpc));
+  const showBanana =
+    !showSnap &&
+    !showListen &&
+    !showDecoy &&
+    !showRose &&
+    !isHiding &&
+    bananas > 0 &&
+    (activeGadget === 'banana' || (activeGadget === 'auto' && !nearNpc));
+  const showThrow =
+    !showSnap &&
+    !showListen &&
+    !showDecoy &&
+    !showRose &&
+    !showBanana &&
+    !isHiding &&
+    snacks > 0 &&
+    (activeGadget === 'snack' || (activeGadget === 'auto' && !nearNpc));
+
+  const showBoxToggle = !isHiding && !nearNpc && (inCardboardBox || nearCardboardBox);
+  const showTunnel = !isHiding && !nearNpc && !showBoxToggle && nearTunnel;
+  const showSafe = !isHiding && !nearNpc && !showBoxToggle && !showTunnel && nearSafe;
+  const showBreaker = !isHiding && !nearNpc && !showBoxToggle && !nearSafe && nearBreaker;
+  const showMic =
+    !isHiding && !nearNpc && !showBoxToggle && !nearSafe && !nearBreaker && nearMic;
+  const showDuct =
+    !isHiding &&
+    !nearNpc &&
+    !showBoxToggle &&
+    !nearSafe &&
+    !nearBreaker &&
+    !nearMic &&
+    nearDuct;
+  const showHide =
+    isHiding ||
+    (!nearNpc &&
+      !showBoxToggle &&
+      !nearSafe &&
+      !nearBreaker &&
+      !nearMic &&
+      !nearDuct &&
+      nearHideSpot);
+
+  return (
+    <div className="absolute inset-0 z-30 pointer-events-none select-none">
+      <FloatingStick
+        touch={touchRef}
+        radius={radius}
+        axis="xy"
+        className="left-8 w-[calc(50%-40px)] max-w-[230px] h-[45%] max-h-[195px] min-h-[120px]"
+        style={{bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))'}}
+      />
+      <div
+        className="absolute right-8 flex flex-wrap justify-end items-end gap-3 max-w-[calc(50%-40px)]"
+        style={{bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))'}}>
+        <TapButton
+          touch={touchRef}
+          name="romance"
+          className={`w-16 h-16 sm:w-[72px] sm:h-[72px] min-w-[48px] min-h-[48px] rounded-full border-2 text-white text-[11px] font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0 ${
+            showSnap
+              ? 'border-yellow-200 bg-gradient-to-br from-rose-500 to-amber-500 animate-pulse'
+              : showListen
+                ? 'border-amber-200 bg-fuchsia-600/90 animate-pulse'
+                : showDecoy
+                  ? 'border-sky-200 bg-indigo-600/90'
+                  : showRose
+                    ? 'border-rose-200 bg-rose-600/90'
+                    : showBanana
+                      ? 'border-yellow-100 bg-yellow-500/90 text-stone-950'
+                      : showThrow
+                        ? 'border-yellow-200 bg-yellow-600/85'
+                        : 'border-pink-200 bg-pink-600/80'
+          }`}>
+          <span>
+            {showSnap
+              ? t.touchSnap
+              : showListen
+                ? t.touchListen
+                : showDecoy
+                  ? t.touchDecoy
+                  : showRose
+                    ? t.touchRose
+                    : showBanana
+                      ? t.touchBanana
+                      : showThrow
+                        ? t.touchThrow
+                        : t.touchRomance}
+          </span>
+          {showSnap ? (
+            <span className="text-[9px] text-yellow-100">{t.touchSnapSub}</span>
+          ) : showListen ? (
+            <span className="text-[9px] text-amber-100">{t.touchListenSub}</span>
+          ) : showDecoy ? (
+            <span className="text-[9px] text-sky-100">{t.touchDecoySub}</span>
+          ) : showRose ? (
+            <span className="text-[9px] text-rose-100">{t.touchRoseSub}</span>
+          ) : showBanana ? (
+            <span className="text-[9px] text-stone-900">
+              {t.touchBananaSub}
+            </span>
+          ) : (
+            snacks > 0 && (
+              <span className="text-[10px] text-amber-100">
+                {t.touchSnack(snacks)}
+              </span>
+            )
+          )}
+        </TapButton>
+        <TapButton
+          touch={touchRef}
+          name="ambush"
+          className={`w-16 h-16 sm:w-[72px] sm:h-[72px] min-w-[48px] min-h-[48px] rounded-full border-2 text-white text-[11px] font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0 ${
+            showBoxToggle
+              ? 'border-amber-200 bg-amber-800/90'
+              : showTunnel
+                ? 'border-emerald-200 bg-amber-700/90'
+                : showSafe
+                  ? 'border-yellow-100 bg-amber-500/90 text-stone-950 animate-pulse'
+                  : showBreaker
+                  ? 'border-yellow-200 bg-purple-600/85'
+                  : showMic
+                    ? 'border-cyan-200 bg-pink-600/85'
+                    : showDuct
+                      ? 'border-teal-200 bg-teal-600/85'
+                      : showHide
+                        ? 'border-cyan-200 bg-cyan-600/85'
+                        : 'border-amber-200 bg-amber-600/80'
+          }`}>
+          <span>
+            {isHiding
+              ? t.touchExitHide
+              : showBoxToggle
+                ? inCardboardBox
+                  ? t.touchBoxDrop
+                  : t.touchBoxWear
+                : showTunnel
+                  ? t.touchDig
+                  : showSafe
+                    ? t.touchSafe
+                  : showBreaker
+                    ? t.touchBreaker
+                    : showMic
+                      ? t.touchMic
+                      : showDuct
+                        ? t.touchDuct
+                        : showHide
+                          ? t.touchHide
+                          : t.touchAmbush}
+          </span>
+          <span className="text-[10px] opacity-90">
+            {isHiding
+              ? t.touchExitSub
+              : showBoxToggle
+                ? t.touchBoxSub
+                : showTunnel
+                  ? t.touchDigSub
+                  : showSafe
+                    ? t.touchSafeSub
+                  : showBreaker
+                    ? t.touchBreakerSub
+                    : showMic
+                      ? t.touchMicSub
+                      : showDuct
+                        ? t.touchDuctSub
+                        : showHide
+                          ? t.touchHideSub
+                          : t.touchStealSub}
+          </span>
+        </TapButton>
+        <HoldButton
+          touch={touchRef}
+          name="sneak"
+          className="w-16 h-16 sm:w-20 sm:h-20 min-w-[48px] min-h-[48px] rounded-full border-2 border-sky-200 bg-sky-700/80 text-white text-[11px] font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0">
+          <span>{t.touchSneak}</span>
+          <span className="text-[9px] text-sky-100">{t.touchHold}</span>
+        </HoldButton>
+      </div>
+    </div>
+  );
+}
