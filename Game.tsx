@@ -1199,7 +1199,7 @@ function MealCartVisual({
   showWorldLabels,
   lang,
 }: {
-  cartGroupRef: React.RefObject<THREE.Group>;
+  cartGroupRef: React.RefObject<THREE.Group | null>;
   initialPos: [number, number];
   showWorldLabels: boolean;
   lang: Lang;
@@ -6399,7 +6399,7 @@ export function Game({
       } catch (err) {
         console.error(err);
         setWebGlAvailable(false);
-        return new Promise<never>(() => {});
+        return new Promise<never>(() => {}) as unknown as THREE.WebGLRenderer;
       }
     },
     [],

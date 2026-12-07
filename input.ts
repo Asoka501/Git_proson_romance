@@ -121,7 +121,7 @@ function getPointerNDC(
 }
 
 export function useInput(
-  containerRef: RefObject<HTMLDivElement>,
+  containerRef: RefObject<HTMLDivElement | null>,
   options: {
     enabled?: boolean;
     externalInputRef?: MutableRefObject<InputSnapshot>;

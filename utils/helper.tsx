@@ -64,7 +64,7 @@ function getActiveTvScope(): HTMLElement | null {
 }
 
 export function useOverlayFocusNavigation(
-  containerRef: RefObject<HTMLElement>,
+  containerRef: RefObject<HTMLElement | null>,
   autoFocus = true,
 ): void {
   useEffect(() => {
@@ -158,7 +158,7 @@ export function useOverlayFocusNavigation(
   }, [containerRef, autoFocus]);
 }
 
-export function useModalDialog(dialogRef: RefObject<HTMLDialogElement>): void {
+export function useModalDialog(dialogRef: RefObject<HTMLDialogElement | null>): void {
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
