@@ -14,7 +14,8 @@ export type InputAction =
   | 'romance'
   | 'cycleGadget'
   | 'cycleLetter'
-  | 'cycleCamera';
+  | 'cycleCamera'
+  | 'flashbang';
 
 /** Represents the state of the pointer (mouse/touch). */
 export interface PointerState {
@@ -75,6 +76,9 @@ const ACTION_KEYS: Record<string, InputAction> = {
   c: 'cycleCamera',
   C: 'cycleCamera',
   KeyC: 'cycleCamera',
+  f: 'flashbang',
+  F: 'flashbang',
+  KeyF: 'flashbang',
   Enter: 'confirm',
   Escape: 'cancel',
 };
@@ -94,6 +98,7 @@ function createEmptyActions(): Record<InputAction, boolean> {
     cycleGadget: false,
     cycleLetter: false,
     cycleCamera: false,
+    flashbang: false,
   };
 }
 
@@ -143,18 +148,30 @@ export function useInput(
     >();
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      const action = ACTION_KEYS[event.key] ?? ACTION_KEYS[event.code];
+      const targetEl = event.target as HTMLElement | null;
+      // Only ignore keyboard input when actively typing inside a form field!
+      // Do NOT block event.isComposing globally so Japanese IME users keep full WASD movement.
+      if (
+        targetEl?.isContentEditable ||
+        targetEl?.closest?.('input, textarea, select')
+      ) {
+        return;
+      }
+      const action = ACTION_KEYS[event.code] ?? ACTION_KEYS[event.key];
       if (!action) return;
       if (
+        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Space'].includes(
+          event.code,
+        ) ||
         ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(
           event.key,
         )
       ) {
         const active = document.activeElement;
-        const isUiButton =
+        const isUiInput =
           active instanceof HTMLElement &&
-          active.matches('button:not([disabled]), input, select, textarea');
-        if (!isUiButton) {
+          active.matches('input, select, textarea');
+        if (!isUiInput) {
           event.preventDefault();
         }
       }
@@ -162,7 +179,7 @@ export function useInput(
     };
 
     const handleKeyUp = (event: KeyboardEvent) => {
-      const action = ACTION_KEYS[event.key] ?? ACTION_KEYS[event.code];
+      const action = ACTION_KEYS[event.code] ?? ACTION_KEYS[event.key];
       if (!action) return;
       inputRef.current.actions[action] = false;
     };

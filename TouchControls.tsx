@@ -1,5 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {getConfig} from './constants';
+import {getText} from './i18n';
+import type {GadgetMode, Lang, TouchButtonSize} from './types';
 
 export interface TouchState {
   stickX: number;
@@ -182,20 +184,28 @@ export function useTouchReset(
   }, [touch]);
 }
 
+// Preserves user's chosen touchOpacity while giving crisp tactile visual feedback
 const showPressed = (el: HTMLElement, pressed: boolean) => {
-  el.style.opacity = pressed ? '0.9' : '';
+  el.style.transform = pressed ? 'scale(0.93)' : '';
+  el.style.filter = pressed ? 'brightness(1.25)' : '';
 };
 
 export function FloatingStick({
   touch,
   radius = 58,
   axis = 'xy',
+  fixedStick = false,
+  opacityClass = 'opacity-65',
+  ariaLabel = '移動スティック',
   className = '',
   style,
 }: {
   touch: React.MutableRefObject<TouchState>;
   radius?: number;
   axis?: 'xy' | 'x';
+  fixedStick?: boolean;
+  opacityClass?: string;
+  ariaLabel?: string;
   className?: string;
   style?: React.CSSProperties;
 }) {
@@ -208,6 +218,7 @@ export function FloatingStick({
     Object.assign(touch.current, {stickX: 0, stickY: 0, stickActive: false});
     if (knobRef.current) {
       knobRef.current.style.transform = 'translate(0px, 0px)';
+      knobRef.current.style.filter = '';
     }
   };
 
@@ -229,7 +240,7 @@ export function FloatingStick({
 
   return (
     <div
-      aria-label="移動スティック"
+      aria-label={ariaLabel}
       data-testid="mobile-joystick"
       className={`absolute touch-none select-none pointer-events-auto ${className}`}
       style={{WebkitTouchCallout: 'none', ...style}}
@@ -242,8 +253,25 @@ export function FloatingStick({
             e.currentTarget.setPointerCapture(e.pointerId);
           } catch {}
         }
-        origin.current = {x: e.clientX, y: e.clientY};
         const rect = e.currentTarget.getBoundingClientRect();
+        if (knobRef.current) knobRef.current.style.filter = 'brightness(1.22)';
+        if (fixedStick) {
+          const centerX = rect.left + rect.width * 0.5;
+          const centerY = rect.top + rect.height * 0.5;
+          origin.current = {x: centerX, y: centerY};
+          const dx = e.clientX - centerX;
+          const dy = axis === 'x' ? 0 : e.clientY - centerY;
+          const len = Math.hypot(dx, dy);
+          const k = len > radius ? radius / len : 1;
+          touch.current.stickX = (dx * k) / radius;
+          touch.current.stickY = (dy * k) / radius;
+          touch.current.stickActive = true;
+          if (knobRef.current) {
+            knobRef.current.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+          }
+          return;
+        }
+        origin.current = {x: e.clientX, y: e.clientY};
         const half = 56;
         if (baseRef.current) {
           const cx = Math.max(
@@ -277,11 +305,11 @@ export function FloatingStick({
       onLostPointerCapture={release}>
       <div
         ref={baseRef}
-        className="absolute -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full border-2 border-amber-200/70 bg-slate-900/50 opacity-65 shadow-lg"
+        className={`absolute -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full border-2 border-amber-200/70 bg-slate-900/50 ${opacityClass} shadow-lg`}
         style={{left: '50%', top: '50%'}}>
         <div
           ref={knobRef}
-          className="absolute left-1/2 top-1/2 -ml-6 -mt-6 w-12 h-12 rounded-full bg-amber-300/90 border-2 border-white shadow-md"
+          className="absolute left-1/2 top-1/2 -ml-6 -mt-6 w-12 h-12 rounded-full bg-amber-300/90 border-2 border-white shadow-md transition-[filter]"
         />
       </div>
     </div>
@@ -291,11 +319,13 @@ export function FloatingStick({
 export function HoldButton({
   touch,
   name,
+  opacityClass = 'opacity-65',
   className = '',
   children,
 }: {
   touch: React.MutableRefObject<TouchState>;
   name: string;
+  opacityClass?: string;
   className?: string;
   children?: React.ReactNode;
 }) {
@@ -315,7 +345,7 @@ export function HoldButton({
   return (
     <button
       type="button"
-      className={`touch-none select-none pointer-events-auto opacity-65 ${className}`}
+      className={`touch-none select-none pointer-events-auto transition-transform ${opacityClass} ${className}`}
       style={{WebkitTouchCallout: 'none'}}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
@@ -341,11 +371,13 @@ export function HoldButton({
 export function TapButton({
   touch,
   name,
+  opacityClass = 'opacity-65',
   className = '',
   children,
 }: {
   touch: React.MutableRefObject<TouchState>;
   name: string;
+  opacityClass?: string;
   className?: string;
   children?: React.ReactNode;
 }) {
@@ -354,7 +386,7 @@ export function TapButton({
   return (
     <button
       type="button"
-      className={`touch-none select-none pointer-events-auto opacity-65 ${className}`}
+      className={`touch-none select-none pointer-events-auto transition-transform ${opacityClass} ${className}`}
       style={{WebkitTouchCallout: 'none'}}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
@@ -375,34 +407,219 @@ export function TapButton({
   );
 }
 
-import {getText} from './i18n';
-import type {GadgetMode, Lang} from './types';
+interface ActionBtnStyle {
+  cls: string;
+  label: string;
+  sub: string;
+  subCls: string;
+}
 
-export function TouchControlsOverlay({
-  touchRef,
-  snacks,
-  roses,
-  bananas,
-  decoys,
-  activeGadget,
-  nearNpc,
-  nearHideSpot,
-  nearBreaker,
-  nearMic,
-  nearSafe,
-  nearDuct,
-  nearCardboardBox,
-  inCardboardBox,
-  nearTunnel,
-  nearEavesdrop,
-  liveSnapReady,
-  isHiding,
-  lang,
-}: {
+function resolveRomanceAction(
+  props: {
+    lang: Lang;
+    isHiding: boolean;
+    nearGraffiti: boolean;
+    nearAnimal: boolean;
+    liveSnapReady: boolean;
+    nearEavesdrop: boolean;
+    nearNpc: boolean;
+    activeGadget: GadgetMode;
+    snacks: number;
+    roses: number;
+    bananas: number;
+    waxes: number;
+    smokes: number;
+    firecrackers: number;
+    paperPlanes: number;
+    holos: number;
+    magnets: number;
+    megaphones: number;
+    springBoots: number;
+    cloaks: number;
+    peppers: number;
+    rubberChickens: number;
+    bubbleMachines: number;
+    whoopees: number;
+    confettis: number;
+    discoBalls: number;
+    grapples: number;
+    mirrorShields: number;
+    decoys: number;
+  },
+): ActionBtnStyle {
+  const t = getText(props.lang);
+  const isEn = props.lang === 'en';
+  if (!props.isHiding) {
+    // Matches exact priority order in Game.tsx!
+    if (props.nearGraffiti) {
+      return {
+        cls: 'border-pink-200 bg-gradient-to-br from-fuchsia-500 to-pink-600 animate-pulse',
+        label: isEn ? '🎨ART!' : '🎨激写!',
+        sub: '+10★',
+        subCls: 'text-pink-100',
+      };
+    }
+    if (props.nearAnimal) {
+      return {
+        cls: 'border-amber-200 bg-gradient-to-br from-pink-500 to-rose-500 animate-pulse',
+        label: isEn ? '🐾PET!' : '🐾なでる!',
+        sub: isEn ? 'ASSIST' : '相棒',
+        subCls: 'text-amber-100',
+      };
+    }
+    if (props.liveSnapReady) {
+      return {
+        cls: 'border-yellow-200 bg-gradient-to-br from-rose-500 to-amber-500 animate-pulse',
+        label: t.touchSnap,
+        sub: t.touchSnapSub,
+        subCls: 'text-yellow-100',
+      };
+    }
+    if (props.nearEavesdrop) {
+      return {
+        cls: 'border-amber-200 bg-fuchsia-600/90 animate-pulse',
+        label: t.touchListen,
+        sub: t.touchListenSub,
+        subCls: 'text-amber-100',
+      };
+    }
+
+    const gadgetMap: Record<Exclude<GadgetMode, 'auto'>, {count: number; style: ActionBtnStyle}> = {
+      whoopee_cushion: {count: props.whoopees, style: {cls: 'border-pink-100 bg-gradient-to-br from-rose-400 to-pink-600', label: t.touchWhoopee, sub: t.touchWhoopeeSub, subCls: 'text-pink-100'}},
+      confetti_cannon: {count: props.confettis, style: {cls: 'border-yellow-100 bg-gradient-to-br from-amber-400 via-pink-500 to-cyan-400 text-stone-950', label: t.touchConfetti, sub: t.touchConfettiSub, subCls: 'text-stone-900'}},
+      disco_ball: {count: props.discoBalls, style: {cls: 'border-fuchsia-100 bg-gradient-to-br from-purple-500 to-pink-500', label: t.touchDisco, sub: t.touchDiscoSub, subCls: 'text-fuchsia-100'}},
+      grapple_hook: {count: props.grapples, style: {cls: 'border-cyan-100 bg-gradient-to-br from-sky-500 to-indigo-600', label: t.touchGrapple, sub: t.touchGrappleSub, subCls: 'text-cyan-100'}},
+      mirror_shield: {count: props.mirrorShields, style: {cls: 'border-yellow-100 bg-gradient-to-br from-yellow-300 to-amber-500 text-stone-950', label: t.touchMirror, sub: t.touchMirrorSub, subCls: 'text-stone-900'}},
+      rubber_chicken: {count: props.rubberChickens, style: {cls: 'border-yellow-100 bg-gradient-to-br from-amber-400 to-orange-500 text-stone-950', label: t.touchRubberChicken, sub: t.touchRubberChickenSub, subCls: 'text-stone-900'}},
+      bubble_machine: {count: props.bubbleMachines, style: {cls: 'border-pink-100 bg-gradient-to-br from-fuchsia-400 to-pink-500', label: t.touchBubble, sub: t.touchBubbleSub, subCls: 'text-pink-100'}},
+      cloak: {count: props.cloaks, style: {cls: 'border-indigo-100 bg-gradient-to-br from-indigo-500 to-purple-700', label: t.touchCloak, sub: t.touchCloakSub, subCls: 'text-indigo-100'}},
+      pepper_bomb: {count: props.peppers, style: {cls: 'border-yellow-100 bg-gradient-to-br from-orange-500 to-red-600', label: t.touchPepper, sub: t.touchPepperSub, subCls: 'text-yellow-100'}},
+      spring_boots: {count: props.springBoots, style: {cls: 'border-emerald-100 bg-gradient-to-br from-emerald-500 to-teal-600', label: t.touchSpring, sub: t.touchSpringSub, subCls: 'text-emerald-100'}},
+      megaphone: {count: props.megaphones, style: {cls: 'border-pink-100 bg-gradient-to-br from-pink-500 to-rose-600', label: t.touchMegaphone, sub: t.touchMegaphoneSub, subCls: 'text-pink-100'}},
+      magnet: {count: props.magnets, style: {cls: 'border-red-100 bg-gradient-to-br from-sky-600 to-rose-600', label: t.touchMagnet, sub: t.touchMagnetSub, subCls: 'text-amber-100'}},
+      holo: {count: props.holos, style: {cls: 'border-cyan-100 bg-teal-500/90', label: t.touchHolo, sub: t.touchHoloSub, subCls: 'text-cyan-100'}},
+      paper_plane: {count: props.paperPlanes, style: {cls: 'border-pink-100 bg-sky-500/90', label: t.touchPlane, sub: t.touchPlaneSub, subCls: 'text-sky-100'}},
+      firecracker: {count: props.firecrackers, style: {cls: 'border-yellow-200 bg-red-600/90', label: t.touchCracker, sub: t.touchCrackerSub, subCls: 'text-yellow-100'}},
+      smoke: {count: props.smokes, style: {cls: 'border-pink-200 bg-rose-500/90', label: t.touchSmoke, sub: t.touchSmokeSub, subCls: 'text-pink-100'}},
+      wax: {count: props.waxes, style: {cls: 'border-cyan-100 bg-cyan-600/90', label: t.touchWax, sub: t.touchWaxSub, subCls: 'text-cyan-100'}},
+      decoy: {count: props.decoys, style: {cls: 'border-sky-200 bg-indigo-600/90', label: t.touchDecoy, sub: t.touchDecoySub, subCls: 'text-sky-100'}},
+      rose: {count: props.roses, style: {cls: 'border-rose-200 bg-rose-600/90', label: t.touchRose, sub: t.touchRoseSub, subCls: 'text-rose-100'}},
+      banana: {count: props.bananas, style: {cls: 'border-yellow-100 bg-yellow-500/90 text-stone-950', label: t.touchBanana, sub: t.touchBananaSub, subCls: 'text-stone-900'}},
+      snack: {count: props.snacks, style: {cls: 'border-yellow-200 bg-yellow-600/85', label: t.touchThrow, sub: t.touchSnack(props.snacks), subCls: 'text-amber-100'}},
+    };
+
+    if (props.activeGadget !== 'auto') {
+      const entry = gadgetMap[props.activeGadget];
+      if (entry && entry.count > 0) return entry.style;
+    } else {
+      if (props.nearNpc && props.roses > 0) return gadgetMap.rose.style;
+      if (!props.nearNpc && props.bananas > 0) return gadgetMap.banana.style;
+      if (!props.nearNpc && props.snacks > 0) return gadgetMap.snack.style;
+    }
+  }
+
+  return {
+    cls: 'border-pink-200 bg-pink-600/80',
+    label: t.touchRomance,
+    sub: props.snacks > 0 ? t.touchSnack(props.snacks) : '',
+    subCls: 'text-amber-100',
+  };
+}
+
+function resolveAmbushAction(props: {
+  lang: Lang;
+  isHiding: boolean;
+  nearChicken: boolean;
+  nearNpc: boolean;
+  nearGimmick: boolean;
+  nearPiano: boolean;
+  inCardboardBox: boolean;
+  nearCardboardBox: boolean;
+  nearTunnel: boolean;
+  nearSafe: boolean;
+  nearBreaker: boolean;
+  nearMic: boolean;
+  nearDuct: boolean;
+  nearHideSpot: boolean;
+}): ActionBtnStyle {
+  const t = getText(props.lang);
+  const isEn = props.lang === 'en';
+  if (props.isHiding) {
+    return {cls: 'border-cyan-200 bg-cyan-600/85', label: t.touchExitHide, sub: t.touchExitSub, subCls: 'opacity-90'};
+  }
+  if (props.nearChicken) {
+    return {
+      cls: 'border-yellow-100 bg-orange-500/95 animate-pulse',
+      label: isEn ? '🐔SCARE!' : '🐔驚かす!',
+      sub: isEn ? 'STAMPEDE' : '爆走!',
+      subCls: 'text-yellow-100',
+    };
+  }
+  if (props.nearNpc) {
+    return {cls: 'border-amber-200 bg-amber-600/80', label: t.touchAmbush, sub: t.touchStealSub, subCls: 'opacity-90'};
+  }
+  if (props.nearGimmick) {
+    return {
+      cls: 'border-cyan-100 bg-cyan-600/90 animate-pulse',
+      label: isEn ? '⚙️USE' : '⚙️作動',
+      sub: isEn ? 'GIMMICK' : 'ギミック',
+      subCls: 'opacity-90',
+    };
+  }
+  if (props.nearPiano) {
+    return {cls: 'border-pink-200 bg-fuchsia-600/90 animate-pulse', label: t.touchPiano, sub: t.touchPianoSub, subCls: 'opacity-90'};
+  }
+  if (props.inCardboardBox || props.nearCardboardBox) {
+    return {
+      cls: 'border-amber-200 bg-amber-800/90',
+      label: props.inCardboardBox ? t.touchBoxDrop : t.touchBoxWear,
+      sub: t.touchBoxSub,
+      subCls: 'opacity-90',
+    };
+  }
+  if (props.nearTunnel) {
+    return {cls: 'border-emerald-200 bg-amber-700/90', label: t.touchDig, sub: t.touchDigSub, subCls: 'opacity-90'};
+  }
+  if (props.nearSafe) {
+    return {cls: 'border-yellow-100 bg-amber-500/90 text-stone-950 animate-pulse', label: t.touchSafe, sub: t.touchSafeSub, subCls: 'opacity-90'};
+  }
+  if (props.nearBreaker) {
+    return {cls: 'border-yellow-200 bg-purple-600/85', label: t.touchBreaker, sub: t.touchBreakerSub, subCls: 'opacity-90'};
+  }
+  if (props.nearMic) {
+    return {cls: 'border-cyan-200 bg-pink-600/85', label: t.touchMic, sub: t.touchMicSub, subCls: 'opacity-90'};
+  }
+  if (props.nearDuct) {
+    return {cls: 'border-teal-200 bg-teal-600/85', label: t.touchDuct, sub: t.touchDuctSub, subCls: 'opacity-90'};
+  }
+  if (props.nearHideSpot) {
+    return {cls: 'border-cyan-200 bg-cyan-600/85', label: t.touchHide, sub: t.touchHideSub, subCls: 'opacity-90'};
+  }
+  return {cls: 'border-amber-200 bg-amber-600/80', label: t.touchAmbush, sub: t.touchStealSub, subCls: 'opacity-90'};
+}
+
+export function TouchControlsOverlay(props: {
   touchRef: React.MutableRefObject<TouchState>;
   snacks: number;
   roses: number;
   bananas: number;
+  waxes: number;
+  smokes: number;
+  firecrackers: number;
+  paperPlanes: number;
+  holos: number;
+  magnets: number;
+  megaphones: number;
+  springBoots: number;
+  cloaks: number;
+  peppers: number;
+  rubberChickens: number;
+  bubbleMachines: number;
+  whoopees: number;
+  confettis: number;
+  discoBalls: number;
+  grapples: number;
+  mirrorShields: number;
   decoys: number;
   activeGadget: GadgetMode;
   nearNpc: boolean;
@@ -415,64 +632,64 @@ export function TouchControlsOverlay({
   inCardboardBox: boolean;
   nearTunnel: boolean;
   nearEavesdrop: boolean;
+  nearPiano: boolean;
+  nearGimmick?: boolean;
+  nearAnimal?: boolean;
+  nearChicken?: boolean;
+  nearGraffiti?: boolean;
   liveSnapReady: boolean;
   isHiding: boolean;
+  buttonSize?: TouchButtonSize;
+  leftHanded?: boolean;
+  fixedStick?: boolean;
+  touchOpacity?: 'low' | 'med' | 'high';
   lang: Lang;
 }) {
+  const {
+    touchRef,
+    buttonSize = 'md',
+    leftHanded = false,
+    fixedStick = false,
+    touchOpacity = 'med',
+    lang,
+  } = props;
+  const opacityCls =
+    touchOpacity === 'low'
+      ? 'opacity-45'
+      : touchOpacity === 'high'
+        ? 'opacity-90'
+        : 'opacity-65';
   const t = getText(lang);
-  const radius = getConfig('stickRadiusPx');
-  const showSnap = !isHiding && liveSnapReady;
-  const showListen = !showSnap && nearEavesdrop;
-  const showDecoy =
-    !showSnap && !showListen && !isHiding && decoys > 0 && activeGadget === 'decoy';
-  const showRose =
-    !showSnap &&
-    !showListen &&
-    !showDecoy &&
-    !isHiding &&
-    roses > 0 &&
-    (activeGadget === 'rose' || (activeGadget === 'auto' && nearNpc));
-  const showBanana =
-    !showSnap &&
-    !showListen &&
-    !showDecoy &&
-    !showRose &&
-    !isHiding &&
-    bananas > 0 &&
-    (activeGadget === 'banana' || (activeGadget === 'auto' && !nearNpc));
-  const showThrow =
-    !showSnap &&
-    !showListen &&
-    !showDecoy &&
-    !showRose &&
-    !showBanana &&
-    !isHiding &&
-    snacks > 0 &&
-    (activeGadget === 'snack' || (activeGadget === 'auto' && !nearNpc));
+  const baseRadius = getConfig('stickRadiusPx');
+  const radius =
+    buttonSize === 'sm'
+      ? Math.round(baseRadius * 0.84)
+      : buttonSize === 'lg'
+        ? Math.round(baseRadius * 1.16)
+        : baseRadius;
+  const tapSizeCls =
+    buttonSize === 'sm'
+      ? 'w-14 h-14 text-[10px]'
+      : buttonSize === 'lg'
+        ? 'w-20 h-20 text-xs'
+        : 'w-16 h-16 sm:w-[72px] sm:h-[72px] text-[11px]';
+  const holdSizeCls =
+    buttonSize === 'sm'
+      ? 'w-14 h-14 text-[10px]'
+      : buttonSize === 'lg'
+        ? 'w-[84px] h-[84px] text-xs'
+        : 'w-16 h-16 sm:w-20 sm:h-20 text-[11px]';
 
-  const showBoxToggle = !isHiding && !nearNpc && (inCardboardBox || nearCardboardBox);
-  const showTunnel = !isHiding && !nearNpc && !showBoxToggle && nearTunnel;
-  const showSafe = !isHiding && !nearNpc && !showBoxToggle && !showTunnel && nearSafe;
-  const showBreaker = !isHiding && !nearNpc && !showBoxToggle && !nearSafe && nearBreaker;
-  const showMic =
-    !isHiding && !nearNpc && !showBoxToggle && !nearSafe && !nearBreaker && nearMic;
-  const showDuct =
-    !isHiding &&
-    !nearNpc &&
-    !showBoxToggle &&
-    !nearSafe &&
-    !nearBreaker &&
-    !nearMic &&
-    nearDuct;
-  const showHide =
-    isHiding ||
-    (!nearNpc &&
-      !showBoxToggle &&
-      !nearSafe &&
-      !nearBreaker &&
-      !nearMic &&
-      !nearDuct &&
-      nearHideSpot);
+  const romBtn = resolveRomanceAction({
+    ...props,
+    nearGraffiti: Boolean(props.nearGraffiti),
+    nearAnimal: Boolean(props.nearAnimal),
+  });
+  const ambBtn = resolveAmbushAction({
+    ...props,
+    nearChicken: Boolean(props.nearChicken),
+    nearGimmick: Boolean(props.nearGimmick),
+  });
 
   return (
     <div className="absolute inset-0 z-30 pointer-events-none select-none">
@@ -480,130 +697,42 @@ export function TouchControlsOverlay({
         touch={touchRef}
         radius={radius}
         axis="xy"
-        className="left-8 w-[calc(50%-40px)] max-w-[230px] h-[45%] max-h-[195px] min-h-[120px]"
+        fixedStick={fixedStick}
+        opacityClass={opacityCls}
+        ariaLabel={lang === 'en' ? 'Move Stick' : '移動スティック'}
+        className={`${
+          leftHanded ? 'right-8' : 'left-8'
+        } w-[calc(50%-40px)] max-w-[230px] h-[45%] max-h-[195px] min-h-[120px]`}
         style={{bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))'}}
       />
       <div
-        className="absolute right-8 flex flex-wrap justify-end items-end gap-3 max-w-[calc(50%-40px)]"
+        className={`absolute ${
+          leftHanded ? 'left-8 justify-start' : 'right-8 justify-end'
+        } flex flex-wrap items-end gap-3 max-w-[calc(50%-40px)]`}
         style={{bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))'}}>
         <TapButton
           touch={touchRef}
           name="romance"
-          className={`w-16 h-16 sm:w-[72px] sm:h-[72px] min-w-[48px] min-h-[48px] rounded-full border-2 text-white text-[11px] font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0 ${
-            showSnap
-              ? 'border-yellow-200 bg-gradient-to-br from-rose-500 to-amber-500 animate-pulse'
-              : showListen
-                ? 'border-amber-200 bg-fuchsia-600/90 animate-pulse'
-                : showDecoy
-                  ? 'border-sky-200 bg-indigo-600/90'
-                  : showRose
-                    ? 'border-rose-200 bg-rose-600/90'
-                    : showBanana
-                      ? 'border-yellow-100 bg-yellow-500/90 text-stone-950'
-                      : showThrow
-                        ? 'border-yellow-200 bg-yellow-600/85'
-                        : 'border-pink-200 bg-pink-600/80'
-          }`}>
-          <span>
-            {showSnap
-              ? t.touchSnap
-              : showListen
-                ? t.touchListen
-                : showDecoy
-                  ? t.touchDecoy
-                  : showRose
-                    ? t.touchRose
-                    : showBanana
-                      ? t.touchBanana
-                      : showThrow
-                        ? t.touchThrow
-                        : t.touchRomance}
-          </span>
-          {showSnap ? (
-            <span className="text-[9px] text-yellow-100">{t.touchSnapSub}</span>
-          ) : showListen ? (
-            <span className="text-[9px] text-amber-100">{t.touchListenSub}</span>
-          ) : showDecoy ? (
-            <span className="text-[9px] text-sky-100">{t.touchDecoySub}</span>
-          ) : showRose ? (
-            <span className="text-[9px] text-rose-100">{t.touchRoseSub}</span>
-          ) : showBanana ? (
-            <span className="text-[9px] text-stone-900">
-              {t.touchBananaSub}
-            </span>
-          ) : (
-            snacks > 0 && (
-              <span className="text-[10px] text-amber-100">
-                {t.touchSnack(snacks)}
-              </span>
-            )
+          opacityClass={opacityCls}
+          className={`${tapSizeCls} min-w-[48px] min-h-[48px] rounded-full border-2 text-white font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0 ${romBtn.cls}`}>
+          <span>{romBtn.label}</span>
+          {romBtn.sub && (
+            <span className={`text-[9px] ${romBtn.subCls}`}>{romBtn.sub}</span>
           )}
         </TapButton>
         <TapButton
           touch={touchRef}
           name="ambush"
-          className={`w-16 h-16 sm:w-[72px] sm:h-[72px] min-w-[48px] min-h-[48px] rounded-full border-2 text-white text-[11px] font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0 ${
-            showBoxToggle
-              ? 'border-amber-200 bg-amber-800/90'
-              : showTunnel
-                ? 'border-emerald-200 bg-amber-700/90'
-                : showSafe
-                  ? 'border-yellow-100 bg-amber-500/90 text-stone-950 animate-pulse'
-                  : showBreaker
-                  ? 'border-yellow-200 bg-purple-600/85'
-                  : showMic
-                    ? 'border-cyan-200 bg-pink-600/85'
-                    : showDuct
-                      ? 'border-teal-200 bg-teal-600/85'
-                      : showHide
-                        ? 'border-cyan-200 bg-cyan-600/85'
-                        : 'border-amber-200 bg-amber-600/80'
-          }`}>
-          <span>
-            {isHiding
-              ? t.touchExitHide
-              : showBoxToggle
-                ? inCardboardBox
-                  ? t.touchBoxDrop
-                  : t.touchBoxWear
-                : showTunnel
-                  ? t.touchDig
-                  : showSafe
-                    ? t.touchSafe
-                  : showBreaker
-                    ? t.touchBreaker
-                    : showMic
-                      ? t.touchMic
-                      : showDuct
-                        ? t.touchDuct
-                        : showHide
-                          ? t.touchHide
-                          : t.touchAmbush}
-          </span>
-          <span className="text-[10px] opacity-90">
-            {isHiding
-              ? t.touchExitSub
-              : showBoxToggle
-                ? t.touchBoxSub
-                : showTunnel
-                  ? t.touchDigSub
-                  : showSafe
-                    ? t.touchSafeSub
-                  : showBreaker
-                    ? t.touchBreakerSub
-                    : showMic
-                      ? t.touchMicSub
-                      : showDuct
-                        ? t.touchDuctSub
-                        : showHide
-                          ? t.touchHideSub
-                          : t.touchStealSub}
-          </span>
+          opacityClass={opacityCls}
+          className={`${tapSizeCls} min-w-[48px] min-h-[48px] rounded-full border-2 text-white font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0 ${ambBtn.cls}`}>
+          <span>{ambBtn.label}</span>
+          <span className={`text-[10px] ${ambBtn.subCls}`}>{ambBtn.sub}</span>
         </TapButton>
         <HoldButton
           touch={touchRef}
           name="sneak"
-          className="w-16 h-16 sm:w-20 sm:h-20 min-w-[48px] min-h-[48px] rounded-full border-2 border-sky-200 bg-sky-700/80 text-white text-[11px] font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0">
+          opacityClass={opacityCls}
+          className={`${holdSizeCls} min-w-[48px] min-h-[48px] rounded-full border-2 border-sky-200 bg-sky-700/80 text-white font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0`}>
           <span>{t.touchSneak}</span>
           <span className="text-[9px] text-sky-100">{t.touchHold}</span>
         </HoldButton>

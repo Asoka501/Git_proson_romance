@@ -5,6 +5,8 @@ export interface BackgroundMusicProps {
   readonly isPlaying: boolean;
   readonly isMuted?: boolean;
   readonly volume?: number;
+  readonly playbackRate?: number;
+  readonly ducked?: boolean;
 }
 
 export interface AudioBoundaries {
@@ -163,6 +165,8 @@ export function BackgroundMusic({
   isPlaying,
   isMuted = false,
   volume = DEFAULT_VOLUME,
+  playbackRate = 1.0,
+  ducked = false,
 }: BackgroundMusicProps): React.ReactElement | null {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const masterGainRef = useRef<GainNode | null>(null);
@@ -178,7 +182,10 @@ export function BackgroundMusic({
   const [platformMuted, setPlatformMuted] = useState(false);
 
   const effectiveMuted = isMuted || platformMuted;
-  const sanitizedVolume = clampGain(volume);
+  const sanitizedVolume = clampGain(volume) * (ducked ? 0.42 : 1.0);
+  const clampedRate = Number.isFinite(playbackRate)
+    ? Math.max(0.65, Math.min(1.4, playbackRate))
+    : 1.0;
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -276,6 +283,7 @@ export function BackgroundMusic({
     source.loop = true;
     source.loopStart = loopResult.loopStartSec;
     source.loopEnd = loopResult.loopEndSec;
+    source.playbackRate.setValueAtTime(clampedRate, Math.max(0, ctx.currentTime));
     const trackGain = ctx.createGain();
     const now = Number.isFinite(ctx.currentTime)
       ? Math.max(0, ctx.currentTime)
@@ -373,6 +381,28 @@ export function BackgroundMusic({
       );
     }
   }, [effectiveMuted, sanitizedVolume, useFallback]);
+
+  useEffect(() => {
+    if (useFallback) {
+      if (fallbackAudioRef.current) {
+        try {
+          fallbackAudioRef.current.playbackRate = clampedRate;
+        } catch {}
+      }
+      return;
+    }
+    const ctx = audioCtxRef.current;
+    const src = sourceNodeRef.current;
+    if (ctx && src && ctx.state !== 'closed' && Number.isFinite(ctx.currentTime)) {
+      try {
+        src.playbackRate.setTargetAtTime(
+          clampedRate,
+          Math.max(0, ctx.currentTime),
+          0.12,
+        );
+      } catch {}
+    }
+  }, [clampedRate, useFallback]);
 
   useEffect(() => {
     return () => {
