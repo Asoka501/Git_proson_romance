@@ -7,6 +7,11 @@ import type {
   CapturedTabloidPhoto,
   ViewfinderEvalResult,
 } from '../engine/photoScoring';
+import {
+  FloatingStick,
+  HoldButton,
+  type TouchState,
+} from '../TouchControls';
 import type {Lang} from '../types';
 
 export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay({
@@ -19,6 +24,11 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
   filmMax,
   filmUnlimited,
   latestPhoto,
+  usingTouch = false,
+  touchRef,
+  leftHanded = false,
+  fixedStick = false,
+  touchOpacity = 'med',
   onChangeZoom,
   onShutter,
   onOpenGallery,
@@ -33,6 +43,11 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
   filmMax: number;
   filmUnlimited: boolean;
   latestPhoto: CapturedTabloidPhoto | null;
+  usingTouch?: boolean;
+  touchRef?: React.MutableRefObject<TouchState>;
+  leftHanded?: boolean;
+  fixedStick?: boolean;
+  touchOpacity?: 'low' | 'med' | 'high';
   onChangeZoom: (next: number) => void;
   onShutter: () => void;
   onOpenGallery: () => void;
@@ -58,15 +73,34 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
           ? 'bg-sky-400 text-stone-950 border-white'
           : 'bg-slate-800/90 text-slate-200 border-slate-500';
 
+  const focalMm = Math.round(35 * zoom);
+  const shutterDenom = zoom > 2.2 ? 1000 : zoom > 1.5 ? 500 : 250;
+  const opacityCls =
+    touchOpacity === 'low'
+      ? 'opacity-55'
+      : touchOpacity === 'high'
+        ? 'opacity-95'
+        : 'opacity-80';
+  const isGreatShot = grade === 'S+' || grade === 'S';
+
   return (
     <div className="fixed inset-0 z-30 pointer-events-none select-none overflow-hidden">
+      {/* Authentic Full-Frame Optical Lens Vignette */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(circle at center, transparent 54%, rgba(2,6,23,0.42) 84%, rgba(2,6,23,0.82) 100%)',
+        }}
+      />
+
       {/* Crisp 90ms Camera Shutter Flash */}
       {shutterFlash && (
         <div className="absolute inset-0 bg-white/85 transition-opacity duration-100" />
       )}
 
-      {/* Subtle Rule-of-Thirds Optical Grid */}
-      <div className="absolute inset-6 sm:inset-10 border border-white/25 rounded-lg">
+      {/* Optical SLR Ground-Glass Rule-of-Thirds Frame & Rangefinder Split-Prism */}
+      <div className="absolute inset-5 sm:inset-9 border border-white/25 rounded-lg">
         <div className="absolute left-1/3 top-0 bottom-0 w-px bg-white/15" />
         <div className="absolute left-2/3 top-0 bottom-0 w-px bg-white/15" />
         <div className="absolute top-1/3 left-0 right-0 h-px bg-white/15" />
@@ -78,9 +112,24 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
         <div className="absolute -bottom-0.5 -left-0.5 w-7 h-7 border-b-4 border-l-4 border-amber-300" />
         <div className="absolute -bottom-0.5 -right-0.5 w-7 h-7 border-b-4 border-r-4 border-amber-300" />
 
-        {/* Center AF Reticle */}
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-full border border-white/45 flex items-center justify-center">
-          <div className="w-2 h-2 rounded-full bg-amber-300/80 shadow" />
+        {/* Optical Split-Prism Rangefinder Center Focus Ring + Horizon Level */}
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full border border-white/50 flex items-center justify-center">
+          <div className="absolute -left-5 w-4 h-px bg-amber-300/75" />
+          <div className="absolute -right-5 w-4 h-px bg-amber-300/75" />
+          <div className="w-7 h-7 rounded-full border border-amber-300/60 flex items-center justify-center">
+            <div className="w-1.5 h-1.5 rounded-full bg-amber-300 shadow" />
+          </div>
+        </div>
+
+        {/* Bottom-Left Optical Exposure & Focal-Length Readout */}
+        <div className="hidden sm:flex items-center gap-2.5 absolute bottom-2.5 left-3 px-2.5 py-0.5 rounded bg-slate-950/70 border border-white/15 font-mono text-[10px] font-bold text-emerald-300">
+          <span>1/{shutterDenom}s</span>
+          <span>f/1.8</span>
+          <span>{focalMm}mm</span>
+          <span className="text-amber-300">EV +0.3</span>
+          <span className="text-sky-300">
+            {isEn ? '[Shift] Steady Breath' : '[Shift] 息止め手ブレ補正'}
+          </span>
         </div>
       </div>
 
@@ -143,42 +192,53 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 pointer-events-auto">
-          <button
-            type="button"
-            onClick={() => onChangeZoom(Math.max(1.0, Number((zoom - 0.35).toFixed(2))))}
-            className="px-2 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/70 text-cyan-200 text-xs font-black shadow">
-            🔍-
-          </button>
-          <span className="px-2 py-1 rounded-lg bg-slate-950/90 border border-slate-600 text-amber-200 text-xs font-mono font-black">
-            {zoom.toFixed(1)}x
-          </span>
-          <button
-            type="button"
-            onClick={() => onChangeZoom(Math.min(3.2, Number((zoom + 0.35).toFixed(2))))}
-            className="px-2 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/70 text-cyan-200 text-xs font-black shadow">
-            🔍+
-          </button>
+        <div
+          className="flex items-center gap-1.5 pointer-events-auto"
+          onPointerDown={(e) => e.stopPropagation()}>
+          {!usingTouch && (
+            <>
+              <button
+                type="button"
+                onClick={() => onChangeZoom(Math.max(1.0, Number((zoom - 0.35).toFixed(2))))}
+                className="px-2 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/70 text-cyan-200 text-xs font-black shadow">
+                🔍-
+              </button>
+              <span className="px-2 py-1 rounded-lg bg-slate-950/90 border border-slate-600 text-amber-200 text-xs font-mono font-black">
+                {zoom.toFixed(1)}x
+              </span>
+              <button
+                type="button"
+                onClick={() => onChangeZoom(Math.min(3.2, Number((zoom + 0.35).toFixed(2))))}
+                className="px-2 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/70 text-cyan-200 text-xs font-black shadow">
+                🔍+
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={onOpenGallery}
             className="px-2.5 py-1 rounded-lg bg-indigo-950/90 hover:bg-indigo-900 border border-indigo-400 text-indigo-100 text-xs font-black shadow">
-            🖼️ {isEn ? 'Album' : '新聞アルバム'} ({photoCount})
+            🖼️ {isEn ? 'Album' : '新聞'} ({photoCount})
           </button>
           <button
             type="button"
             onClick={onClose}
             className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 border border-white text-white text-xs font-black shadow">
-            ✕ [P]
+            ✕ {usingTouch ? (isEn ? 'Back' : '戻る') : '[P]'}
           </button>
         </div>
       </div>
 
-      {/* Latest Captured Newspaper Polaroid Toast (Bottom-Right) */}
+      {/* Latest Captured Newspaper Polaroid Toast (positioned safely above touch shutter on mobile!) */}
       {latestPhoto && (
         <div
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={onOpenGallery}
-          className="pointer-events-auto cursor-pointer absolute right-5 bottom-24 sm:right-10 sm:bottom-24 w-44 sm:w-56 rounded-xl bg-[#f5efe0] border-2 border-stone-900 shadow-2xl p-1.5 rotate-2 hover:rotate-0 transition-transform">
+          className={`pointer-events-auto cursor-pointer absolute ${
+            usingTouch
+              ? 'left-4 top-24 w-36'
+              : 'right-5 bottom-24 sm:right-10 sm:bottom-24 w-44 sm:w-56'
+          } rounded-xl bg-[#f5efe0] border-2 border-stone-900 shadow-2xl p-1.5 rotate-2 hover:rotate-0 transition-transform`}>
           <img
             src={latestPhoto.dataUrl}
             alt={latestPhoto.headline}
@@ -187,54 +247,177 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
           <div className="mt-1 flex items-center justify-between text-[10px] font-black text-stone-900 px-0.5">
             <span className="truncate">{latestPhoto.rank} +{latestPhoto.score}pt</span>
             <span className="text-rose-700 shrink-0">
-              {isEn ? 'SAVE ↗' : '拡大・保存 ↗'}
+              {isEn ? 'SAVE ↗' : '保存 ↗'}
             </span>
           </div>
         </div>
       )}
 
-      {/* Bottom Shutter & Composition Tags Bar */}
-      <div className="absolute bottom-5 left-4 right-4 flex flex-col items-center gap-2">
-        {tags.length > 0 && (
-          <div className="flex flex-wrap justify-center gap-1">
-            {tags.slice(0, 5).map((tg, idx) => (
-              <span
-                key={idx}
-                className="px-2 py-0.5 rounded-full bg-slate-950/85 border border-amber-300/70 text-amber-200 text-[10px] font-black shadow">
-                {tg}
-              </span>
-            ))}
-          </div>
-        )}
+      {/* === SP / iPad ERGONOMIC TOUCH CAMERA CONTROLS (Left Micro-Stick + Right Pro Shutter / 1x-2x-3x Zoom / Steady Hold!) === */}
+      {usingTouch && touchRef ? (
+        <>
+          <FloatingStick
+            touch={touchRef}
+            radius={52}
+            axis="xy"
+            fixedStick={fixedStick}
+            opacityClass={opacityCls}
+            ariaLabel={isEn ? 'Reposition Stick' : '構図微調整スティック'}
+            className={`${
+              leftHanded ? 'right-8' : 'left-8'
+            } w-[calc(44%-32px)] max-w-[180px] h-[36%] max-h-[155px] min-h-[110px]`}
+            style={{bottom: 'calc(24px + env(safe-area-inset-bottom, 0px))'}}
+          />
 
-        <div className="flex items-center gap-3 pointer-events-auto">
-          <button
-            type="button"
-            disabled={outOfFilm}
-            onClick={onShutter}
-            className={`px-6 py-2.5 rounded-full font-black text-sm sm:text-base border-2 flex items-center gap-2 transition-all ${
-              outOfFilm
-                ? 'bg-slate-800/90 border-slate-500 text-slate-300 cursor-not-allowed'
-                : 'bg-gradient-to-r from-amber-300 via-yellow-400 to-rose-400 hover:brightness-110 active:scale-95 text-stone-950 border-white shadow-[0_0_24px_rgba(251,191,36,0.75)]'
-            }`}>
-            <span>{outOfFilm ? '🎞️' : '📸'}</span>
-            <span>
-              {outOfFilm
-                ? isEn
-                  ? 'FILM EMPTY (Safe/Drone +2)'
-                  : 'フィルム切れ (金庫・ドローンで+2補充)'
-                : isEn
-                  ? `SNAP SHUTTER [Space] (${filmUnlimited ? '∞' : filmRemaining})`
-                  : `生激写シャッター [Space] (残${filmUnlimited ? '∞' : filmRemaining}枚)`}
-            </span>
-          </button>
+          {/* Composition Tags floating cleanly at bottom-center without hitting thumbs */}
+          {tags.length > 0 && (
+            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 max-w-[44%] flex flex-wrap justify-center gap-1 pointer-events-none">
+              {tags.slice(0, 3).map((tg, idx) => (
+                <span
+                  key={idx}
+                  className="px-2 py-0.5 rounded-full bg-slate-950/85 border border-amber-300/70 text-amber-200 text-[9px] font-black shadow whitespace-nowrap">
+                  {tg}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Right-Thumb Pro Mobile Camera Control Rig (iPhone / iPad Pro Camera ergonomics!) */}
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className={`absolute ${
+              leftHanded ? 'left-8 items-start' : 'right-8 items-end'
+            } flex flex-col gap-2 pointer-events-auto`}
+            style={{bottom: 'calc(24px + env(safe-area-inset-bottom, 0px))'}}>
+            {/* 1-Tap Optical Focal Zoom Presets (1x / 2x / 3x) right above thumb! */}
+            <div className="flex items-center gap-1 bg-slate-950/85 border border-white/25 rounded-full p-1 shadow-xl">
+              {([1.0, 2.0, 3.0] as const).map((zPreset) => {
+                const active = Math.abs(zoom - zPreset) < 0.45;
+                return (
+                  <button
+                    key={zPreset}
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onChangeZoom(zPreset);
+                    }}
+                    className={`w-9 h-9 rounded-full text-[10px] font-mono font-black transition-all ${
+                      active
+                        ? 'bg-amber-400 text-stone-950 shadow scale-105'
+                        : 'bg-slate-800/90 text-slate-200'
+                    }`}>
+                    {zPreset.toFixed(0)}x
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Bottom Thumb Row: Hold-Breath Steady [Y] + Giant Pro Circular Shutter [📸] + Close [✕] */}
+            <div className="flex items-center gap-2.5">
+              <HoldButton
+                touch={touchRef}
+                name="sneak"
+                opacityClass={opacityCls}
+                className="w-14 h-14 min-w-[48px] min-h-[48px] rounded-full border-2 border-sky-200 bg-sky-700/85 text-white font-black text-[10px] leading-tight shadow-xl flex flex-col items-center justify-center">
+                <span>🎯</span>
+                <span>{isEn ? 'Steady' : '息止め'}</span>
+              </HoldButton>
+
+              {/* Iconic Circular Camera Shutter Button */}
+              <button
+                type="button"
+                disabled={outOfFilm}
+                aria-label={isEn ? 'Snap Photo' : 'シャッター撮影'}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (!outOfFilm) onShutter();
+                }}
+                className={`relative w-[78px] h-[78px] rounded-full p-1.5 border-4 transition-transform active:scale-90 flex items-center justify-center ${
+                  outOfFilm
+                    ? 'border-slate-500 bg-slate-900/90 opacity-65'
+                    : isGreatShot
+                      ? 'border-amber-300 bg-slate-950/75 shadow-[0_0_28px_rgba(251,191,36,0.9)] animate-pulse'
+                      : 'border-white bg-slate-950/75 shadow-2xl'
+                }`}>
+                <span
+                  className={`w-full h-full rounded-full flex flex-col items-center justify-center font-black ${
+                    outOfFilm
+                      ? 'bg-slate-700 text-slate-300'
+                      : isGreatShot
+                        ? 'bg-gradient-to-br from-amber-300 via-yellow-400 to-rose-500 text-stone-950'
+                        : 'bg-gradient-to-br from-white to-amber-100 text-stone-950'
+                  }`}>
+                  <span className="text-xl leading-none">
+                    {outOfFilm ? '🎞️' : '📸'}
+                  </span>
+                  <span className="text-[9px] font-mono leading-none mt-0.5">
+                    {filmUnlimited ? '∞' : `${filmRemaining}/${filmMax}`}
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-label={isEn ? 'Exit Camera' : 'カメラ終了'}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onClose();
+                }}
+                className="w-12 h-12 min-w-[48px] min-h-[48px] rounded-full border-2 border-rose-200 bg-rose-700/90 text-white font-black text-xs shadow-xl flex flex-col items-center justify-center active:scale-90">
+                <span>✕</span>
+                <span className="text-[8px] leading-none">
+                  {isEn ? 'Exit' : '閉じる'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        /* === DESKTOP BOTTOM SHUTTER & COMPOSITION TAGS BAR === */
+        <div className="absolute bottom-5 left-4 right-4 flex flex-col items-center gap-2">
+          {tags.length > 0 && (
+            <div className="flex flex-wrap justify-center gap-1">
+              {tags.slice(0, 5).map((tg, idx) => (
+                <span
+                  key={idx}
+                  className="px-2 py-0.5 rounded-full bg-slate-950/85 border border-amber-300/70 text-amber-200 text-[10px] font-black shadow">
+                  {tg}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div
+            className="flex items-center gap-3 pointer-events-auto"
+            onPointerDown={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              disabled={outOfFilm}
+              onClick={onShutter}
+              className={`px-6 py-2.5 rounded-full font-black text-sm sm:text-base border-2 flex items-center gap-2 transition-all ${
+                outOfFilm
+                  ? 'bg-slate-800/90 border-slate-500 text-slate-300 cursor-not-allowed'
+                  : 'bg-gradient-to-r from-amber-300 via-yellow-400 to-rose-400 hover:brightness-110 active:scale-95 text-stone-950 border-white shadow-[0_0_24px_rgba(251,191,36,0.75)]'
+              }`}>
+              <span>{outOfFilm ? '🎞️' : '📸'}</span>
+              <span>
+                {outOfFilm
+                  ? isEn
+                    ? 'FILM EMPTY (Safe/Drone +2)'
+                    : 'フィルム切れ (金庫・ドローンで+2補充)'
+                  : isEn
+                    ? `SNAP SHUTTER [Space] (${filmUnlimited ? '∞' : filmRemaining})`
+                    : `生激写シャッター [Space] (残${filmUnlimited ? '∞' : filmRemaining}枚)`}
+              </span>
+            </button>
+          </div>
+          <div className="text-[10px] font-bold text-white/80 bg-black/50 px-2.5 py-0.5 rounded-full">
+            {isEn
+              ? 'Drag screen to aim • Wheel to Optical Zoom • Space/Tap to Snap Front-Page Photo'
+              : '画面ドラッグで照準 • ホイールで光学ズーム • Space／ボタンで一面スクープ撮影'}
+          </div>
         </div>
-        <div className="text-[10px] font-bold text-white/80 bg-black/50 px-2.5 py-0.5 rounded-full">
-          {isEn
-            ? 'Drag screen to aim • Wheel to Optical Zoom • Space/Tap to Snap Front-Page Photo'
-            : '画面ドラッグで照準 • ホイールで光学ズーム • Space／ボタンで一面スクープ撮影'}
-        </div>
-      </div>
+      )}
     </div>
   );
 });

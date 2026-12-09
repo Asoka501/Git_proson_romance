@@ -19,13 +19,8 @@ export const StealthFieldIndicators = React.memo(function StealthFieldIndicators
   simRef: React.MutableRefObject<SimRuntime>;
   isPaused: boolean;
 }) {
-  const sharedSoundRingGeo = useMemo(() => new THREE.RingGeometry(0.88, 1.0, 28), []);
-  useEffect(() => {
-    return () => {
-      sharedSoundRingGeo.dispose();
-    };
-  }, [sharedSoundRingGeo]);
-
+  const sharedRingGeo = useMemo(() => new THREE.RingGeometry(0.88, 1.0, 24), []);
+  useEffect(() => () => sharedRingGeo.dispose(), [sharedRingGeo]);
   const ringRefs = useRef<Array<THREE.Mesh | null>>(
     Array.from({length: MAX_SOUND_RINGS}, () => null),
   );
@@ -37,10 +32,9 @@ export const StealthFieldIndicators = React.memo(function StealthFieldIndicators
   const arrestSpotRef = useRef<THREE.Group>(null);
   const angelBeamRef = useRef<THREE.Group>(null);
   const despairRainRef = useRef<THREE.Group>(null);
-  const redLightRef = useRef<THREE.PointLight>(null);
-  const blueLightRef = useRef<THREE.PointLight>(null);
 
   useFrame(({clock}, rawDelta) => {
+    if (isPaused) return;
     const s = simRef.current;
     const dt = Math.min(rawDelta, 0.05);
     const t = clock.getElapsedTime();
@@ -106,12 +100,6 @@ export const StealthFieldIndicators = React.memo(function StealthFieldIndicators
       if (active) {
         arrestSpotRef.current.position.set(s.px, 0, s.pz);
         arrestSpotRef.current.rotation.y = t * 5.2;
-        if (redLightRef.current) {
-          redLightRef.current.intensity = Math.sin(t * 16) > 0 ? 34 : 6;
-        }
-        if (blueLightRef.current) {
-          blueLightRef.current.intensity = Math.sin(t * 16) <= 0 ? 34 : 6;
-        }
       }
     }
     if (angelBeamRef.current) {
@@ -133,14 +121,14 @@ export const StealthFieldIndicators = React.memo(function StealthFieldIndicators
 
   return (
     <group>
-      {/* Pooled Expanding Floor Sound-Wave Rings (shared geometry across all 10 rings) */}
+      {/* Pooled Expanding Floor Sound-Wave Rings (1 shared RingGeometry across all 10 rings!) */}
       {SOUND_RING_INDICES.map((idx) => (
         <mesh
           key={idx}
           ref={(el) => {
             ringRefs.current[idx] = el;
           }}
-          geometry={sharedSoundRingGeo}
+          geometry={sharedRingGeo}
           visible={false}
           rotation={[-Math.PI / 2, 0, 0]}>
           <meshBasicMaterial
@@ -220,28 +208,12 @@ export const StealthFieldIndicators = React.memo(function StealthFieldIndicators
             depthWrite={false}
           />
         </mesh>
-        <pointLight
-          ref={redLightRef}
-          position={[-1.8, 2.6, 0]}
-          color="#ef4444"
-          intensity={30}
-          distance={10}
-          decay={1.4}
-        />
-        <pointLight
-          ref={blueLightRef}
-          position={[1.8, 2.6, 0]}
-          color="#3b82f6"
-          intensity={30}
-          distance={10}
-          decay={1.4}
-        />
       </group>
 
       {/* Pattern 2: Radiant Golden Celestial Beam for Angel Ascension Cutscene (😇) */}
       <group ref={angelBeamRef} visible={false}>
         <mesh position={[0, 3.6, 0]}>
-          <cylinderGeometry args={[0.95, 2.1, 7.2, 24, 1, true]} />
+          <cylinderGeometry args={[0.95, 2.1, 7.2, 20, 1, true]} />
           <meshBasicMaterial
             color="#fef08a"
             transparent
@@ -252,7 +224,7 @@ export const StealthFieldIndicators = React.memo(function StealthFieldIndicators
           />
         </mesh>
         <mesh position={[0, 0.06, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[1.1, 2.0, 28]} />
+          <ringGeometry args={[1.1, 2.0, 24]} />
           <meshBasicMaterial
             color="#fde047"
             transparent
@@ -262,19 +234,12 @@ export const StealthFieldIndicators = React.memo(function StealthFieldIndicators
             depthWrite={false}
           />
         </mesh>
-        <pointLight
-          position={[0, 3.4, 0]}
-          color="#fef08a"
-          intensity={36}
-          distance={12}
-          decay={1.3}
-        />
       </group>
 
       {/* Pattern 3: Moody Indigo Spotlight + Cartoon Raincloud for Despair "orz" Cutscene (😱) */}
       <group ref={despairRainRef} visible={false}>
         <mesh position={[0, 2.6, 0]}>
-          <cylinderGeometry args={[0.5, 1.9, 5.2, 20, 1, true]} />
+          <cylinderGeometry args={[0.5, 1.9, 5.2, 18, 1, true]} />
           <meshBasicMaterial
             color="#60a5fa"
             transparent
@@ -284,7 +249,6 @@ export const StealthFieldIndicators = React.memo(function StealthFieldIndicators
             depthWrite={false}
           />
         </mesh>
-        {/* Hovering Dark Cartoon Gloom Cloud */}
         <group position={[0, 2.55, 0]}>
           {[
             [0, 0.1, 0, 0.52],
@@ -294,11 +258,10 @@ export const StealthFieldIndicators = React.memo(function StealthFieldIndicators
             [-0.14, 0.04, -0.34, 0.34],
           ].map(([cx, cy, cz, cr], ci) => (
             <mesh key={ci} position={[cx, cy, cz]}>
-              <sphereGeometry args={[cr, 12, 10]} />
+              <sphereGeometry args={[cr, 10, 8]} />
               <meshStandardMaterial color="#334155" roughness={0.95} />
             </mesh>
           ))}
-          {/* Stylized Slanting Gloom Rain Streaks */}
           {[
             [-0.45, -0.95, 0.15],
             [-0.18, -1.25, -0.25],
@@ -312,13 +275,6 @@ export const StealthFieldIndicators = React.memo(function StealthFieldIndicators
             </mesh>
           ))}
         </group>
-        <pointLight
-          position={[0, 2.2, 0]}
-          color="#60a5fa"
-          intensity={22}
-          distance={9}
-          decay={1.4}
-        />
       </group>
     </group>
   );

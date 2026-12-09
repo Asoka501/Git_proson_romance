@@ -151,18 +151,16 @@ varying vec2 vHairSilkUv;`,
         `vec3 hViewDir = normalize(vViewPosition);
 vec3 hNorm = normalize(normal);
 float hNdotV = clamp(abs(dot(hNorm, hViewDir)), 0.0, 1.0);
-float hRim = pow(1.0 - hNdotV, 2.1);
-// Cycle 57: Salon Root-to-Tip Gradient + Split Anisotropic Dual Angel-Ring + Translucent Tip Backlight!
-float hRootAO = mix(0.84, 1.04, smoothstep(1.0, 0.35, vHairSilkUv.y));
-float hTipAiry = smoothstep(0.42, 0.0, vHairSilkUv.y);
-gl_FragColor.rgb *= hRootAO;
-// Crisp scalloped Kajiya-Kay split specular ribbons across every sculpted 3D hair clump!
-float hZig = sin(vHairSilkUv.x * 43.982) * 0.024 + cos(vHairSilkUv.x * 18.85) * 0.01;
-float hBand1 = exp(-pow((vHairSilkUv.y + hZig - (0.67 + hNorm.y * 0.15)) / 0.068, 2.0));
-float hBand2 = exp(-pow((vHairSilkUv.y - hZig * 0.65 - (0.47 + hNorm.y * 0.12)) / 0.125, 2.0));
-float hRing = (hBand1 * 1.24 + hBand2 * 0.46) * smoothstep(0.18, 0.92, hNdotV);
-vec3 hPastelRim = mix(uHairSheenColor, vec3(1.0, 0.90, 0.97), 0.38);
-gl_FragColor.rgb += uHairSheenColor * (hRing * uHairSheenStr) + hPastelRim * (hRim * uHairRimStr * 1.12 + hTipAiry * uHairRimStr * 0.24);
+float hRim = pow(1.0 - hNdotV, 2.35);
+// Seamless Normal-Driven Kajiya-Kay Angel-Ring (zero horizontal UV seam between crown, nape & locks!)
+float hElev = hNorm.y;
+float hTipAiry = smoothstep(0.35, 0.0, vHairSilkUv.y);
+float hZig = sin(vHairSilkUv.x * 31.4159) * 0.04 + cos(vHairSilkUv.x * 18.85) * 0.02;
+float hBand1 = exp(-pow((hElev + hZig - 0.56) / 0.14, 2.0));
+float hBand2 = exp(-pow((hElev - hZig * 0.6 - 0.24) / 0.20, 2.0));
+float hRing = (hBand1 * 0.85 + hBand2 * 0.28) * smoothstep(0.22, 0.9, hNdotV);
+vec3 hPastelRim = mix(uHairSheenColor, vec3(0.95, 0.92, 0.98), 0.35);
+gl_FragColor.rgb += uHairSheenColor * (hRing * uHairSheenStr * 0.72) + hPastelRim * (hRim * uHairRimStr * 0.85 + hTipAiry * uHairRimStr * 0.16);
 #include <dithering_fragment>`,
       );
   };

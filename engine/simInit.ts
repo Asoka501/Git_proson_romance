@@ -118,8 +118,8 @@ export function resolveActiveStage(params: {
         : playMode === 'boss_rush' || playMode === 'boss_gauntlet'
           ? 20
           : raw.level;
-    // Lightweight balanced crowd scaling: Night 1 = 8 NPCs, scaling smoothly up to 14 NPCs by Night 20 for silky 60fps!
-    const desiredCount = Math.min(14, 7 + Math.ceil(effLv * 0.35));
+    // Lightweight balanced crowd scaling: Night 1 = 7 NPCs, scaling smoothly up to 11 NPCs by Night 20 for silky 60fps!
+    const desiredCount = Math.min(11, 6 + Math.ceil(effLv * 0.25));
     raw = expandStageWithAllStarCrowd(raw, desiredCount, Math.max(3, effLv));
   }
 

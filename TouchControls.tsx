@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {getConfig} from './constants';
 import {getText} from './i18n';
-import type {GadgetMode, Lang, TouchButtonSize} from './types';
+import type {CameraPreset, GadgetMode, Lang, TouchButtonSize} from './types';
 
 export interface TouchState {
   stickX: number;
@@ -186,7 +186,7 @@ export function useTouchReset(
 
 // Preserves user's chosen touchOpacity while giving crisp tactile visual feedback
 const showPressed = (el: HTMLElement, pressed: boolean) => {
-  el.style.transform = pressed ? 'scale(0.93)' : '';
+  el.style.transform = pressed ? 'scale(0.92)' : '';
   el.style.filter = pressed ? 'brightness(1.25)' : '';
 };
 
@@ -321,12 +321,14 @@ export function HoldButton({
   name,
   opacityClass = 'opacity-65',
   className = '',
+  style,
   children,
 }: {
   touch: React.MutableRefObject<TouchState>;
   name: string;
   opacityClass?: string;
   className?: string;
+  style?: React.CSSProperties;
   children?: React.ReactNode;
 }) {
   const pointerId = useRef<number | null>(null);
@@ -346,7 +348,7 @@ export function HoldButton({
     <button
       type="button"
       className={`touch-none select-none pointer-events-auto transition-transform ${opacityClass} ${className}`}
-      style={{WebkitTouchCallout: 'none'}}
+      style={{WebkitTouchCallout: 'none', ...style}}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
         e.stopPropagation();
@@ -373,12 +375,14 @@ export function TapButton({
   name,
   opacityClass = 'opacity-65',
   className = '',
+  style,
   children,
 }: {
   touch: React.MutableRefObject<TouchState>;
   name: string;
   opacityClass?: string;
   className?: string;
+  style?: React.CSSProperties;
   children?: React.ReactNode;
 }) {
   const unpress = (e: React.PointerEvent<HTMLButtonElement>) =>
@@ -387,7 +391,7 @@ export function TapButton({
     <button
       type="button"
       className={`touch-none select-none pointer-events-auto transition-transform ${opacityClass} ${className}`}
-      style={{WebkitTouchCallout: 'none'}}
+      style={{WebkitTouchCallout: 'none', ...style}}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
         e.stopPropagation();
@@ -398,6 +402,53 @@ export function TapButton({
         }
         touch.current.taps[name] = (touch.current.taps[name] ?? 0) + 1;
         showPressed(e.currentTarget, true);
+      }}
+      onPointerUp={unpress}
+      onPointerCancel={unpress}
+      onLostPointerCapture={unpress}>
+      {children}
+    </button>
+  );
+}
+
+/** Tactile direct-callback pad button (used for X Camera Quick-Launch & Skill Pills so canvas drag never steals taps!) */
+function DirectPadButton({
+  onTrigger,
+  disabled = false,
+  opacityClass = 'opacity-65',
+  className = '',
+  style,
+  ariaLabel,
+  children,
+}: {
+  onTrigger: () => void;
+  disabled?: boolean;
+  opacityClass?: string;
+  className?: string;
+  style?: React.CSSProperties;
+  ariaLabel?: string;
+  children?: React.ReactNode;
+}) {
+  const unpress = (e: React.PointerEvent<HTMLButtonElement>) =>
+    showPressed(e.currentTarget, false);
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-label={ariaLabel}
+      className={`touch-none select-none pointer-events-auto transition-transform ${opacityClass} ${className}`}
+      style={{WebkitTouchCallout: 'none', ...style}}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        if (disabled) return;
+        if (e.currentTarget.isConnected) {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {}
+        }
+        showPressed(e.currentTarget, true);
+        onTrigger();
       }}
       onPointerUp={unpress}
       onPointerCancel={unpress}
@@ -450,7 +501,6 @@ function resolveRomanceAction(
   const t = getText(props.lang);
   const isEn = props.lang === 'en';
   if (!props.isHiding) {
-    // Matches exact priority order in Game.tsx!
     if (props.nearGraffiti) {
       return {
         cls: 'border-pink-200 bg-gradient-to-br from-fuchsia-500 to-pink-600 animate-pulse',
@@ -519,7 +569,7 @@ function resolveRomanceAction(
   }
 
   return {
-    cls: 'border-pink-200 bg-pink-600/80',
+    cls: 'border-pink-200 bg-pink-600/85',
     label: t.touchRomance,
     sub: props.snacks > 0 ? t.touchSnack(props.snacks) : '',
     subCls: 'text-amber-100',
@@ -556,7 +606,7 @@ function resolveAmbushAction(props: {
     };
   }
   if (props.nearNpc) {
-    return {cls: 'border-amber-200 bg-amber-600/80', label: t.touchAmbush, sub: t.touchStealSub, subCls: 'opacity-90'};
+    return {cls: 'border-amber-200 bg-amber-600/85', label: t.touchAmbush, sub: t.touchStealSub, subCls: 'opacity-90'};
   }
   if (props.nearGimmick) {
     return {
@@ -595,9 +645,21 @@ function resolveAmbushAction(props: {
   if (props.nearHideSpot) {
     return {cls: 'border-cyan-200 bg-cyan-600/85', label: t.touchHide, sub: t.touchHideSub, subCls: 'opacity-90'};
   }
-  return {cls: 'border-amber-200 bg-amber-600/80', label: t.touchAmbush, sub: t.touchStealSub, subCls: 'opacity-90'};
+  return {cls: 'border-amber-200 bg-amber-600/85', label: t.touchAmbush, sub: t.touchStealSub, subCls: 'opacity-90'};
 }
 
+type TouchSkillId = 'roll' | 'flash' | 'whistle' | 'pose';
+
+/**
+ * SP / iPad Console-Emulator ABXY Diamond + Tap-Selectable Skill Deck (`v7.26`)
+ * - Left Thumb: Floating (or Fixed) XY Analog Move Stick
+ * - Right Thumb: Ergonomic ABXY Diamond Pad
+ *     [A] Bottom  — Primary Contextual Action (Ambush / Doors / Terminal / Hide / Gimmicks)
+ *     [B] Right   — Secondary Action (Romance / Bribe / Gadgets / Pet)
+ *     [X] Top     — Instant 📸 3D Camera Viewfinder (with live film badge & snap pulse!)
+ *     [Y] Left    — Sneak / Crawl HoldButton (sole HoldButton)
+ * - Above Diamond: Compact Tap-Selectable Skill Slot (1-tap trigger + expandable 4-skill & camera angle selector!)
+ */
 export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(props: {
   touchRef: React.MutableRefObject<TouchState>;
   snacks: number;
@@ -639,6 +701,22 @@ export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(pro
   nearGraffiti?: boolean;
   liveSnapReady: boolean;
   isHiding: boolean;
+  flashReady?: boolean;
+  flashCooldown?: number;
+  rollCooldown?: number;
+  whistleCooldown?: number;
+  poseCooldown?: number;
+  filmRemaining?: number;
+  filmUnlimited?: boolean;
+  cameraPreset?: CameraPreset;
+  shoulderSide?: 1 | -1;
+  onOpenCamera?: () => void;
+  onTriggerFlash?: () => void;
+  onTriggerRoll?: () => void;
+  onTriggerWhistle?: () => void;
+  onTriggerPose?: () => void;
+  onCycleCamera?: () => void;
+  onSwapShoulder?: () => void;
   buttonSize?: TouchButtonSize;
   leftHanded?: boolean;
   fixedStick?: boolean;
@@ -652,13 +730,34 @@ export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(pro
     fixedStick = false,
     touchOpacity = 'med',
     lang,
+    flashReady = true,
+    flashCooldown = 0,
+    rollCooldown = 0,
+    whistleCooldown = 0,
+    poseCooldown = 0,
+    filmRemaining = 5,
+    filmUnlimited = false,
+    cameraPreset = 'shoulder',
+    shoulderSide = 1,
+    onOpenCamera,
+    onTriggerFlash,
+    onTriggerRoll,
+    onTriggerWhistle,
+    onTriggerPose,
+    onCycleCamera,
+    onSwapShoulder,
   } = props;
+
+  const [activeSkill, setActiveSkill] = useState<TouchSkillId>('roll');
+  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+
+  const isEn = lang === 'en';
   const opacityCls =
     touchOpacity === 'low'
-      ? 'opacity-45'
+      ? 'opacity-50'
       : touchOpacity === 'high'
-        ? 'opacity-90'
-        : 'opacity-65';
+        ? 'opacity-95'
+        : 'opacity-78';
   const t = getText(lang);
   const baseRadius = getConfig('stickRadiusPx');
   const radius =
@@ -667,18 +766,16 @@ export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(pro
       : buttonSize === 'lg'
         ? Math.round(baseRadius * 1.16)
         : baseRadius;
-  const tapSizeCls =
+
+  // Compact emulator ABXY diamond dimensions (always >= 48px touch targets, fits 360px portrait & landscape!)
+  const padPx = buttonSize === 'sm' ? 148 : buttonSize === 'lg' ? 186 : 166;
+  const btnPx = buttonSize === 'sm' ? 52 : buttonSize === 'lg' ? 66 : 58;
+  const btnTextCls =
     buttonSize === 'sm'
-      ? 'w-14 h-14 text-[10px]'
+      ? 'text-[9px]'
       : buttonSize === 'lg'
-        ? 'w-20 h-20 text-xs'
-        : 'w-16 h-16 sm:w-[72px] sm:h-[72px] text-[11px]';
-  const holdSizeCls =
-    buttonSize === 'sm'
-      ? 'w-14 h-14 text-[10px]'
-      : buttonSize === 'lg'
-        ? 'w-[84px] h-[84px] text-xs'
-        : 'w-16 h-16 sm:w-20 sm:h-20 text-[11px]';
+        ? 'text-[11px]'
+        : 'text-[10px]';
 
   const romBtn = resolveRomanceAction({
     ...props,
@@ -691,51 +788,255 @@ export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(pro
     nearGimmick: Boolean(props.nearGimmick),
   });
 
+  const skills: Array<{
+    id: TouchSkillId;
+    icon: string;
+    label: string;
+    cd: number;
+    cls: string;
+    fire: () => void;
+  }> = [
+    {
+      id: 'roll',
+      icon: '🌀',
+      label: isEn ? 'Roll' : '回避',
+      cd: rollCooldown,
+      cls: 'border-sky-300 bg-sky-900/90 text-sky-100',
+      fire: () => onTriggerRoll?.(),
+    },
+    {
+      id: 'flash',
+      icon: '⚡',
+      label: isEn ? 'Flash' : '閃光',
+      cd: flashReady ? 0 : Math.max(1, flashCooldown),
+      cls: 'border-amber-300 bg-amber-900/90 text-amber-100',
+      fire: () => onTriggerFlash?.(),
+    },
+    {
+      id: 'whistle',
+      icon: '✊',
+      label: isEn ? 'Lure' : '陽動',
+      cd: whistleCooldown,
+      cls: 'border-cyan-300 bg-cyan-950/90 text-cyan-100',
+      fire: () => onTriggerWhistle?.(),
+    },
+    {
+      id: 'pose',
+      icon: '😎',
+      label: isEn ? 'Pose' : 'ポーズ',
+      cd: poseCooldown,
+      cls: 'border-pink-300 bg-pink-950/90 text-pink-100',
+      fire: () => onTriggerPose?.(),
+    },
+  ];
+  const curSkill = skills.find((sk) => sk.id === activeSkill) ?? skills[0];
+  const outOfFilm = !filmUnlimited && filmRemaining <= 0;
+
   return (
     <div className="absolute inset-0 z-30 pointer-events-none select-none">
+      {/* LEFT THUMB: Analog Floating (or Fixed) Movement Stick */}
       <FloatingStick
         touch={touchRef}
         radius={radius}
         axis="xy"
         fixedStick={fixedStick}
         opacityClass={opacityCls}
-        ariaLabel={lang === 'en' ? 'Move Stick' : '移動スティック'}
+        ariaLabel={isEn ? 'Move Stick' : '移動スティック'}
         className={`${
           leftHanded ? 'right-8' : 'left-8'
-        } w-[calc(50%-40px)] max-w-[230px] h-[45%] max-h-[195px] min-h-[120px]`}
-        style={{bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))'}}
+        } w-[calc(50%-40px)] max-w-[215px] h-[44%] max-h-[185px] min-h-[120px]`}
+        style={{bottom: 'calc(26px + env(safe-area-inset-bottom, 0px))'}}
       />
+
+      {/* RIGHT THUMB: Tap-Selectable Skill Dock + Console Emulator ABXY Diamond */}
       <div
         className={`absolute ${
-          leftHanded ? 'left-8 justify-start' : 'right-8 justify-end'
-        } flex flex-wrap items-end gap-3 max-w-[calc(50%-40px)]`}
-        style={{bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))'}}>
-        <TapButton
-          touch={touchRef}
-          name="romance"
-          opacityClass={opacityCls}
-          className={`${tapSizeCls} min-w-[48px] min-h-[48px] rounded-full border-2 text-white font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0 ${romBtn.cls}`}>
-          <span>{romBtn.label}</span>
-          {romBtn.sub && (
-            <span className={`text-[9px] ${romBtn.subCls}`}>{romBtn.sub}</span>
-          )}
-        </TapButton>
-        <TapButton
-          touch={touchRef}
-          name="ambush"
-          opacityClass={opacityCls}
-          className={`${tapSizeCls} min-w-[48px] min-h-[48px] rounded-full border-2 text-white font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0 ${ambBtn.cls}`}>
-          <span>{ambBtn.label}</span>
-          <span className={`text-[10px] ${ambBtn.subCls}`}>{ambBtn.sub}</span>
-        </TapButton>
-        <HoldButton
-          touch={touchRef}
-          name="sneak"
-          opacityClass={opacityCls}
-          className={`${holdSizeCls} min-w-[48px] min-h-[48px] rounded-full border-2 border-sky-200 bg-sky-700/80 text-white font-extrabold leading-tight shadow-lg flex flex-col items-center justify-center shrink-0`}>
-          <span>{t.touchSneak}</span>
-          <span className="text-[9px] text-sky-100">{t.touchHold}</span>
-        </HoldButton>
+          leftHanded ? 'left-8 items-start' : 'right-8 items-end'
+        } flex flex-col gap-1.5`}
+        style={{bottom: 'calc(24px + env(safe-area-inset-bottom, 0px))'}}>
+        {/* Expandable 1-Tap Skill & Camera View Selector Tray (iPad / Action RPG style!) */}
+        {skillMenuOpen && (
+          <div className="pointer-events-auto rounded-2xl bg-slate-950/92 border border-amber-400/75 p-1.5 shadow-2xl backdrop-blur-md flex flex-col gap-1">
+            <div className="grid grid-cols-2 gap-1">
+              {skills.map((sk) => {
+                const selected = sk.id === activeSkill;
+                const onCd = sk.cd > 0;
+                return (
+                  <DirectPadButton
+                    key={sk.id}
+                    opacityClass="opacity-100"
+                    onTrigger={() => {
+                      setActiveSkill(sk.id);
+                      if (!onCd) sk.fire();
+                      setSkillMenuOpen(false);
+                    }}
+                    className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-[10px] font-black flex items-center justify-center gap-1 whitespace-nowrap ${
+                      selected
+                        ? 'ring-2 ring-amber-300 ' + sk.cls
+                        : sk.cls
+                    } ${onCd ? 'opacity-55' : ''}`}>
+                    <span>{sk.icon}</span>
+                    <span>{onCd ? `${sk.cd}s` : sk.label}</span>
+                  </DirectPadButton>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-1 pt-0.5 border-t border-slate-700/80">
+              {onCycleCamera && (
+                <DirectPadButton
+                  opacityClass="opacity-100"
+                  onTrigger={() => {
+                    onCycleCamera();
+                    setSkillMenuOpen(false);
+                  }}
+                  className="flex-1 min-h-[32px] px-2 py-0.5 rounded-lg bg-slate-800 border border-slate-500 text-slate-100 text-[10px] font-black whitespace-nowrap">
+                  📷 {isEn ? 'Angle' : '視点切替'}
+                </DirectPadButton>
+              )}
+              {cameraPreset === 'shoulder' && onSwapShoulder && (
+                <DirectPadButton
+                  opacityClass="opacity-100"
+                  onTrigger={() => {
+                    onSwapShoulder();
+                    setSkillMenuOpen(false);
+                  }}
+                  className="min-h-[32px] px-2 py-0.5 rounded-lg bg-slate-800 border border-sky-400/70 text-sky-200 text-[10px] font-black whitespace-nowrap">
+                  {shoulderSide === 1 ? '▶肩' : '◀肩'}
+                </DirectPadButton>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Compact Equipped-Skill Quick Trigger + Tap-Select Toggle Pill */}
+        <div className="flex items-center gap-1">
+          <DirectPadButton
+            opacityClass={opacityCls}
+            disabled={curSkill.cd > 0}
+            onTrigger={curSkill.fire}
+            ariaLabel={curSkill.label}
+            className={`min-h-[36px] px-3 py-1 rounded-full border-2 shadow-lg text-[10px] font-black flex items-center gap-1 whitespace-nowrap ${curSkill.cls} ${
+              curSkill.cd > 0 ? 'opacity-50' : ''
+            }`}>
+            <span>{curSkill.icon}</span>
+            <span>{curSkill.cd > 0 ? `${curSkill.cd}s` : curSkill.label}</span>
+          </DirectPadButton>
+          <DirectPadButton
+            opacityClass={opacityCls}
+            onTrigger={() => setSkillMenuOpen((v) => !v)}
+            ariaLabel={isEn ? 'Select Skill' : 'スキル選択'}
+            className={`min-h-[36px] px-2.5 py-1 rounded-full border-2 shadow-lg text-[10px] font-black whitespace-nowrap ${
+              skillMenuOpen
+                ? 'bg-amber-400 text-stone-950 border-white'
+                : 'bg-slate-900/90 text-amber-200 border-amber-400/75'
+            }`}>
+            {isEn ? 'Skills' : 'スキル'} {skillMenuOpen ? '▼' : '▲'}
+          </DirectPadButton>
+        </div>
+
+        {/* Classic Console Emulator / iPad ABXY Diamond Cluster */}
+        <div
+          className="relative shrink-0"
+          style={{width: `${padPx}px`, height: `${padPx}px`}}>
+          {/* Subtle Translucent Pad Backing Ring for Authentic Handheld/iPad Feel */}
+          <div
+            className={`absolute inset-2 rounded-full border border-white/15 bg-slate-950/25 ${opacityCls}`}
+          />
+
+          {/* [X] TOP — Instant 📸 3D Optical Camera Launcher! */}
+          <DirectPadButton
+            opacityClass={opacityCls}
+            onTrigger={() => onOpenCamera?.()}
+            ariaLabel={isEn ? 'X: 3D Camera Viewfinder' : 'X: 3Dカメラ撮影'}
+            style={{
+              width: `${btnPx}px`,
+              height: `${btnPx}px`,
+              left: '50%',
+              top: '0px',
+              marginLeft: `${-btnPx * 0.5}px`,
+            }}
+            className={`absolute min-w-[48px] min-h-[48px] rounded-full border-2 text-white font-extrabold leading-tight shadow-xl flex flex-col items-center justify-center ${btnTextCls} ${
+              props.liveSnapReady
+                ? 'border-yellow-200 bg-gradient-to-br from-rose-500 via-amber-500 to-yellow-400 text-stone-950 animate-pulse shadow-[0_0_20px_rgba(251,191,36,0.85)]'
+                : outOfFilm
+                  ? 'border-slate-500 bg-slate-800/85 text-slate-300'
+                  : 'border-amber-200 bg-gradient-to-br from-rose-600 to-amber-600'
+            }`}>
+            <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-slate-950/90 border border-amber-300 text-amber-300 text-[9px] font-black flex items-center justify-center">
+              X
+            </span>
+            <span className="text-sm leading-none">📸</span>
+            <span className="text-[9px] font-black leading-none mt-0.5">
+              {filmUnlimited ? (isEn ? 'CAM' : '撮影') : `🎞️${filmRemaining}`}
+            </span>
+          </DirectPadButton>
+
+          {/* [Y] LEFT — Hold Sneak / Crawl (Sole HoldButton!) */}
+          <HoldButton
+            touch={touchRef}
+            name="sneak"
+            opacityClass={opacityCls}
+            style={{
+              width: `${btnPx}px`,
+              height: `${btnPx}px`,
+              left: '0px',
+              top: '50%',
+              marginTop: `${-btnPx * 0.5}px`,
+            }}
+            className={`absolute min-w-[48px] min-h-[48px] rounded-full border-2 border-sky-200 bg-gradient-to-br from-sky-600 to-indigo-700 text-white font-extrabold leading-tight shadow-xl flex flex-col items-center justify-center ${btnTextCls}`}>
+            <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-slate-950/90 border border-sky-300 text-sky-300 text-[9px] font-black flex items-center justify-center">
+              Y
+            </span>
+            <span>{t.touchSneak}</span>
+            <span className="text-[8px] text-sky-100 leading-none">{t.touchHold}</span>
+          </HoldButton>
+
+          {/* [B] RIGHT — Romance / Bribe / Gadget / Pet TapButton */}
+          <TapButton
+            touch={touchRef}
+            name="romance"
+            opacityClass={opacityCls}
+            style={{
+              width: `${btnPx}px`,
+              height: `${btnPx}px`,
+              right: '0px',
+              top: '50%',
+              marginTop: `${-btnPx * 0.5}px`,
+            }}
+            className={`absolute min-w-[48px] min-h-[48px] rounded-full border-2 text-white font-extrabold leading-tight shadow-xl flex flex-col items-center justify-center ${btnTextCls} ${romBtn.cls}`}>
+            <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-slate-950/90 border border-pink-300 text-pink-300 text-[9px] font-black flex items-center justify-center">
+              B
+            </span>
+            <span className="px-0.5 truncate max-w-full">{romBtn.label}</span>
+            {romBtn.sub && (
+              <span className={`text-[8px] leading-none ${romBtn.subCls}`}>
+                {romBtn.sub}
+              </span>
+            )}
+          </TapButton>
+
+          {/* [A] BOTTOM — Primary Anchor Action (Ambush / Doors / Terminal / Hide) */}
+          <TapButton
+            touch={touchRef}
+            name="ambush"
+            opacityClass={opacityCls}
+            style={{
+              width: `${btnPx + 6}px`,
+              height: `${btnPx + 6}px`,
+              left: '50%',
+              bottom: '0px',
+              marginLeft: `${-(btnPx + 6) * 0.5}px`,
+            }}
+            className={`absolute min-w-[48px] min-h-[48px] rounded-full border-2 text-white font-extrabold leading-tight shadow-2xl flex flex-col items-center justify-center ${btnTextCls} ${ambBtn.cls}`}>
+            <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-slate-950/90 border border-emerald-300 text-emerald-300 text-[9px] font-black flex items-center justify-center">
+              A
+            </span>
+            <span className="px-0.5 truncate max-w-full">{ambBtn.label}</span>
+            <span className={`text-[8px] leading-none ${ambBtn.subCls}`}>
+              {ambBtn.sub}
+            </span>
+          </TapButton>
+        </div>
       </div>
     </div>
   );

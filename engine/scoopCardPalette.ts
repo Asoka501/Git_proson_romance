@@ -1,7 +1,8 @@
 /**
- * Lightweight palette definitions for scoop card covers and editorial art.
- * Split out of scoopArtRenderer.ts so UI album grids do not pull the 100KB+
- * 2D CG renderer into the initial bundle.
+ * Lightweight Scoop Card Cover Palette Module (`v7.22`)
+ * Decoupled from the 100KB+ 2D CG renderer (`scoopArtRenderer.ts`) so `App.tsx`
+ * never pulls the full CG engine into the initial bundle!
+ * Module-scoped constant dictionary -> ZERO allocations per lookup.
  */
 import type {ScoopCardId} from '../types';
 
@@ -18,7 +19,16 @@ export interface PaletteTheme {
   gradeCool: string;
 }
 
-const CARD_PALETTE_MAP: Partial<Record<ScoopCardId, PaletteTheme>> = {
+export function hashCard(cardId: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < cardId.length; i++) {
+    h ^= cardId.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+const PALETTE_MAP: Partial<Record<ScoopCardId, PaletteTheme>> = {
   forbidden_rendezvous: {
     skyTop: '#130728',
     skyMid: '#701a5c',
@@ -261,30 +271,21 @@ const CARD_PALETTE_MAP: Partial<Record<ScoopCardId, PaletteTheme>> = {
   },
 };
 
-const FALLBACK_PALETTES: PaletteTheme[] = [
-  CARD_PALETTE_MAP.forbidden_rendezvous!,
-  CARD_PALETTE_MAP.phantom_heist!,
-  CARD_PALETTE_MAP.director_scandal!,
-  CARD_PALETTE_MAP.blackout_kiss!,
-  CARD_PALETTE_MAP.justice_hero!,
-  CARD_PALETTE_MAP.prison_musical!,
-  CARD_PALETTE_MAP.rival_paparazzi_ko!,
-  CARD_PALETTE_MAP.ocean_panic!,
+const FALLBACK_PRESETS: PaletteTheme[] = [
+  PALETTE_MAP.forbidden_rendezvous!,
+  PALETTE_MAP.phantom_heist!,
+  PALETTE_MAP.director_scandal!,
+  PALETTE_MAP.blackout_kiss!,
+  PALETTE_MAP.justice_hero!,
+  PALETTE_MAP.prison_musical!,
+  PALETTE_MAP.rival_paparazzi_ko!,
+  PALETTE_MAP.ocean_panic!,
 ];
 
-export function hashCardId(cardId: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < cardId.length; i++) {
-    h ^= cardId.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h);
-}
-
 export function resolvePalette(cardId: ScoopCardId): PaletteTheme {
-  const exact = CARD_PALETTE_MAP[cardId];
-  if (exact) return exact;
-  return FALLBACK_PALETTES[hashCardId(cardId) % FALLBACK_PALETTES.length];
+  const direct = PALETTE_MAP[cardId];
+  if (direct) return direct;
+  return FALLBACK_PRESETS[hashCard(cardId) % FALLBACK_PRESETS.length];
 }
 
 export function getCardCoverAccent(cardId: ScoopCardId): {

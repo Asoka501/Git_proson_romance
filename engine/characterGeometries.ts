@@ -145,7 +145,7 @@ function buildSculptedHead(isFeminine = true): THREE.BufferGeometry {
           [0.118, 0.328],
           [0.0, HEAD_H],
         ],
-    60,
+    34,
     isFeminine ? 0.922 : 0.96,
     0.985,
   );
@@ -355,8 +355,8 @@ function buildMultiStrandSculptedBangs(isInnerLayer = false): THREE.BufferGeomet
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
-  const segU = 4; // 5 cross-section verts (left edge -> left shoulder -> volumetric ridge -> right shoulder -> right edge)
-  const segV = 10;
+  const segU = 2; // 3 cross-section verts (left edge -> raised 3D diamond ridge -> right edge, 65% lighter!)
+  const segV = 6;
 
   for (let s = 0; s < strands.length; s++) {
     const st = strands[s];
@@ -432,9 +432,9 @@ function buildSculptedHairCurtain(
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
-  const segU = 4; // 5 cross-section verts per volumetric diamond-ridge lock!
-  const segV = 14;
-  const lockCount = tuckInward ? 15 : 17;
+  const segU = 2; // 3 cross-section verts per volumetric diamond-ridge lock (65% lighter!)
+  const segV = 8;
+  const lockCount = tuckInward ? 11 : 13;
 
   for (let li = 0; li < lockCount; li++) {
     const uNorm = (li / (lockCount - 1)) * 2 - 1; // -1 (left ear) .. 0 (center back) .. +1 (right ear)
@@ -538,9 +538,9 @@ function buildSculptedPonytailFan(): THREE.BufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
-  const segU = 4;
-  const segV = 14;
-  const lockCount = 11;
+  const segU = 2;
+  const segV = 8;
+  const lockCount = 9;
 
   for (let li = 0; li < lockCount; li++) {
     const uNorm = (li / (lockCount - 1)) * 2 - 1; // -1 .. +1
@@ -621,7 +621,7 @@ function buildSculptedFeminineTorso(): THREE.BufferGeometry {
       [0.068, 0.588], // slender neck base
       [0.0, 0.598],
     ],
-    44,
+    24,
     1.03,
     0.78,
   );
@@ -690,7 +690,7 @@ function buildSculptedMaleTorso(isBroad: boolean): THREE.BufferGeometry {
       [0.088 * s, 0.605],
       [0.0, 0.618],
     ],
-    32,
+    20,
     isBroad ? 1.15 : 1.12,
     isBroad ? 0.85 : 0.8,
   );
@@ -732,7 +732,7 @@ function buildSculptedFemininePelvis(): THREE.BufferGeometry {
       [0.112, 0.142], // meets cinched waist cleanly
       [0.0, 0.152],
     ],
-    36,
+    20,
     1.18,
     0.9,
   );
@@ -801,8 +801,8 @@ function buildJacketLapelCollar(): THREE.BufferGeometry {
  * Cycle 25 — Ultra-Fine 64-Segment Couture Scalloped Lace Petticoat Ruffle Ring!
  */
 function buildPetticoatRuffle(): THREE.BufferGeometry {
-  const segX = 64;
-  const segY = 10;
+  const segX = 28;
+  const segY = 5;
   const geom = new THREE.PlaneGeometry(1, 1, segX, segY);
   const pos = geom.attributes.position;
 
@@ -835,8 +835,8 @@ function buildPetticoatRuffle(): THREE.BufferGeometry {
  * Creates a dreamy 2-tier idol/princess flared dress silhouette with delicate wave gathers.
  */
 function buildSkirtTieredOverFrill(): THREE.BufferGeometry {
-  const segX = 56;
-  const segY = 8;
+  const segX = 24;
+  const segY = 4;
   const geom = new THREE.PlaneGeometry(1, 1, segX, segY);
   const pos = geom.attributes.position;
 
@@ -1028,30 +1028,49 @@ function buildPuffShoulderFrill(): THREE.BufferGeometry {
  * - Natural salon off-center hair-part furrow with fluffy lifted roots on BOTH sides (ZERO flat helmet!)
  * - 20 delicate radial silky strand ripples that catch the dual Angel-Ring shader!
  */
+/**
+ * Seamless Full-Skull Hair Crown & Occiput Base (`v7.23`):
+ * Wraps smoothly from crown down behind the ears & nape (+Z) while rising cleanly
+ * above the forehead (-Z) — eliminates the ugly mid-head horizontal bowl-cut seam!
+ */
 function buildSculptedHairCrown(): THREE.BufferGeometry {
-  const geom = new THREE.SphereGeometry(0.182, 44, 24, 0, Math.PI * 2, 0, Math.PI * 0.58);
+  const geom = new THREE.SphereGeometry(0.184, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.72);
   const pos = geom.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i) * 0.955;
+    let x = pos.getX(i) * 0.965;
     let y = pos.getY(i);
     let z = pos.getZ(i);
-    const theta = Math.atan2(x, z);
+    const theta = Math.atan2(x, z); // 0 = rear +Z, ±PI = front -Z
     const horizR = Math.hypot(x, z);
     const poleFade = THREE.MathUtils.clamp(horizR / 0.065, 0, 1);
     const crownMask = THREE.MathUtils.clamp(y / 0.135, 0, 1);
+    const isLowerRim = y < 0;
+    const lowerT = isLowerRim ? THREE.MathUtils.clamp(-y / 0.125, 0, 1) : 0;
 
-    // Graceful salon off-center part furrow (x ≈ 0.018) flanked by airy root-volume pillows!
-    const dxPart = x - 0.018;
-    const partDip = Math.exp(-Math.pow(dxPart / 0.016, 2)) * crownMask * 0.013;
+    // Gentle off-center hair part furrow + natural soft root fullness
+    const dxPart = x - 0.016;
+    const partDip = Math.exp(-Math.pow(dxPart / 0.016, 2)) * crownMask * 0.01;
     const rootLift =
-      (Math.exp(-Math.pow((dxPart + 0.048) / 0.036, 2)) +
-        Math.exp(-Math.pow((dxPart - 0.048) / 0.036, 2))) *
+      (Math.exp(-Math.pow((dxPart + 0.046) / 0.038, 2)) +
+        Math.exp(-Math.pow((dxPart - 0.046) / 0.038, 2))) *
       crownMask *
-      0.012;
+      0.009;
 
-    // 20 fine silky radial hair waves
-    const strandRipple = Math.cos(theta * 20.0) * 0.0046 * poleFade;
-    const scaleR = 1 + strandRipple / 0.182;
+    // Subtle organic hair flow grooves (no harsh vertical stripe ridges)
+    const strandRipple = Math.cos(theta * 16.0) * 0.0028 * poleFade;
+    let scaleR = 1 + strandRipple / 0.184;
+
+    // Front forehead opening (-Z): lift lower front skirt cleanly above the eyes/brows!
+    const frontFactor = Math.max(0, -Math.cos(theta)); // 1 at front -Z, 0 at sides/back
+    if (isLowerRim) {
+      y += frontFactor * lowerT * 0.125;
+      // Gently taper lower rear nape inward to hug the occipital skull with ZERO step-off!
+      const rearFactor = Math.max(0, Math.cos(theta));
+      scaleR *= 1 - lowerT * (0.14 * rearFactor + 0.06 * (1 - rearFactor));
+      // Subtle feathered rear hairline points at nape bottom
+      y -= rearFactor * lowerT * 0.048;
+      y -= rearFactor * Math.pow(lowerT, 1.5) * Math.abs(Math.sin(theta * 5.0)) * 0.016;
+    }
 
     x *= scaleR;
     z *= scaleR;
@@ -1070,9 +1089,9 @@ function buildPrincessTwinTail(): THREE.BufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
-  const segU = 4;
-  const segV = 14;
-  const lockCount = 7;
+  const segU = 2;
+  const segV = 8;
+  const lockCount = 5;
 
   for (let li = 0; li < lockCount; li++) {
     const uNorm = (li / (lockCount - 1)) * 2 - 1; // -1..+1 around tail bundle
@@ -1135,23 +1154,30 @@ function buildPrincessTwinTail(): THREE.BufferGeometry {
  * Cycle 58 — Sculpted Salon Nape Hair Shell (replaces the old crude rear ball sphere!).
  * Hugs the occipital skull and tapers cleanly into layered neck hairline points.
  */
+/**
+ * Seamless Layered Nape Hair Shell (`v7.23`):
+ * Wraps cleanly ±118° behind BOTH ears (closing any pale side-skull gap!) and blends
+ * flush with the lower crown radius into feathered collar-skimming nape locks!
+ */
 function buildSculptedNapeShell(): THREE.BufferGeometry {
-  const segX = 28;
-  const segY = 12;
+  const segX = 22;
+  const segY = 8;
   const geom = new THREE.PlaneGeometry(1, 1, segX, segY);
   const pos = geom.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const uNorm = pos.getX(i) * 2; // -1..+1 around rear skull
+    const uNorm = pos.getX(i) * 2; // -1..+1 around rear & side skull
     const vDown = THREE.MathUtils.clamp(0.5 - pos.getY(i), 0, 1); // 0=upper occiput, 1=nape hairline
-    const theta = uNorm * 1.72; // wraps behind both ears cleanly
+    const theta = uNorm * 2.02; // ±115° wraps fully past both ears into sideburns!
+    const sideFade = 1 - 0.18 * Math.pow(Math.abs(uNorm), 2.2);
+    // Top edge tucks slightly inside crown radius (0.178) -> swells softly over occiput -> tapers cleanly to nape!
     const r =
-      THREE.MathUtils.lerp(0.174, 0.134, Math.pow(vDown, 1.3)) +
-      Math.sin(vDown * Math.PI) * 0.022 +
-      Math.cos(uNorm * Math.PI * 10.0) * 0.004 * Math.sin(vDown * Math.PI);
-    const tipScallop = Math.abs(Math.sin(uNorm * Math.PI * 5.0)) * 0.014 * vDown;
-    const x = Math.sin(theta) * r * 0.94;
+      THREE.MathUtils.lerp(0.18, 0.128, Math.pow(vDown, 1.25)) +
+      Math.sin(vDown * Math.PI) * 0.018 +
+      Math.cos(uNorm * Math.PI * 8.0) * 0.0045 * Math.sin(vDown * Math.PI);
+    const tipScallop = Math.abs(Math.sin(uNorm * Math.PI * 6.0)) * 0.019 * vDown;
+    const x = Math.sin(theta) * r * 0.965;
     const z = Math.cos(theta) * r;
-    const y = 0.092 - vDown * 0.24 - tipScallop;
+    const y = 0.072 - vDown * (0.245 * sideFade) - tipScallop;
     pos.setXYZ(i, x, y, z);
   }
   pos.needsUpdate = true;
@@ -1182,8 +1208,8 @@ function buildTempleEarTuckLock(): THREE.BufferGeometry {
  * and guarantee 0% see-through gaps from every camera angle!
  */
 function buildHairBackUnderShell(): THREE.BufferGeometry {
-  const segX = 28;
-  const segY = 12;
+  const segX = 16;
+  const segY = 6;
   const geom = new THREE.PlaneGeometry(1, 1, segX, segY);
   const pos = geom.attributes.position;
   for (let i = 0; i < pos.count; i++) {
@@ -2083,41 +2109,110 @@ export function getCharacterGeometryBank(): CharacterGeometryBank {
     return g;
   })();
 
+  // v7.23: Stylish Layered Protagonist Short Tousled Hair (full 360° crown-to-nape layered locks + sideburns!)
+  // Eliminates awkward floating top horn chunks & rear bald seams — looks awesome from Over-the-Shoulder camera!
   const hairMasculineSpiky = (() => {
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
-    const segU = 4;
-    const segV = 8;
-    const spikes: Array<[number, number, number, number, number]> = [
-      // [theta0, sweep, len, lift, topY]
-      [-1.18, -0.18, 0.145, 0.032, 0.14],
-      [-0.78, -0.12, 0.135, 0.042, 0.168],
-      [-0.42, -0.06, 0.128, 0.048, 0.185],
-      [-0.08, 0.08, 0.132, 0.052, 0.194],
-      [0.24, 0.12, 0.128, 0.048, 0.188],
-      [0.58, 0.15, 0.135, 0.042, 0.172],
-      [0.98, 0.18, 0.145, 0.034, 0.146],
-      // Rear dynamic crown spikes (+Z)
-      [-2.45, -0.12, 0.155, 0.036, 0.175],
-      [3.14, 0.06, 0.165, 0.042, 0.188],
-      [2.45, 0.12, 0.155, 0.036, 0.175],
-    ];
-    for (let si = 0; si < spikes.length; si++) {
-      const [th0, sw, len, lift, topY] = spikes[si];
+    const segU = 2;
+    const segV = 7;
+
+    interface LayerLock {
+      /** Angle around +Z rear (0 = center back +Z, ±PI/2 = ears, ±PI = front -Z) */
+      theta0: number;
+      sweep: number;
+      topY: number;
+      len: number;
+      halfSpan: number;
+      rStart: number;
+      rPeak: number;
+      rEnd: number;
+      ridge: number;
+      flareTip: number;
+    }
+
+    const locks: LayerLock[] = [];
+    // 1. 11 Overlapping Tapered Lower-Nape & Back-of-Head Layered Locks (zero gaps from behind!)
+    const rearCount = 11;
+    for (let i = 0; i < rearCount; i++) {
+      const u = (i / (rearCount - 1)) * 2 - 1; // -1..+1
+      const isOuter = i % 2 === 0;
+      const sideShorten = 1 - 0.18 * Math.pow(Math.abs(u), 1.8);
+      locks.push({
+        theta0: u * 1.98, // wraps all the way past both ears!
+        sweep: u * 0.08 + (isOuter ? 0.04 : -0.04),
+        topY: 0.145 - Math.abs(u) * 0.028,
+        len: (isOuter ? 0.305 : 0.275) * sideShorten,
+        halfSpan: 0.275,
+        rStart: 0.175,
+        rPeak: isOuter ? 0.205 : 0.194,
+        rEnd: 0.142,
+        ridge: isOuter ? 0.015 : 0.011,
+        flareTip: isOuter ? 0.016 : 0.006,
+      });
+    }
+    // 2. 7 Upper-Back & Crown Tousled Layered Strands (cascading smoothly from top crown over occiput!)
+    const upperCount = 7;
+    for (let i = 0; i < upperCount; i++) {
+      const u = (i / (upperCount - 1)) * 2 - 1;
+      const stagger = ((i * 29) % 10) / 10;
+      locks.push({
+        theta0: u * 1.65,
+        sweep: (i % 2 === 0 ? 1 : -1) * 0.11 + u * 0.05,
+        topY: 0.215 - Math.abs(u) * 0.022,
+        len: 0.22 + stagger * 0.045,
+        halfSpan: 0.29,
+        rStart: 0.118,
+        rPeak: 0.204,
+        rEnd: 0.186,
+        ridge: 0.014,
+        flareTip: 0.014,
+      });
+    }
+    // 3. Stylish Swept Sideburns framing both temples/ears seamlessly into the front bangs!
+    for (const side of [-1, 1] as const) {
+      locks.push({
+        theta0: side * 2.18,
+        sweep: -side * 0.12,
+        topY: 0.115,
+        len: 0.215,
+        halfSpan: 0.21,
+        rStart: 0.172,
+        rPeak: 0.184,
+        rEnd: 0.156,
+        ridge: 0.011,
+        flareTip: 0.004,
+      });
+    }
+
+    for (let li = 0; li < locks.length; li++) {
+      const lk = locks[li];
       const baseVert = positions.length / 3;
       for (let iv = 0; iv <= segV; iv++) {
-        const v = iv / segV;
-        const wEnv = (1 - v * 0.92) * (0.55 + Math.sin(v * Math.PI * 0.7) * 0.55);
-        const th = th0 + sw * v;
-        const r = 0.16 + Math.sin(v * Math.PI * 0.72) * (lift + 0.032) + v * 0.022;
-        const y = topY + Math.sin(v * Math.PI * 0.45) * 0.03 - v * len;
+        const v = iv / segV; // 0 = root, 1 = tapered feathered tip
+        const wEnv =
+          v < 0.22
+            ? 0.56 + (v / 0.22) * 0.44
+            : Math.pow(Math.max(0.04, 1 - (v - 0.22) / 0.78), 0.74);
+        const thCenter = lk.theta0 + lk.sweep * Math.pow(v, 1.25);
+        // Smooth dome-to-nape radial arch with a subtle lively anime tip flick!
+        const archR =
+          v < 0.45
+            ? THREE.MathUtils.lerp(lk.rStart, lk.rPeak, Math.sin((v / 0.45) * Math.PI * 0.5))
+            : THREE.MathUtils.lerp(lk.rPeak, lk.rEnd, Math.pow((v - 0.45) / 0.55, 1.15)) +
+              Math.pow(Math.max(0, v - 0.72) / 0.28, 1.8) * lk.flareTip;
+        const y = lk.topY - v * lk.len;
         for (let iu = 0; iu <= segU; iu++) {
           const uL = iu / segU;
           const uS = (uL - 0.5) * 2;
-          const a = th + uS * 0.22 * wEnv;
-          const rd = (1 - Math.abs(uS)) * 0.018 * (1 - v * 0.7);
-          positions.push(Math.sin(a) * (r + rd), y + rd * 0.3, -Math.cos(a) * (r + rd));
+          const ang = thCenter + uS * lk.halfSpan * wEnv;
+          const rd =
+            (1 - Math.abs(uS)) *
+            lk.ridge *
+            Math.sin(v * Math.PI * 0.88 + 0.12);
+          const r = archR + rd;
+          positions.push(Math.sin(ang) * r * 0.965, y, Math.cos(ang) * r);
           uvs.push(uL, 1 - v);
         }
       }
@@ -2128,7 +2223,7 @@ export function getCharacterGeometryBank(): CharacterGeometryBank {
           const b = a + 1;
           const c = a + stride;
           const d = c + 1;
-          indices.push(a, c, b, b, c, d);
+          indices.push(a, b, c, b, d, c);
         }
       }
     }

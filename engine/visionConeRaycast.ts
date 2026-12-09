@@ -168,33 +168,38 @@ function raycastBoxDist(
   return tMin >= 0 ? tMin : maxDist;
 }
 
-// Zero-allocation reusable typed-array buffers for spatial wall pre-filtering
-const MAX_CANDIDATE_WALLS = 128;
-const _candMinX = new Float32Array(MAX_CANDIDATE_WALLS);
-const _candMaxX = new Float32Array(MAX_CANDIDATE_WALLS);
-const _candMinZ = new Float32Array(MAX_CANDIDATE_WALLS);
-const _candMaxZ = new Float32Array(MAX_CANDIDATE_WALLS);
+// Zero-GC reusable AABB pre-filter buffer (4 floats per box: minX, maxX, minZ, maxZ)
+const MAX_FILTERED_BOXES = 96;
+const filteredBoxBuf = new Float32Array(MAX_FILTERED_BOXES * 4);
 
-interface VisionConeCache {
+interface ConeDirtyCache {
   ox: number;
   oz: number;
   rotY: number;
   maxRange: number;
   halfAngle: number;
-  arenaHalfSize: number;
   isSneaking: boolean;
   cartX: number;
   cartZ: number;
-  extraLen: number;
-  extraSig: number;
-  wallsRef: WallBox[] | null;
-  geomRef: THREE.BufferGeometry | null;
+  extraHash: number;
+  geom: THREE.BufferGeometry;
+}
+const coneCacheMap = new WeakMap<THREE.Mesh, ConeDirtyCache>();
+
+function hashExtraWalls(extraWalls?: WallBox[]): number {
+  if (!extraWalls || extraWalls.length === 0) return 0;
+  let h = extraWalls.length * 131;
+  for (let i = 0; i < extraWalls.length; i++) {
+    const w = extraWalls[i];
+    h = ((h << 5) - h + Math.round(w.x * 10) + Math.round(w.z * 10) * 31) | 0;
+  }
+  return h;
 }
 
 /**
- * Updates a live vision cone mesh's vertices in-place so the cone clips to the exact
- * millimeter against walls, pillars, lockers, crates, low cover (when sneaking),
- * the pushable meal cart, and the arena perimeter! Zero heap allocations per frame.
+ * Updates a live vision cone mesh's vertices in-place with:
+ *   1. Per-cone dirty cache (skips raycast & GPU upload completely when stationary!)
+ *   2. Cone-AABB pre-filtered flat Float32Array wall buffer (zero GC, avoids brute-force per-ray scan!)
  */
 export function updateOccludedVisionCone(params: {
   coneMesh: THREE.Mesh;
@@ -236,150 +241,139 @@ export function updateOccludedVisionCone(params: {
   if (rayCount <= 0) return;
 
   const safeMaxRange = Math.max(0.5, maxRange);
+  const extraHash = hashExtraWalls(extraWalls);
   const effCartX = ignoreCart ? 9999 : cartX;
   const effCartZ = ignoreCart ? 9999 : cartZ;
-  const extraLen = extraWalls ? extraWalls.length : 0;
-  let extraSig = 0;
-  if (extraWalls && extraLen > 0) {
-    for (let ei = 0; ei < extraLen; ei++) {
-      const ew = extraWalls[ei];
-      extraSig += ew.x * 31.1 + ew.z * 17.3 + ew.w * 7.7 + ew.d * 3.1;
-    }
-  }
 
-  // Skip redundant raycasting + GPU buffer upload when cone parameters are unchanged
-  const cache = coneMesh.userData.__vcCache as VisionConeCache | undefined;
+  // 1. Per-cone Dirty Cache check — skips all raycasts & GPU uploads when nothing changed!
+  const prev = coneCacheMap.get(coneMesh);
   if (
-    cache &&
-    cache.geomRef === geom &&
-    cache.wallsRef === walls &&
-    cache.arenaHalfSize === arenaHalfSize &&
-    cache.isSneaking === isSneaking &&
-    cache.extraLen === extraLen &&
-    Math.abs(cache.extraSig - extraSig) < 1e-4 &&
-    Math.abs(cache.ox - originX) < 0.005 &&
-    Math.abs(cache.oz - originZ) < 0.005 &&
-    Math.abs(cache.rotY - rotY) < 0.003 &&
-    Math.abs(cache.maxRange - safeMaxRange) < 0.01 &&
-    Math.abs(cache.halfAngle - halfAngle) < 0.003 &&
-    Math.abs(cache.cartX - effCartX) < 0.02 &&
-    Math.abs(cache.cartZ - effCartZ) < 0.02
+    prev &&
+    prev.geom === geom &&
+    prev.isSneaking === isSneaking &&
+    prev.extraHash === extraHash &&
+    Math.abs(prev.ox - originX) < 0.015 &&
+    Math.abs(prev.oz - originZ) < 0.015 &&
+    Math.abs(prev.rotY - rotY) < 0.008 &&
+    Math.abs(prev.maxRange - safeMaxRange) < 0.04 &&
+    Math.abs(prev.halfAngle - halfAngle) < 0.008 &&
+    Math.abs(prev.cartX - effCartX) < 0.04 &&
+    Math.abs(prev.cartZ - effCartZ) < 0.04
   ) {
     return;
   }
-  if (cache) {
-    cache.ox = originX;
-    cache.oz = originZ;
-    cache.rotY = rotY;
-    cache.maxRange = safeMaxRange;
-    cache.halfAngle = halfAngle;
-    cache.arenaHalfSize = arenaHalfSize;
-    cache.isSneaking = isSneaking;
-    cache.cartX = effCartX;
-    cache.cartZ = effCartZ;
-    cache.extraLen = extraLen;
-    cache.extraSig = extraSig;
-    cache.wallsRef = walls;
-    cache.geomRef = geom;
+
+  if (prev) {
+    prev.ox = originX;
+    prev.oz = originZ;
+    prev.rotY = rotY;
+    prev.maxRange = safeMaxRange;
+    prev.halfAngle = halfAngle;
+    prev.isSneaking = isSneaking;
+    prev.cartX = effCartX;
+    prev.cartZ = effCartZ;
+    prev.extraHash = extraHash;
+    prev.geom = geom;
   } else {
-    coneMesh.userData.__vcCache = {
+    coneCacheMap.set(coneMesh, {
       ox: originX,
       oz: originZ,
       rotY,
       maxRange: safeMaxRange,
       halfAngle,
-      arenaHalfSize,
       isSneaking,
       cartX: effCartX,
       cartZ: effCartZ,
-      extraLen,
-      extraSig,
-      wallsRef: walls,
-      geomRef: geom,
-    } satisfies VisionConeCache;
+      extraHash,
+      geom,
+    });
   }
 
-  const posArr = posAttr.array as Float32Array;
-  const uvArr = uvAttr.array as Float32Array;
+  // 2. Pre-filter walls, closed doors/shutters & meal cart into flat Float32Array against cone AABB!
+  const coneMinX = originX - safeMaxRange;
+  const coneMaxX = originX + safeMaxRange;
+  const coneMinZ = originZ - safeMaxRange;
+  const coneMaxZ = originZ + safeMaxRange;
+  let boxCount = 0;
+
   const wallLen = walls.length;
-  const bound = arenaHalfSize - 0.08;
-
-  // Spatial AABB broad-phase pre-filter once per cone instead of testing all walls on all 21 rays
-  const qMinX = originX - safeMaxRange;
-  const qMaxX = originX + safeMaxRange;
-  const qMinZ = originZ - safeMaxRange;
-  const qMaxZ = originZ + safeMaxRange;
-  let candCount = 0;
-
-  for (let wi = 0; wi < wallLen; wi++) {
+  for (let wi = 0; wi < wallLen && boxCount < MAX_FILTERED_BOXES; wi++) {
     const w = walls[wi];
     if (w.kind === 'bars') continue;
     if ((w.kind === 'table' || w.kind === 'desk') && !isSneaking) continue;
     const hw = w.w * 0.5;
     const hd = w.d * 0.5;
-    const minX = w.x - hw;
-    const maxX = w.x + hw;
-    if (maxX < qMinX || minX > qMaxX) continue;
-    const minZ = w.z - hd;
-    const maxZ = w.z + hd;
-    if (maxZ < qMinZ || minZ > qMaxZ) continue;
-    if (candCount < MAX_CANDIDATE_WALLS) {
-      _candMinX[candCount] = minX;
-      _candMaxX[candCount] = maxX;
-      _candMinZ[candCount] = minZ;
-      _candMaxZ[candCount] = maxZ;
-      candCount++;
+    const bMinX = w.x - hw;
+    const bMaxX = w.x + hw;
+    const bMinZ = w.z - hd;
+    const bMaxZ = w.z + hd;
+    if (
+      bMaxX < coneMinX ||
+      bMinX > coneMaxX ||
+      bMaxZ < coneMinZ ||
+      bMinZ > coneMaxZ
+    ) {
+      continue;
     }
+    const bi = boxCount * 4;
+    filteredBoxBuf[bi] = bMinX;
+    filteredBoxBuf[bi + 1] = bMaxX;
+    filteredBoxBuf[bi + 2] = bMinZ;
+    filteredBoxBuf[bi + 3] = bMaxZ;
+    boxCount += 1;
   }
 
-  if (extraWalls && extraLen > 0) {
-    for (let ei = 0; ei < extraLen; ei++) {
+  if (extraWalls && extraWalls.length > 0) {
+    for (let ei = 0; ei < extraWalls.length && boxCount < MAX_FILTERED_BOXES; ei++) {
       const ew = extraWalls[ei];
       const hw = ew.w * 0.5;
       const hd = ew.d * 0.5;
-      const minX = ew.x - hw;
-      const maxX = ew.x + hw;
-      if (maxX < qMinX || minX > qMaxX) continue;
-      const minZ = ew.z - hd;
-      const maxZ = ew.z + hd;
-      if (maxZ < qMinZ || minZ > qMaxZ) continue;
-      if (candCount < MAX_CANDIDATE_WALLS) {
-        _candMinX[candCount] = minX;
-        _candMaxX[candCount] = maxX;
-        _candMinZ[candCount] = minZ;
-        _candMaxZ[candCount] = maxZ;
-        candCount++;
+      const bMinX = ew.x - hw;
+      const bMaxX = ew.x + hw;
+      const bMinZ = ew.z - hd;
+      const bMaxZ = ew.z + hd;
+      if (
+        bMaxX < coneMinX ||
+        bMinX > coneMaxX ||
+        bMaxZ < coneMinZ ||
+        bMinZ > coneMaxZ
+      ) {
+        continue;
       }
+      const bi = boxCount * 4;
+      filteredBoxBuf[bi] = bMinX;
+      filteredBoxBuf[bi + 1] = bMaxX;
+      filteredBoxBuf[bi + 2] = bMinZ;
+      filteredBoxBuf[bi + 3] = bMaxZ;
+      boxCount += 1;
     }
   }
 
-  // Include pushable meal cart directly in candidate AABB list if within cone radius
-  const cartDx = effCartX - originX;
-  const cartDz = effCartZ - originZ;
-  const cartLim = safeMaxRange + 1.8;
   if (
     !ignoreCart &&
-    cartDx * cartDx + cartDz * cartDz < cartLim * cartLim &&
-    candCount < MAX_CANDIDATE_WALLS
+    boxCount < MAX_FILTERED_BOXES &&
+    Math.abs(cartX - originX) < safeMaxRange + 1.2 &&
+    Math.abs(cartZ - originZ) < safeMaxRange + 1.2
   ) {
-    _candMinX[candCount] = effCartX - 1.02;
-    _candMaxX[candCount] = effCartX + 1.02;
-    _candMinZ[candCount] = effCartZ - 0.68;
-    _candMaxZ[candCount] = effCartZ + 0.68;
-    candCount++;
+    const bi = boxCount * 4;
+    filteredBoxBuf[bi] = cartX - 1.02;
+    filteredBoxBuf[bi + 1] = cartX + 1.02;
+    filteredBoxBuf[bi + 2] = cartZ - 0.68;
+    filteredBoxBuf[bi + 3] = cartZ + 0.68;
+    boxCount += 1;
   }
 
-  const invRayCount = 1 / rayCount;
-  const invMaxRange = 1 / safeMaxRange;
-  const fullAngle = halfAngle * 2;
+  const posArr = posAttr.array as Float32Array;
+  const uvArr = uvAttr.array as Float32Array;
+  const bound = arenaHalfSize - 0.08;
+  const flatLen = boxCount * 4;
 
   for (let i = 0; i <= rayCount; i++) {
-    const frac = i * invRayCount;
-    const localA = -halfAngle + frac * fullAngle;
+    const frac = i / rayCount;
+    const localA = -halfAngle + frac * (halfAngle * 2);
     const localSin = Math.sin(localA);
     const localCos = Math.cos(localA);
 
-    // Transform local direction (sin(localA), -cos(localA)) by group rotation Y = rotY
     const worldAngle = localA - rotY;
     const dirX = Math.sin(worldAngle);
     const dirZ = -Math.cos(worldAngle);
@@ -402,18 +396,18 @@ export function updateOccludedVisionCone(params: {
       if (d >= 0 && d < bestDist) bestDist = d;
     }
 
-    // 2. Pre-filtered nearby walls, closed doors/shutters & meal cart (flat Float32Array loop)
-    for (let ci = 0; ci < candCount; ci++) {
+    // 2. Pre-filtered AABB obstacles in flat Float32Array (cache-friendly inner loop!)
+    for (let bi = 0; bi < flatLen; bi += 4) {
       const hit = raycastBoxDist(
         originX,
         originZ,
         dirX,
         dirZ,
         bestDist,
-        _candMinX[ci],
-        _candMaxX[ci],
-        _candMinZ[ci],
-        _candMaxZ[ci],
+        filteredBoxBuf[bi],
+        filteredBoxBuf[bi + 1],
+        filteredBoxBuf[bi + 2],
+        filteredBoxBuf[bi + 3],
       );
       if (hit < bestDist) bestDist = hit;
     }
@@ -425,8 +419,7 @@ export function updateOccludedVisionCone(params: {
 
     const ui = (i + 1) * 2;
     uvArr[ui] = frac;
-    const uvV = bestDist * invMaxRange;
-    uvArr[ui + 1] = uvV < 0.05 ? 0.05 : uvV > 1.0 ? 1.0 : uvV;
+    uvArr[ui + 1] = THREE.MathUtils.clamp(bestDist / safeMaxRange, 0.05, 1.0);
   }
 
   posAttr.needsUpdate = true;

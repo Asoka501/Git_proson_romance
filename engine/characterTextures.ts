@@ -171,10 +171,11 @@ export function getTorsoNormalMap(
     const W = 512;
     const H = 512;
     const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
+    c.width = 256;
+    c.height = 256;
     const ctx = c.getContext('2d');
     if (!ctx) return null;
+    ctx.scale(0.5, 0.5);
 
     // Neutral mid height
     ctx.fillStyle = '#808080';
@@ -575,10 +576,11 @@ export function getFaceTexture(
     const Y_ASPECT = PX_PER_UNIT_Y / PX_PER_UNIT_X; // 3.089
 
     const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
+    c.width = 512;
+    c.height = 512;
     const ctx = c.getContext('2d');
     if (!ctx) return null;
+    ctx.scale(0.5, 0.5);
 
     const fx = W * 0.5; // 512 = exact front center (-Z)
     const yToCanvas = (y3d: number) => H * (1 - y3d / HEAD_H);
@@ -1292,14 +1294,15 @@ export function getHairStrandTexture(
   if (hit) return hit;
 
   try {
-    // Cycle 74: 512x512 Salon Ombré & Balayage 256-Strand Ultra-Silky Anime Hair Texture!
+    // Lightweight 256x256 Salon Ombré & Balayage Silky Anime Hair Texture (75% less VRAM!)
     const W = 512;
     const H = 512;
     const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
+    c.width = 256;
+    c.height = 256;
     const ctx = c.getContext('2d');
     if (!ctx) return null;
+    ctx.scale(0.5, 0.5);
 
     const baseC = new THREE.Color(hairColor);
     const hsl = {h: 0, s: 0, l: 0};
@@ -1568,17 +1571,15 @@ export function getTorsoTexture(
   if (hit) return hit;
 
   try {
-    const W = 512;
-    const H = 512;
+    const W = 256;
+    const H = 256;
     const canvas = document.createElement('canvas');
     canvas.width = W;
     canvas.height = H;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
 
-    // Scale drawing space 2x cleanly from 256 -> 512 while unlocking crisp hi-res AO & folds!
     ctx.save();
-    ctx.scale(2, 2);
     const w = 256;
     const h = 256;
 

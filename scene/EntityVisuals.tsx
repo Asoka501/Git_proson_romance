@@ -97,15 +97,9 @@ export const NpcEmotionRig = React.memo(function NpcEmotionRig({
   const bank = useMemo(() => getCharacterGeometryBank(), []);
   const ringRef = useRef<THREE.Group>(null);
   const heartRef = useRef<THREE.Group>(null);
-  const hasTickedRef = useRef(false);
-
-  useEffect(() => {
-    hasTickedRef.current = false;
-  }, [mood, heightScale]);
 
   useFrame(({clock, camera}) => {
-    if (isPaused && hasTickedRef.current) return;
-    hasTickedRef.current = true;
+    if (isPaused) return;
     const t = clock.getElapsedTime();
     if (ringRef.current) {
       ringRef.current.rotation.y = t * 5.2;
@@ -152,12 +146,11 @@ export const NpcEmotionRig = React.memo(function NpcEmotionRig({
     return (
       <group ref={heartRef} position={[0, 2.45 * heightScale, 0]}>
         <mesh geometry={bank.heartBrooch} scale={[5.2, 5.2, 5.2]}>
-          <meshPhysicalMaterial
+          <meshStandardMaterial
             color="#fb7185"
             emissive="#f43f5e"
             emissiveIntensity={0.95}
-            roughness={0.14}
-            clearcoat={1.0}
+            roughness={0.18}
           />
         </mesh>
         {[0, 1, 2].map((si) => {
@@ -564,6 +557,14 @@ export const NpcVisual = React.memo(function NpcVisual({
           </group>
         ) : (
           <HumanoidCharacter
+            lodDetail="npc"
+            isPaused={isPaused}
+            castShadow={
+              spec.role === 'director' ||
+              spec.role === 'warden' ||
+              spec.role === 'inspector_boss' ||
+              spec.role === 'boss_inmate'
+            }
             state={animState}
             toolType={
               spec.role === 'warden' ||
@@ -654,7 +655,6 @@ export const NpcVisual = React.memo(function NpcVisual({
             clothesColor={isDashingSuitGuard ? '#0f172a' : spec.clothesColor}
             pantsColor={isDashingSuitGuard ? '#09090b' : spec.pantsColor}
             gazeTargetRef={gazeTargetRef}
-            isPaused={isPaused}
           />
         )}
 
@@ -944,12 +944,11 @@ export const SecurityCameraVisual = React.memo(function SecurityCameraVisual({
               </mesh>
               <mesh position={[0, -0.045, 0]} scale={[1, 0.36, 1]}>
                 <sphereGeometry args={[0.085, 16, 12]} />
-                <meshPhysicalMaterial
+                <meshStandardMaterial
                   color={isBlackout ? '#334155' : '#fef08a'}
                   emissive={isBlackout ? '#000000' : '#facc15'}
                   emissiveIntensity={isBlackout ? 0 : 0.85}
-                  roughness={0.08}
-                  clearcoat={1}
+                  roughness={0.14}
                 />
               </mesh>
               {/* 8 Glowing Crimson IR Night-Vision Emitter Dots surrounding lens! */}
@@ -1351,13 +1350,13 @@ export const LureMesh = React.memo(function LureMesh({lure, isPaused}: {lure: Ru
         </mesh>
         {/* Custard Pudding Body */}
         <mesh position={[0, 0.16, 0]} castShadow>
-          <cylinderGeometry args={[0.19, 0.26, 0.24, 18]} />
-          <meshPhysicalMaterial color="#fde047" emissive="#ca8a04" emissiveIntensity={0.25} roughness={0.25} clearcoat={0.6} />
+          <cylinderGeometry args={[0.19, 0.26, 0.24, 16]} />
+          <meshStandardMaterial color="#fde047" emissive="#ca8a04" emissiveIntensity={0.25} roughness={0.25} />
         </mesh>
         {/* Glossy Dark Caramel Glaze Cap */}
         <mesh position={[0, 0.265, 0]}>
-          <cylinderGeometry args={[0.195, 0.205, 0.07, 18]} />
-          <meshPhysicalMaterial color="#78350f" roughness={0.14} clearcoat={0.9} />
+          <cylinderGeometry args={[0.195, 0.205, 0.07, 16]} />
+          <meshStandardMaterial color="#78350f" roughness={0.18} />
         </mesh>
         {/* Whipped Cream Swirl & Bright Cherry on Top */}
         <mesh position={[0, 0.33, 0]}>
@@ -1365,8 +1364,8 @@ export const LureMesh = React.memo(function LureMesh({lure, isPaused}: {lure: Ru
           <meshStandardMaterial color="#ffffff" roughness={0.5} />
         </mesh>
         <mesh position={[0, 0.39, 0]}>
-          <sphereGeometry args={[0.055, 10, 10]} />
-          <meshPhysicalMaterial color="#e11d48" emissive="#be123c" emissiveIntensity={0.45} roughness={0.15} clearcoat={0.9} />
+          <sphereGeometry args={[0.055, 8, 8]} />
+          <meshStandardMaterial color="#e11d48" emissive="#be123c" emissiveIntensity={0.45} roughness={0.2} />
         </mesh>
       </group>
       <mesh ref={ringRef} position={[0, 0.06, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -1648,10 +1647,6 @@ export const WaxPoolMesh = React.memo(function WaxPoolMesh({wax, isPaused}: {wax
 
 /**
  * High-Detail Quadcopter Cinema Press Drone + Reinforced Parachute Air-Drop Supply Crate!
- * Features: sculpted carbon-fiber & yellow-stripe fuselage, 4 diagonal arms, 4 circular
- * rotor-guard shrouds, 4 independently spinning propellers with motion-blur discs,
- * ventral 2-axis gimbal camera pod, red/green navigation LEDs, curved carbon skids,
- * AND an air-drop crate with ribbed corner bumpers, brass latches & 4 parachute cords!
  */
 export const PressDroneSupplyMesh = React.memo(function PressDroneSupplyMesh({
   drop,
@@ -2208,6 +2203,7 @@ export const SunLight = React.memo(function SunLight({
   castShadow?: boolean;
 }) {
   const lightRef = useRef<THREE.DirectionalLight>(null);
+  const lastFocusRef = useRef<{x: number; z: number}>({x: 9999, z: 9999});
   const {camera} = useThree();
 
   useFrame(() => {
@@ -2218,6 +2214,12 @@ export const SunLight = React.memo(function SunLight({
       .copy(camera.position)
       .addScaledVector(sunForward, FEEL_TUNING.sunFocusDistance);
     sunFocus.y = 0;
+    // Only update shadow camera frustum when focus moves > 0.45m (cuts matrix churn & shadow shimmer!)
+    const dx = sunFocus.x - lastFocusRef.current.x;
+    const dz = sunFocus.z - lastFocusRef.current.z;
+    if (dx * dx + dz * dz < 0.2) return;
+    lastFocusRef.current.x = sunFocus.x;
+    lastFocusRef.current.z = sunFocus.z;
     light.position.set(
       sunFocus.x + FEEL_TUNING.sunOffset[0],
       sunFocus.y + FEEL_TUNING.sunOffset[1],
@@ -2233,15 +2235,15 @@ export const SunLight = React.memo(function SunLight({
       intensity={getConfig('sunIntensity')}
       color={isBlackout ? '#d8b4fe' : getConfig('sunColor')}
       castShadow={castShadow}
-      shadow-mapSize={[1024, 1024]}
+      shadow-mapSize={[512, 512]}
       shadow-camera-near={0.5}
-      shadow-camera-far={80}
+      shadow-camera-far={72}
       shadow-camera-left={-FEEL_TUNING.sunShadowExtent}
       shadow-camera-right={FEEL_TUNING.sunShadowExtent}
       shadow-camera-top={FEEL_TUNING.sunShadowExtent}
       shadow-camera-bottom={-FEEL_TUNING.sunShadowExtent}
-      shadow-bias={-0.0005}
-      shadow-normalBias={0.02}
+      shadow-bias={-0.0008}
+      shadow-normalBias={0.03}
     />
   );
 });

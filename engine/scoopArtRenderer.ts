@@ -20,7 +20,7 @@ import {getScoopCardMeta} from '../scoopAlbum';
 import type {Lang, ScoopCardId} from '../types';
 import {
   getCardCoverAccent,
-  hashCardId as hashCard,
+  hashCard,
   resolvePalette,
   type PaletteTheme,
 } from './scoopCardPalette';
@@ -153,7 +153,6 @@ function ensurePatterns(ctx: CanvasRenderingContext2D): {
   }
   return {grain: cachedGrainPattern, halftone: cachedHalftonePattern};
 }
-
 
 function buildSceneSpec(cardId: ScoopCardId): CardSceneSpec {
   const pal = resolvePalette(cardId);

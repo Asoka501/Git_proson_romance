@@ -71,6 +71,7 @@ import {FEEL_TUNING} from '../engine/feelTuning';
 import {
   CraftedRoseProp,
   DetailedPressCamera,
+  getEnvelopeTexture,
   getSculptedBananaGeometry,
 } from '../engine/propAssets';
 import type {NpcReactionKind, PlayerLocomotionRig} from '../engine/simTypes';
@@ -249,12 +250,14 @@ export interface HumanoidCharacterProps {
   expression?: CharacterExpression;
   showContactShadow?: boolean;
   castShadow?: boolean;
+  /** 'full' = Showcase Player/Studio detail; 'npc' = ultra-lightweight GPU LOD pruning 30+ micro-draw-calls per NPC! */
+  lodDetail?: 'full' | 'npc';
+  /** Stops 60Hz bone, cloth & eye-gaze simulation while game is paused (allows 1 sync frame after outfit/pose change). */
+  isPaused?: boolean;
   /** Optional 60Hz zero-allocation locomotion rig (used by the Player for exact phase-locked animations). */
   locomotionRef?: MutableRefObject<PlayerLocomotionRig>;
   /** Optional 3D world-space target for live eye-gaze tracking (e.g., player face for NPCs; defaults to camera). */
   gazeTargetRef?: MutableRefObject<THREE.Vector3>;
-  /** When true, freezes 60Hz animation/cloth/gaze updates after posing the initial frame. */
-  isPaused?: boolean;
 }
 
 const DEFAULT_HAIR_BY_STYLE: Record<CharacterStyle, string> = {
@@ -292,47 +295,51 @@ const DEFAULT_HAIRSTYLE_BY_STYLE: Record<CharacterStyle, HairStyleId> = {
 
 export const HumanoidCharacter = React.memo(
   forwardRef<THREE.Group, HumanoidCharacterProps>(function HumanoidCharacter(
-  {
-    position = DEFAULT_POSITION,
-    rotation = DEFAULT_ROTATION,
-    state = 'idle',
-    toolType = 'none',
-    heldProp = 'none',
-    firstPersonMode = false,
-    skinColor = '#fcd5b5',
-    clothesColor = '#3b82f6',
-    pantsColor = '#1e3a8a',
-    hairColor,
-    characterStyle = 'player',
-    bodyType,
-    hairStyle,
-    headgear = 'none',
-    headgearColor,
-    eyewear = 'none',
-    hatDetached = false,
-    skirtFlutter = false,
-    windGust = 0,
-    galaDance = false,
-    hitStagger = false,
-    knockedDown = false,
-    knockdownVariant = 0,
-    reactionKind = 'none',
-    damageTier = 0,
-    bareArms = false,
-    defeatKind = 'none',
-    arrested = false,
-    cosplay = 'none',
-    wearSkirt,
-    expression = 'normal',
-    showContactShadow = true,
-    castShadow = true,
-    locomotionRef,
-    gazeTargetRef,
-    isPaused = false,
-  }: HumanoidCharacterProps,
-  ref,
-) {
-  const bank = useMemo(() => getCharacterGeometryBank(), []);
+    {
+      position = DEFAULT_POSITION,
+      rotation = DEFAULT_ROTATION,
+      state = 'idle',
+      toolType = 'none',
+      heldProp = 'none',
+      firstPersonMode = false,
+      skinColor = '#fcd5b5',
+      clothesColor = '#3b82f6',
+      pantsColor = '#1e3a8a',
+      hairColor,
+      characterStyle = 'player',
+      bodyType,
+      hairStyle,
+      headgear = 'none',
+      headgearColor,
+      eyewear = 'none',
+      hatDetached = false,
+      skirtFlutter = false,
+      windGust = 0,
+      galaDance = false,
+      hitStagger = false,
+      knockedDown = false,
+      knockdownVariant = 0,
+      reactionKind = 'none',
+      damageTier = 0,
+      bareArms = false,
+      defeatKind = 'none',
+      arrested = false,
+      cosplay = 'none',
+      wearSkirt,
+      expression = 'normal',
+      showContactShadow = true,
+      castShadow = true,
+      lodDetail = 'full',
+      isPaused = false,
+      locomotionRef,
+      gazeTargetRef,
+    }: HumanoidCharacterProps,
+    ref,
+  ) {
+    const isFullDetail = lodDetail === 'full';
+    const lodTickRef = useRef(Math.floor(Math.random() * 4));
+    const pausedPoseSyncedRef = useRef(false);
+    const bank = useMemo(() => getCharacterGeometryBank(), []);
   const facialBank = useMemo(() => getFacialGeometryBank(), []);
   const roughMap = useMemo(() => getFabricRoughnessMap(), []);
   const resolvedBody: BodyType =
@@ -770,8 +777,8 @@ export const HumanoidCharacter = React.memo(
       makeSilkyHairOnBeforeCompile(
         0.0,
         colors.hairHighlight,
-        isFeminine ? 0.46 : 0.18,
-        isFeminine ? 0.32 : 0.16,
+        isFeminine ? 0.34 : 0.14,
+        isFeminine ? 0.24 : 0.12,
       ),
     [isFeminine, colors.hairHighlight],
   );
@@ -783,132 +790,6 @@ export const HumanoidCharacter = React.memo(
       ),
     [isFeminine],
   );
-
-  // Shared per-character physical materials (replaces 35-45 duplicated JSX material instances per NPC!)
-  const sharedMats = useMemo(() => {
-    const hairCrown = new THREE.MeshPhysicalMaterial({
-      map: hairTex ?? null,
-      color: hairTex ? '#ffffff' : resolvedHair,
-      roughness: 0.4,
-      metalness: 0.04,
-      clearcoat: isFeminine ? 0.36 : 0.12,
-      clearcoatRoughness: 0.28,
-      side: THREE.DoubleSide,
-    });
-    hairCrown.onBeforeCompile = hairCrownSilkCompile;
-    hairCrown.customProgramCacheKey = CACHE_KEY_HAIR_SILK;
-
-    const hairSilk = new THREE.MeshPhysicalMaterial({
-      map: hairTex ?? null,
-      color: hairTex ? '#ffffff' : resolvedHair,
-      roughness: 0.4,
-      clearcoat: isFeminine ? 0.34 : 0.12,
-      clearcoatRoughness: 0.28,
-      side: THREE.DoubleSide,
-    });
-    hairSilk.onBeforeCompile = hairSilkShaderCompile;
-    hairSilk.customProgramCacheKey = CACHE_KEY_HAIR_SILK;
-
-    const skirtPanel = new THREE.MeshPhysicalMaterial({
-      map: skirtTex ?? null,
-      color: skirtTex ? '#ffffff' : colors.skirtCol,
-      normalMap: skirtNormalMap ?? null,
-      normalScale: SKIRT_NORMAL_SCALE,
-      roughnessMap: roughMap ?? null,
-      roughness: isRareCosplay ? 0.62 : 0.8,
-      metalness: 0.02,
-      sheen: isRareCosplay ? 0.72 : 0.52,
-      sheenRoughness: 0.6,
-      sheenColor: new THREE.Color(isRareCosplay ? '#fef08a' : colors.lightTrim),
-      side: THREE.DoubleSide,
-    });
-    skirtPanel.onBeforeCompile = skirtShaderCompile;
-    skirtPanel.customProgramCacheKey = CACHE_KEY_CLOTH_FLOW;
-
-    const coatOuter = new THREE.MeshPhysicalMaterial({
-      color: colors.coatOuterCol,
-      normalMap: skirtNormalMap ?? null,
-      normalScale: SKIRT_NORMAL_SCALE,
-      roughnessMap: roughMap ?? null,
-      roughness: 0.82,
-      metalness: 0.02,
-      sheen: 0.42,
-      sheenRoughness: 0.72,
-      sheenColor: new THREE.Color(colors.lightTrim),
-      side: THREE.DoubleSide,
-    });
-    coatOuter.onBeforeCompile = coatShaderCompile;
-    coatOuter.customProgramCacheKey = CACHE_KEY_CLOTH_FLOW;
-
-    const coatInner = new THREE.MeshPhysicalMaterial({
-      color: colors.coatInnerCol,
-      roughness: 0.62,
-      sheen: 0.6,
-      sheenRoughness: 0.55,
-      side: THREE.BackSide,
-    });
-    coatInner.onBeforeCompile = coatShaderCompile;
-    coatInner.customProgramCacheKey = CACHE_KEY_CLOTH_FLOW;
-
-    const bowCol = isRareCosplay ? '#facc15' : colors.neckRibbonCol;
-    const waistBow = new THREE.MeshPhysicalMaterial({
-      color: bowCol,
-      roughness: 0.42,
-      sheen: 0.82,
-      sheenColor: new THREE.Color('#ffffff'),
-      side: THREE.DoubleSide,
-    });
-
-    const waistBowTail = new THREE.MeshPhysicalMaterial({
-      color: bowCol,
-      roughness: 0.48,
-      sheen: 0.78,
-      sheenColor: new THREE.Color('#ffffff'),
-      side: THREE.DoubleSide,
-    });
-    waistBowTail.onBeforeCompile = ribbonShaderCompile;
-    waistBowTail.customProgramCacheKey = CACHE_KEY_CLOTH_FLOW;
-
-    return {
-      hairCrown,
-      hairSilk,
-      skirtPanel,
-      coatOuter,
-      coatInner,
-      waistBow,
-      waistBowTail,
-    };
-  }, [
-    coatShaderCompile,
-    colors.coatInnerCol,
-    colors.coatOuterCol,
-    colors.lightTrim,
-    colors.neckRibbonCol,
-    colors.skirtCol,
-    hairCrownSilkCompile,
-    hairSilkShaderCompile,
-    hairTex,
-    isFeminine,
-    isRareCosplay,
-    resolvedHair,
-    ribbonShaderCompile,
-    roughMap,
-    skirtNormalMap,
-    skirtShaderCompile,
-    skirtTex,
-  ]);
-
-  useEffect(() => {
-    return () => {
-      sharedMats.hairCrown.dispose();
-      sharedMats.hairSilk.dispose();
-      sharedMats.skirtPanel.dispose();
-      sharedMats.coatOuter.dispose();
-      sharedMats.coatInner.dispose();
-      sharedMats.waistBow.dispose();
-      sharedMats.waistBowTail.dispose();
-    };
-  }, [sharedMats]);
 
   // === P0 UNIFIED SINGLE-PIECE 12-BONE SKINNED MESH BODY (Cycle 11: Porcelain Sakura SSS on Skin!) ===
   const skinnedBody = useMemo(() => {
@@ -941,6 +822,146 @@ export const HumanoidCharacter = React.memo(
     return {mesh, mats, ...rig};
   }, [resolvedBody]);
 
+  // === 7 SHARED PER-CHARACTER GPU MATERIALS (replaces 35+ duplicated hair/skirt/coat/ribbon materials!) ===
+  const sharedMats = useMemo(() => {
+    const hairCrown = new THREE.MeshStandardMaterial({
+      roughness: 0.4,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+    hairCrown.onBeforeCompile = hairCrownSilkCompile;
+    hairCrown.customProgramCacheKey = CACHE_KEY_HAIR_SILK;
+
+    const hairSilk = new THREE.MeshStandardMaterial({
+      roughness: 0.4,
+      metalness: 0.03,
+      side: THREE.DoubleSide,
+    });
+    hairSilk.onBeforeCompile = hairSilkShaderCompile;
+    hairSilk.customProgramCacheKey = CACHE_KEY_HAIR_SILK;
+
+    const hairPlain = new THREE.MeshStandardMaterial({
+      roughness: 0.44,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+
+    const skirt = new THREE.MeshStandardMaterial({
+      roughness: 0.78,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    skirt.onBeforeCompile = skirtShaderCompile;
+    skirt.customProgramCacheKey = CACHE_KEY_CLOTH_FLOW;
+
+    const coatOuter = new THREE.MeshStandardMaterial({
+      roughness: 0.82,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    coatOuter.onBeforeCompile = coatShaderCompile;
+    coatOuter.customProgramCacheKey = CACHE_KEY_CLOTH_FLOW;
+
+    const ribbonFlow = new THREE.MeshStandardMaterial({
+      roughness: 0.48,
+      side: THREE.DoubleSide,
+    });
+    ribbonFlow.onBeforeCompile = ribbonShaderCompile;
+    ribbonFlow.customProgramCacheKey = CACHE_KEY_CLOTH_FLOW;
+
+    const bowSatin = new THREE.MeshStandardMaterial({
+      roughness: 0.4,
+      side: THREE.DoubleSide,
+    });
+
+    return {
+      hairCrown,
+      hairSilk,
+      hairPlain,
+      skirt,
+      coatOuter,
+      ribbonFlow,
+      bowSatin,
+    };
+  }, [
+    coatShaderCompile,
+    hairCrownSilkCompile,
+    hairSilkShaderCompile,
+    ribbonShaderCompile,
+    skirtShaderCompile,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      sharedMats.hairCrown.dispose();
+      sharedMats.hairSilk.dispose();
+      sharedMats.hairPlain.dispose();
+      sharedMats.skirt.dispose();
+      sharedMats.coatOuter.dispose();
+      sharedMats.ribbonFlow.dispose();
+      sharedMats.bowSatin.dispose();
+    };
+  }, [sharedMats]);
+
+  useEffect(() => {
+    const syncMap = (
+      m: THREE.MeshStandardMaterial,
+      nextMap: THREE.Texture | null,
+      col: string,
+      nextNormal?: THREE.Texture | null,
+      nextRough?: THREE.Texture | null,
+    ) => {
+      const changed =
+        Boolean(m.map) !== Boolean(nextMap) ||
+        (nextNormal !== undefined && Boolean(m.normalMap) !== Boolean(nextNormal)) ||
+        (nextRough !== undefined && Boolean(m.roughnessMap) !== Boolean(nextRough));
+      m.map = nextMap;
+      m.color.set(nextMap ? '#ffffff' : col);
+      if (nextNormal !== undefined) m.normalMap = nextNormal;
+      if (nextRough !== undefined) m.roughnessMap = nextRough;
+      if (changed) m.needsUpdate = true;
+    };
+
+    syncMap(sharedMats.hairCrown, hairTex ?? null, resolvedHair);
+    syncMap(sharedMats.hairSilk, hairTex ?? null, resolvedHair);
+    syncMap(sharedMats.hairPlain, hairTex ?? null, resolvedHair);
+    syncMap(
+      sharedMats.skirt,
+      skirtTex ?? null,
+      colors.skirtCol,
+      isFullDetail ? (skirtNormalMap ?? null) : null,
+      isFullDetail ? (roughMap ?? null) : null,
+    );
+    sharedMats.skirt.normalScale.copy(SKIRT_NORMAL_SCALE);
+    sharedMats.skirt.roughness = isRareCosplay ? 0.62 : 0.8;
+
+    const coatN = isFullDetail ? (skirtNormalMap ?? null) : null;
+    const coatNChanged = Boolean(sharedMats.coatOuter.normalMap) !== Boolean(coatN);
+    sharedMats.coatOuter.color.set(colors.coatOuterCol);
+    sharedMats.coatOuter.normalMap = coatN;
+    sharedMats.coatOuter.normalScale.copy(SKIRT_NORMAL_SCALE);
+    if (coatNChanged) sharedMats.coatOuter.needsUpdate = true;
+
+    sharedMats.ribbonFlow.color.set(
+      isRareCosplay ? '#facc15' : colors.neckRibbonCol,
+    );
+    sharedMats.bowSatin.color.set(
+      isRareCosplay ? '#facc15' : colors.neckRibbonCol,
+    );
+  }, [
+    colors.coatOuterCol,
+    colors.neckRibbonCol,
+    colors.skirtCol,
+    hairTex,
+    isFullDetail,
+    isRareCosplay,
+    resolvedHair,
+    roughMap,
+    sharedMats,
+    skirtNormalMap,
+    skirtTex,
+  ]);
+
   // Dispose per-instance skinned materials cleanly on unmount or bodyType switch
   useEffect(() => {
     return () => {
@@ -950,96 +971,94 @@ export const HumanoidCharacter = React.memo(
     };
   }, [skinnedBody]);
 
-  // Keep the 6 unified skinned body material slots in sync with outfit/damage/cosplay props!
-  // Only trigger needsUpdate when texture presence toggles (shader #define changes) to avoid shader stalls.
+  // Keep the 6 unified skinned body material slots in sync (ONLY flag needsUpdate when map presence toggles!)
   useEffect(() => {
     const {mesh, mats} = skinnedBody;
     mesh.castShadow = castShadow;
 
     const mTorso = mats[MAT_TORSO];
-    const nextTorsoMap = torsoTex ?? null;
-    const nextTorsoNorm = torsoNormalMap ?? null;
-    const nextRough = roughMap ?? null;
-    const torsoDefinesChanged =
-      Boolean(mTorso.map) !== Boolean(nextTorsoMap) ||
-      Boolean(mTorso.normalMap) !== Boolean(nextTorsoNorm) ||
-      Boolean(mTorso.roughnessMap) !== Boolean(nextRough);
-    mTorso.map = nextTorsoMap;
-    mTorso.color.set(nextTorsoMap ? '#ffffff' : clothesColor);
-    mTorso.normalMap = nextTorsoNorm;
+    const torsoN = torsoNormalMap ?? null;
+    const torsoR = roughMap ?? null;
+    const torsoNeeds =
+      Boolean(mTorso.map) !== Boolean(torsoTex) ||
+      Boolean(mTorso.normalMap) !== Boolean(torsoN) ||
+      Boolean(mTorso.roughnessMap) !== Boolean(torsoR);
+    mTorso.map = torsoTex ?? null;
+    mTorso.color.set(torsoTex ? '#ffffff' : clothesColor);
+    mTorso.normalMap = torsoN;
     mTorso.normalScale.copy(TORSO_NORMAL_SCALE);
-    mTorso.roughnessMap = nextRough;
+    mTorso.roughnessMap = torsoR;
     mTorso.roughness = isRareCosplay ? 0.58 : 0.8;
-    if (torsoDefinesChanged) mTorso.needsUpdate = true;
+    if (torsoNeeds) mTorso.needsUpdate = true;
 
     const mPelvis = mats[MAT_PELVIS];
-    const nextPelvisBump = bank.clothBump ?? null;
-    const pelvisDefinesChanged =
-      Boolean(mPelvis.roughnessMap) !== Boolean(nextRough) ||
-      Boolean(mPelvis.bumpMap) !== Boolean(nextPelvisBump);
+    const pelvR = roughMap ?? null;
+    const pelvB = bank.clothBump ?? null;
+    const pelvNeeds =
+      Boolean(mPelvis.roughnessMap) !== Boolean(pelvR) ||
+      Boolean(mPelvis.bumpMap) !== Boolean(pelvB);
     mPelvis.color.set(hasSkirt ? colors.underShortsCol : pantsColor);
-    mPelvis.roughnessMap = nextRough;
-    mPelvis.bumpMap = nextPelvisBump;
+    mPelvis.roughnessMap = pelvR;
+    mPelvis.bumpMap = pelvB;
     mPelvis.bumpScale = 0.011;
     mPelvis.roughness = 0.82;
-    if (pelvisDefinesChanged) mPelvis.needsUpdate = true;
+    if (pelvNeeds) mPelvis.needsUpdate = true;
 
     const isSkinArm = colors.sleeveCol === skinColor;
     const mSleeve = mats[MAT_SLEEVE];
-    const nextSleeveNorm = isSkinArm ? null : (limbNormalMap ?? null);
-    const nextSleeveRough = isSkinArm ? null : nextRough;
-    const sleeveDefinesChanged =
-      Boolean(mSleeve.normalMap) !== Boolean(nextSleeveNorm) ||
-      Boolean(mSleeve.roughnessMap) !== Boolean(nextSleeveRough);
+    const slvN = isSkinArm ? null : (limbNormalMap ?? null);
+    const slvR = isSkinArm ? null : (roughMap ?? null);
+    const slvNeeds =
+      Boolean(mSleeve.normalMap) !== Boolean(slvN) ||
+      Boolean(mSleeve.roughnessMap) !== Boolean(slvR);
     mSleeve.color.set(colors.sleeveCol);
     mSleeve.emissive.set(isSkinArm ? skinColor : '#000000');
     mSleeve.emissiveIntensity = isSkinArm ? 0.07 : 0;
-    mSleeve.normalMap = nextSleeveNorm;
+    mSleeve.normalMap = slvN;
     mSleeve.normalScale.copy(LIMB_NORMAL_SCALE);
-    mSleeve.roughnessMap = nextSleeveRough;
+    mSleeve.roughnessMap = slvR;
     mSleeve.roughness = isSkinArm ? 0.64 : 0.82;
-    if (sleeveDefinesChanged) mSleeve.needsUpdate = true;
+    if (slvNeeds) mSleeve.needsUpdate = true;
 
     const mThigh = mats[MAT_THIGH];
-    const nextThighMap = stockingTex ?? null;
-    const nextThighNorm = hasSkirt ? null : (limbNormalMap ?? null);
-    const nextThighRough = hasSkirt ? null : nextRough;
-    const thighDefinesChanged =
-      Boolean(mThigh.map) !== Boolean(nextThighMap) ||
-      Boolean(mThigh.normalMap) !== Boolean(nextThighNorm) ||
-      Boolean(mThigh.roughnessMap) !== Boolean(nextThighRough);
-    mThigh.map = nextThighMap;
-    mThigh.color.set(nextThighMap ? '#ffffff' : colors.legSkinOrTights);
+    const thN = hasSkirt ? null : (limbNormalMap ?? null);
+    const thR = hasSkirt ? null : (roughMap ?? null);
+    const thNeeds =
+      Boolean(mThigh.map) !== Boolean(stockingTex) ||
+      Boolean(mThigh.normalMap) !== Boolean(thN) ||
+      Boolean(mThigh.roughnessMap) !== Boolean(thR);
+    mThigh.map = stockingTex ?? null;
+    mThigh.color.set(stockingTex ? '#ffffff' : colors.legSkinOrTights);
     mThigh.emissive.set(
-      hasSkirt && (nextThighMap || colors.legSkinOrTights === skinColor)
+      hasSkirt && (stockingTex || colors.legSkinOrTights === skinColor)
         ? skinColor
         : '#000000',
     );
     mThigh.emissiveIntensity =
-      hasSkirt && (nextThighMap || colors.legSkinOrTights === skinColor)
+      hasSkirt && (stockingTex || colors.legSkinOrTights === skinColor)
         ? 0.08
         : 0;
-    mThigh.normalMap = nextThighNorm;
+    mThigh.normalMap = thN;
     mThigh.normalScale.copy(LIMB_NORMAL_SCALE);
-    mThigh.roughnessMap = nextThighRough;
+    mThigh.roughnessMap = thR;
     mThigh.roughness = hasSkirt ? 0.56 : 0.84;
-    if (thighDefinesChanged) mThigh.needsUpdate = true;
+    if (thNeeds) mThigh.needsUpdate = true;
 
     const calfCol =
       isFeminine && hasSkirt ? colors.shoeCol : colors.legSkinOrTights;
     const mCalf = mats[MAT_CALF];
-    const nextCalfNorm = isFeminine && hasSkirt ? null : (limbNormalMap ?? null);
-    const nextCalfRough = isFeminine && hasSkirt ? null : nextRough;
-    const calfDefinesChanged =
-      Boolean(mCalf.normalMap) !== Boolean(nextCalfNorm) ||
-      Boolean(mCalf.roughnessMap) !== Boolean(nextCalfRough);
+    const cfN = isFeminine && hasSkirt ? null : (limbNormalMap ?? null);
+    const cfR = isFeminine && hasSkirt ? null : (roughMap ?? null);
+    const cfNeeds =
+      Boolean(mCalf.normalMap) !== Boolean(cfN) ||
+      Boolean(mCalf.roughnessMap) !== Boolean(cfR);
     mCalf.color.set(calfCol);
-    mCalf.normalMap = nextCalfNorm;
+    mCalf.normalMap = cfN;
     mCalf.normalScale.copy(LIMB_NORMAL_SCALE);
-    mCalf.roughnessMap = nextCalfRough;
+    mCalf.roughnessMap = cfR;
     mCalf.roughness = isFeminine && hasSkirt ? 0.3 : 0.84;
     mCalf.metalness = isFeminine && hasSkirt ? 0.16 : 0.02;
-    if (calfDefinesChanged) mCalf.needsUpdate = true;
+    if (cfNeeds) mCalf.needsUpdate = true;
 
     const mSkin = mats[MAT_SKIN];
     mSkin.color.set(skinColor);
@@ -1064,27 +1083,28 @@ export const HumanoidCharacter = React.memo(
     torsoTex,
   ]);
 
-  const hasTickedRef = useRef(false);
+  // Allow 1 pose sync frame while paused whenever outfit/expression/state changes!
   useEffect(() => {
-    hasTickedRef.current = false;
+    pausedPoseSyncedRef.current = false;
   }, [
-    state,
-    toolType,
-    heldProp,
-    firstPersonMode,
     activeDefeat,
-    knockedDown,
-    skirtFlutter,
-    galaDance,
-    hitStagger,
-    reactionKind,
     cosplay,
+    damageTier,
+    expression,
+    galaDance,
+    knockedDown,
+    reactionKind,
     resolvedBody,
-    resolvedHairStyle,
+    state,
   ]);
 
   useFrame(({clock, camera}, rawDelta) => {
-    if (isPaused && hasTickedRef.current) return;
+    if (isPaused) {
+      if (pausedPoseSyncedRef.current) return;
+      pausedPoseSyncedRef.current = true;
+    } else {
+      pausedPoseSyncedRef.current = false;
+    }
     const pelvis = pelvisRef.current;
     const torso = torsoRef.current;
     const head = headRef.current;
@@ -1111,7 +1131,6 @@ export const HumanoidCharacter = React.memo(
     ) {
       return;
     }
-    hasTickedRef.current = true;
 
     const dt = Math.min(rawDelta, 0.05);
     const t = clock.getElapsedTime();
@@ -2551,20 +2570,35 @@ export const HumanoidCharacter = React.memo(
       }
     }
 
+    // Distance-based LOD throttling for non-player NPCs (saves ~45% CPU cloth/gaze/morph math!)
+    lodTickRef.current = (lodTickRef.current + 1) & 0xffff;
+    let camDistSq = 0;
+    if (!locomotionRef) {
+      const hm = head.matrixWorld.elements;
+      const cdx = hm[12] - camera.position.x;
+      const cdy = hm[13] - camera.position.y;
+      const cdz = hm[14] - camera.position.z;
+      camDistSq = cdx * cdx + cdy * cdy + cdz * cdz;
+    }
+    const runSecondaryDetails =
+      Boolean(locomotionRef) || camDistSq < 81 || lodTickRef.current % 2 === 0;
+
     // === REAL-TIME MULTI-PANEL CLOTH & HAIR PHYSICS STEP ===
     const cs = clothStateRef.current;
-    stepCharacterCloth(cs, {
-      dt,
-      time: t,
-      speedNorm: clothSpeedNorm,
-      strideSin: clothStrideSin,
-      leftLegX: leftLeg.rotation.x,
-      rightLegX: rightLeg.rotation.x,
-      rightLegZ: rightLeg.rotation.z,
-      spinEnergy: clothSpinEnergy,
-      windGust: clothGust,
-      flareScale: cosplay === 'starlight_leotard' ? 1.25 : 1.0,
-    });
+    if (runSecondaryDetails) {
+      stepCharacterCloth(cs, {
+        dt: !locomotionRef && camDistSq >= 81 ? dt * 2 : dt,
+        time: t,
+        speedNorm: clothSpeedNorm,
+        strideSin: clothStrideSin,
+        leftLegX: leftLeg.rotation.x,
+        rightLegX: rightLeg.rotation.x,
+        rightLegZ: rightLeg.rotation.z,
+        spinEnergy: clothSpinEnergy,
+        windGust: clothGust,
+        flareScale: cosplay === 'starlight_leotard' ? 1.25 : 1.0,
+      });
+    }
 
     // Apply 10-panel pleated skirt rotations (negative X flares radially OUTWARD along local +Z!)
     if (hasSkirt) {
@@ -2677,6 +2711,8 @@ export const HumanoidCharacter = React.memo(
     bones[BONE_LEG_R].rotation.copy(rightLeg.rotation);
     bones[BONE_SHIN_R].rotation.copy(rightShin.rotation);
 
+    if (!runSecondaryDetails) return;
+
     // === P0 & CYCLE 60: REAL-TIME 3D EYE GAZE + LIVING HEAD MICRO-TRACKING ===
     const gs = gazeStateRef.current;
     let targetYaw = 0;
@@ -2692,33 +2728,26 @@ export const HumanoidCharacter = React.memo(
       // Dizzy circling eyes!
       targetYaw = Math.cos(t * 6.5) * 0.05;
       targetPitch = Math.sin(t * 6.5) * 0.035;
-    } else if (!firstPersonMode) {
+    } else if (!firstPersonMode && (Boolean(locomotionRef) || camDistSq < 196)) {
       // Track live 3D gaze target (Player face for NPCs, or active 3D Camera for close-ups/Player!)
-      // Early zero-allocation world distance pre-check avoids Matrix4.invert() for distant NPCs (>14m).
       const worldTarget = gazeTargetRef?.current ?? camera.position;
-      const hm = head.matrixWorld.elements;
-      const wdx = worldTarget.x - hm[12];
-      const wdy = worldTarget.y - hm[13];
-      const wdz = worldTarget.z - hm[14];
-      if (wdx * wdx + wdy * wdy + wdz * wdz < 196) {
-        _gazeInvMat.copy(head.matrixWorld).invert();
-        _gazeLocalPos.copy(worldTarget).applyMatrix4(_gazeInvMat);
-        const lx = _gazeLocalPos.x;
-        const ly = _gazeLocalPos.y - faceSet.eyeY;
-        const lz = _gazeLocalPos.z;
-        const distSq = lx * lx + ly * ly + lz * lz;
-        // Only lock eyes if target is in front of face (-Z) and within 13m
-        if (lz < -0.18 && distSq < 169) {
-          const horizAng = Math.atan2(lx, -lz);
-          const vertAng = Math.atan2(ly, -lz);
-          if (Math.abs(horizAng) < 1.25) {
-            targetYaw = THREE.MathUtils.clamp(horizAng * 0.15, -0.09, 0.09);
-            targetPitch = THREE.MathUtils.clamp(vertAng * 0.11, -0.05, 0.05);
-            // Cycle 60: Subtle graceful head micro-follow toward gaze target so characters never look stiff-necked!
-            if (!knockedDown && activeDefeat === 'none' && reactionKind === 'none') {
-              targetHeadYaw = THREE.MathUtils.clamp(-horizAng * 0.16, -0.22, 0.22);
-              targetHeadPitch = THREE.MathUtils.clamp(vertAng * 0.1, -0.1, 0.12);
-            }
+      _gazeInvMat.copy(head.matrixWorld).invert();
+      _gazeLocalPos.copy(worldTarget).applyMatrix4(_gazeInvMat);
+      const lx = _gazeLocalPos.x;
+      const ly = _gazeLocalPos.y - faceSet.eyeY;
+      const lz = _gazeLocalPos.z;
+      const distSq = lx * lx + ly * ly + lz * lz;
+      // Only lock eyes if target is in front of face (-Z) and within 13m
+      if (lz < -0.18 && distSq < 169) {
+        const horizAng = Math.atan2(lx, -lz);
+        const vertAng = Math.atan2(ly, -lz);
+        if (Math.abs(horizAng) < 1.25) {
+          targetYaw = THREE.MathUtils.clamp(horizAng * 0.15, -0.09, 0.09);
+          targetPitch = THREE.MathUtils.clamp(vertAng * 0.11, -0.05, 0.05);
+          // Cycle 60: Subtle graceful head micro-follow toward gaze target so characters never look stiff-necked!
+          if (!knockedDown && activeDefeat === 'none' && reactionKind === 'none') {
+            targetHeadYaw = THREE.MathUtils.clamp(-horizAng * 0.16, -0.22, 0.22);
+            targetHeadPitch = THREE.MathUtils.clamp(vertAng * 0.1, -0.1, 0.12);
           }
         }
       }
@@ -2993,37 +3022,30 @@ export const HumanoidCharacter = React.memo(
       {/* Bone-Synced Accessory & Cloth Attachment Rig (pelvis -> torso -> head / hands / shoes) */}
       <group ref={pelvisRef}>
 
-        {/* === 10-PANEL REAL-TIME S-WAVE FLUTTERING PLEATED SKIRT + CYCLE 25 2-TIER COUTURE FRILLS === */}
+        {/* === REAL-TIME S-WAVE FLUTTERING PLEATED SKIRT (MeshStandardMaterial + GPU Cloth Shader!) === */}
         {hasSkirt && (
           <group position={[0, skirtWaistY, 0]}>
-            {/* Cycle 25: Upper Tiered Scalloped Peplum Over-Skirt Ruffle crowning the waistline! */}
-            {isFeminine && (
+            {isFullDetail && isFeminine && (
               <mesh
                 geometry={bank.skirtOverFrill}
                 position={[0, 0.015, 0]}
-                scale={[1.02, Math.max(0.82, skirtLenScale), 1.02]}
-                castShadow={castShadow}>
-                <meshPhysicalMaterial
+                scale={[1.02, Math.max(0.82, skirtLenScale), 1.02]}>
+                <meshStandardMaterial
                   color={isRareCosplay ? '#fde047' : colors.lightTrim}
                   roughness={0.62}
-                  sheen={0.74}
-                  sheenColor="#ffffff"
                   side={THREE.DoubleSide}
                   onBeforeCompile={petticoatShaderCompile}
                   customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
                 />
               </mesh>
             )}
-            {/* Delicate 64-Seg Scalloped Lace Petticoat Ruffle Layer beneath outer pleated panels */}
             <mesh
               geometry={bank.petticoatRuffle}
               position={[0, -0.02, 0]}
               scale={[1.0, skirtLenScale * 1.04, 1.0]}>
-              <meshPhysicalMaterial
+              <meshStandardMaterial
                 color={isRareCosplay ? '#fffbeb' : '#fff5f8'}
                 roughness={0.72}
-                sheen={0.68}
-                sheenColor="#ffffff"
                 side={THREE.DoubleSide}
                 onBeforeCompile={petticoatShaderCompile}
                 customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
@@ -3043,9 +3065,8 @@ export const HumanoidCharacter = React.memo(
                     }}>
                     <mesh
                       geometry={bodyGeo.skirtPanel}
-                      material={sharedMats.skirtPanel}
+                      material={sharedMats.skirt}
                       scale={[1.06, skirtLenScale, 1.0]}
-                      castShadow={castShadow}
                     />
                   </group>
                 </group>
@@ -3054,42 +3075,40 @@ export const HumanoidCharacter = React.memo(
           </group>
         )}
 
-        {/* Cycle 8: Couture Sculpted Satin Waist Bow (Curved Teardrop Loops + Pearl Brooch + Fluttering Streamers!) */}
+        {/* Couture Sculpted Satin Waist Bow + Fluttering Streamers */}
         {(hasSkirt || cosplay === 'starlight_leotard' || cosplay === 'idol_stage') && (
           <group position={[0, 0.945, isFeminine ? 0.135 : 0.17]}>
-            {/* Sculpted Curved Satin Bow Ears (Left & Right — ZERO rigid cone triangles!) */}
             <mesh
               geometry={bank.satinBowLoop}
-              material={sharedMats.waistBow}
+              material={sharedMats.bowSatin}
               position={[-0.012, 0.006, 0.018]}
               rotation={[0.08, 0.24, 0.14]}
               scale={[-1.15, 1.15, 1.15]}
             />
             <mesh
               geometry={bank.satinBowLoop}
-              material={sharedMats.waistBow}
+              material={sharedMats.bowSatin}
               position={[0.012, 0.006, 0.018]}
               rotation={[0.08, -0.24, -0.14]}
               scale={[1.15, 1.15, 1.15]}
             />
-            {/* Satin center knot + Luminous Pearl & Gold Brooch */}
             <mesh
+              material={sharedMats.bowSatin}
               position={[0, 0.005, 0.028]}
-              scale={[0.9, 1.05, 0.72]}
-              material={sharedMats.waistBow}>
-              <sphereGeometry args={[0.03, 12, 10]} />
+              scale={[0.9, 1.05, 0.72]}>
+              <sphereGeometry args={[0.03, 10, 8]} />
             </mesh>
-            <mesh position={[0, 0.005, 0.048]}>
-              <sphereGeometry args={[0.015, 10, 8]} />
-              <meshPhysicalMaterial
-                color="#fff1f2"
-                emissive="#fda4af"
-                emissiveIntensity={0.28}
-                roughness={0.14}
-                clearcoat={0.9}
-              />
-            </mesh>
-            {/* Twin Long Fluttering Satin Streamer Tails with GPU S-Wave Shader! */}
+            {isFullDetail && (
+              <mesh position={[0, 0.005, 0.048]}>
+                <sphereGeometry args={[0.015, 8, 6]} />
+                <meshStandardMaterial
+                  color="#fff1f2"
+                  emissive="#fda4af"
+                  emissiveIntensity={0.28}
+                  roughness={0.18}
+                />
+              </mesh>
+            )}
             {([-1, 1] as const).map((side, idx) => (
               <group
                 key={side}
@@ -3100,24 +3119,21 @@ export const HumanoidCharacter = React.memo(
                 rotation={[0, side * 0.18, 0]}>
                 <mesh
                   geometry={bank.waistBowTail}
-                  material={sharedMats.waistBowTail}
+                  material={sharedMats.ribbonFlow}
                   scale={[1, isRareCosplay ? 1.15 : 0.96, 1]}
                 />
               </group>
             ))}
-            {/* Cycle 36: Ethereal Sheer Organza Rear Waist Train trailing gracefully in shoulder-cam! */}
-            {isFeminine && damageTier < 2 && (
+            {isFullDetail && isFeminine && damageTier < 2 && (
               <group ref={organzaTrainRef} position={[0, -0.015, 0.02]}>
                 <mesh geometry={bank.organzaTrain}>
-                  <meshPhysicalMaterial
+                  <meshStandardMaterial
                     color={isRareCosplay ? '#fef9c3' : '#fff1f5'}
                     emissive={isRareCosplay ? '#fde047' : '#fbcfe8'}
                     emissiveIntensity={0.14}
                     transparent
                     opacity={0.46}
                     roughness={0.35}
-                    sheen={0.9}
-                    sheenColor="#ffffff"
                     depthWrite={false}
                     side={THREE.DoubleSide}
                     onBeforeCompile={petticoatShaderCompile}
@@ -3129,8 +3145,9 @@ export const HumanoidCharacter = React.memo(
           </group>
         )}
 
-        {/* Cycle 40: Orbiting Sakura-Pearl Sparkle Aura on Charmed / Happy / Stage Idol Heroines! */}
-        {isFeminine &&
+        {/* Orbiting Sakura-Pearl Sparkle Aura (Showcase Player / Close-up Heroines) */}
+        {isFullDetail &&
+          isFeminine &&
           !knockedDown &&
           (resolvedExpression === 'charmed' ||
             resolvedExpression === 'happy' ||
@@ -3167,14 +3184,16 @@ export const HumanoidCharacter = React.memo(
             </group>
           )}
 
-        {/* Cycle 12: Slim Couture Corset Belt + Sculpted Heart-Gem Brooch Clasp for Feminine (vs. Tactical Belt for Masculine!) */}
-        <mesh position={[0, 0.965, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        {/* Slim Corset Belt + Brooch Clasp */}
+        <mesh
+          position={[0, 0.965, 0]}
+          rotation={[Math.PI / 2, 0, 0]}>
           <torusGeometry
             args={[
               isFeminine ? 0.118 : isBroad ? 0.215 : 0.175,
               isFeminine ? 0.017 : 0.026,
-              10,
-              28,
+              8,
+              20,
             ]}
           />
           <meshStandardMaterial
@@ -3194,15 +3213,16 @@ export const HumanoidCharacter = React.memo(
                 roughness={0.16}
               />
             </mesh>
-            <mesh geometry={bank.heartBrooch} position={[0, 0, -0.008]} scale={[0.66, 0.66, 0.8]}>
-              <meshPhysicalMaterial
-                color={colors.neckRibbonCol}
-                emissive={colors.neckRibbonCol}
-                emissiveIntensity={0.42}
-                roughness={0.12}
-                clearcoat={0.95}
-              />
-            </mesh>
+            {isFullDetail && (
+              <mesh geometry={bank.heartBrooch} position={[0, 0, -0.008]} scale={[0.66, 0.66, 0.8]}>
+                <meshStandardMaterial
+                  color={colors.neckRibbonCol}
+                  emissive={colors.neckRibbonCol}
+                  emissiveIntensity={0.42}
+                  roughness={0.18}
+                />
+              </mesh>
+            )}
           </group>
         ) : (
           <mesh position={[0, 0.965, isBroad ? -0.22 : -0.18]}>
@@ -3232,7 +3252,7 @@ export const HumanoidCharacter = React.memo(
             </>
           )}
 
-        {/* === 4-PANEL REAL-TIME SPLIT FLOWING COAT-TAILS (ZERO solid box planks!) === */}
+        {/* === 4-PANEL REAL-TIME SPLIT FLOWING COAT-TAILS === */}
         {hasCoatTails && (
           <group position={[0, 0.945, 0]}>
             {COAT_PANEL_LAYOUT.map((cp, idx) => (
@@ -3248,20 +3268,25 @@ export const HumanoidCharacter = React.memo(
                   ref={(el) => {
                     coatPanelRefs.current[idx] = el;
                   }}>
-                  {/* Outer Tailored Coat Cloth (with GPU S-Wave Flowing Hem!) */}
                   <mesh
                     geometry={bank.coatTailPanel}
                     material={sharedMats.coatOuter}
                     scale={[cp.widthScale, cp.lenScale, 1]}
-                    castShadow={castShadow}
                   />
-                  {/* Contrast Silk Inner Lining Layer */}
-                  <mesh
-                    geometry={bank.coatTailPanel}
-                    material={sharedMats.coatInner}
-                    position={[0, 0, -0.008]}
-                    scale={[cp.widthScale * 0.95, cp.lenScale * 0.97, 1]}
-                  />
+                  {isFullDetail && (
+                    <mesh
+                      geometry={bank.coatTailPanel}
+                      position={[0, 0, -0.008]}
+                      scale={[cp.widthScale * 0.95, cp.lenScale * 0.97, 1]}>
+                      <meshStandardMaterial
+                        color={colors.coatInnerCol}
+                        roughness={0.62}
+                        side={THREE.BackSide}
+                        onBeforeCompile={coatShaderCompile}
+                        customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
+                      />
+                    </mesh>
+                  )}
                 </group>
               </group>
             ))}
@@ -3271,7 +3296,7 @@ export const HumanoidCharacter = React.memo(
         {/* === BONE-SYNCED UPPER BODY ATTACHMENTS (pivots from waist Y = 0.96) === */}
         <group ref={torsoRef} position={[0, 0.96, 0]}>
 
-          {/* 3D Sculpted Tailored Jacket Collar & V-Neck Lapels (hidden when rare cosplay or heavily battle-disheveled!) */}
+          {/* 3D Sculpted Tailored Jacket Collar & V-Neck Lapels */}
           {!isRareCosplay &&
             damageTier < 2 &&
             (characterStyle === 'guard' ||
@@ -3282,18 +3307,14 @@ export const HumanoidCharacter = React.memo(
               characterStyle === 'ally') && (
               <mesh
                 geometry={bank.jacketLapelCollar}
-                scale={[isFeminine ? 0.96 : isBroad ? 1.18 : 1.05, 1.0, 1.0]}
-                castShadow={castShadow}>
-                <meshPhysicalMaterial
+                scale={[isFeminine ? 0.96 : isBroad ? 1.18 : 1.05, 1.0, 1.0]}>
+                <meshStandardMaterial
                   color={
                     characterStyle === 'director'
                       ? '#9f1239'
                       : colors.darkTrim
                   }
-                  roughnessMap={roughMap ?? undefined}
                   roughness={0.76}
-                  sheen={0.48}
-                  sheenColor={colors.lightTrim}
                   side={THREE.DoubleSide}
                 />
               </mesh>
@@ -3349,40 +3370,32 @@ export const HumanoidCharacter = React.memo(
               ]}>
               {isFeminine ? (
                 <>
-                  {/* 3-Tier Scalloped Victorian-Anime Ivory Lace Jabot Ruffle! */}
                   <mesh geometry={bank.jabotRuffle} position={[0, 0.012, 0.004]}>
-                    <meshPhysicalMaterial
+                    <meshStandardMaterial
                       color="#fff5f8"
                       roughness={0.62}
-                      sheen={0.78}
-                      sheenColor="#ffffff"
                       side={THREE.DoubleSide}
                       onBeforeCompile={ribbonShaderCompile}
                       customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
                     />
                   </mesh>
-                  {/* Sculpted Satin Ribbon Chest Bow + Sparkling Heart Gem Brooch! */}
                   <group position={[0, -0.006, -0.018]} scale={[0.92, 0.92, 0.92]}>
                     <mesh
                       geometry={bank.satinBowLoop}
                       scale={[-1, 1, 1]}
                       rotation={[0, 0.14, 0.1]}>
-                      <meshPhysicalMaterial
+                      <meshStandardMaterial
                         color={colors.neckRibbonCol}
                         roughness={0.38}
-                        sheen={0.88}
-                        sheenColor="#ffffff"
                         side={THREE.DoubleSide}
                       />
                     </mesh>
                     <mesh
                       geometry={bank.satinBowLoop}
                       rotation={[0, -0.14, -0.1]}>
-                      <meshPhysicalMaterial
+                      <meshStandardMaterial
                         color={colors.neckRibbonCol}
                         roughness={0.38}
-                        sheen={0.88}
-                        sheenColor="#ffffff"
                         side={THREE.DoubleSide}
                       />
                     </mesh>
@@ -3399,41 +3412,39 @@ export const HumanoidCharacter = React.memo(
                       />
                     </mesh>
                   </group>
-                  {/* Chained Twin Fluttering Chest Ribbon Tails */}
-                  <group ref={tieLowerRef} position={[0, -0.02, -0.014]}>
-                    {([-1, 1] as const).map((side) => (
-                      <mesh
-                        key={side}
-                        geometry={bank.clothRibbonLower}
-                        position={[side * 0.022, 0, 0]}
-                        rotation={[0, 0, side * 0.22]}
-                        scale={[0.56, 0.68, 1]}>
-                        <meshPhysicalMaterial
-                          color={colors.neckRibbonCol}
-                          roughness={0.44}
-                          sheen={0.82}
-                          sheenColor="#ffffff"
-                          side={THREE.DoubleSide}
-                          onBeforeCompile={ribbonShaderCompile}
-                          customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
-                        />
-                      </mesh>
-                    ))}
-                  </group>
+                  {isFullDetail && (
+                    <group ref={tieLowerRef} position={[0, -0.02, -0.014]}>
+                      {([-1, 1] as const).map((side) => (
+                        <mesh
+                          key={side}
+                          geometry={bank.clothRibbonLower}
+                          position={[side * 0.022, 0, 0]}
+                          rotation={[0, 0, side * 0.22]}
+                          scale={[0.56, 0.68, 1]}>
+                          <meshStandardMaterial
+                            color={colors.neckRibbonCol}
+                            roughness={0.44}
+                            side={THREE.DoubleSide}
+                            onBeforeCompile={ribbonShaderCompile}
+                            customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
+                          />
+                        </mesh>
+                      ))}
+                    </group>
+                  )}
                 </>
               ) : (
                 <>
-                  {/* Cycle 96: Sculpted 3D Windsor Tie Knot & Brushed Silver Tie Clip on Tailored Suits & Officers! */}
-                  {(characterStyle === 'suit' ||
-                    characterStyle === 'vip' ||
-                    characterStyle === 'guard') && (
+                  {isFullDetail &&
+                    (characterStyle === 'suit' ||
+                      characterStyle === 'vip' ||
+                      characterStyle === 'guard') && (
                     <>
                       <mesh position={[0, 0.008, -0.004]} scale={[1.1, 0.95, 0.85]}>
                         <coneGeometry args={[0.032, 0.048, 4]} />
-                        <meshPhysicalMaterial
+                        <meshStandardMaterial
                           color={colors.neckRibbonCol}
                           roughness={0.44}
-                          sheen={0.75}
                         />
                       </mesh>
                       <mesh position={[0, -0.115, -0.014]}>
@@ -3454,22 +3465,15 @@ export const HumanoidCharacter = React.memo(
                         : 0.92,
                       1.0,
                       1.0,
-                    ]}
-                    castShadow={castShadow}>
-                    <meshPhysicalMaterial
+                    ]}>
+                    <meshStandardMaterial
                       color={colors.neckRibbonCol}
-                      bumpMap={bank.clothBump ?? undefined}
-                      bumpScale={0.008}
                       roughness={0.54}
-                      sheen={0.72}
-                      sheenRoughness={0.45}
-                      sheenColor="#ffffff"
                       side={THREE.DoubleSide}
                       onBeforeCompile={ribbonShaderCompile}
                       customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
                     />
                   </mesh>
-                  {/* Chained Lower Tip Segment (whips with delayed cloth inertia + GPU S-Wave!) */}
                   <group ref={tieLowerRef} position={[0, -0.165, -0.004]}>
                     <mesh
                       geometry={bank.clothRibbonLower}
@@ -3479,16 +3483,10 @@ export const HumanoidCharacter = React.memo(
                           : 0.92,
                         1.0,
                         1.0,
-                      ]}
-                      castShadow={castShadow}>
-                      <meshPhysicalMaterial
+                      ]}>
+                      <meshStandardMaterial
                         color={colors.neckRibbonCol}
-                        bumpMap={bank.clothBump ?? undefined}
-                        bumpScale={0.008}
                         roughness={0.54}
-                        sheen={0.72}
-                        sheenRoughness={0.45}
-                        sheenColor="#ffffff"
                         side={THREE.DoubleSide}
                         onBeforeCompile={ribbonShaderCompile}
                         customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
@@ -3582,26 +3580,23 @@ export const HumanoidCharacter = React.memo(
             </mesh>
           )}
 
-          {/* Cycle 35: Ethereal Sheer Scalloped Chiffon Shoulder Capelet & 7-Pearl Décolleté Necklace! */}
-          {isFeminine && damageTier < 2 && (
+          {/* Chiffon Shoulder Capelet & 7-Pearl Necklace (Player/Studio Showcase only!) */}
+          {isFullDetail && isFeminine && damageTier < 2 && (
             <>
               {(hasSkirt || isRareCosplay || characterStyle === 'director') && (
                 <mesh geometry={bank.laceCapelet}>
-                  <meshPhysicalMaterial
+                  <meshStandardMaterial
                     color={isRareCosplay ? '#fffbeb' : '#fff5f8'}
                     emissive="#fbcfe8"
                     emissiveIntensity={0.12}
                     transparent
                     opacity={0.62}
                     roughness={0.42}
-                    sheen={0.85}
-                    sheenColor="#ffffff"
                     depthWrite={false}
                     side={THREE.DoubleSide}
                   />
                 </mesh>
               )}
-              {/* 7-Pearl Luminous Necklace Draped Gracefully Across Collarbone! */}
               <group position={[0, 0.538, 0]}>
                 {[-0.66, -0.44, -0.22, 0, 0.22, 0.44, 0.66].map((ang, pi) => {
                   const r = 0.095;
@@ -3610,13 +3605,12 @@ export const HumanoidCharacter = React.memo(
                     <mesh
                       key={`prl_${pi}`}
                       position={[Math.sin(ang) * r, -dip, -Math.cos(ang) * r * 0.95]}>
-                      <sphereGeometry args={[pi === 3 ? 0.012 : 0.0085, 8, 8]} />
-                      <meshPhysicalMaterial
+                      <sphereGeometry args={[pi === 3 ? 0.012 : 0.0085, 6, 6]} />
+                      <meshStandardMaterial
                         color="#fff5f8"
                         emissive="#fbcfe8"
                         emissiveIntensity={0.36}
-                        roughness={0.12}
-                        clearcoat={0.95}
+                        roughness={0.16}
                       />
                     </mesh>
                   );
@@ -3625,32 +3619,32 @@ export const HumanoidCharacter = React.memo(
             </>
           )}
 
-          {/* Cycle 8: Dainty Velvet Ribbon Choker & Luminous Pearl/Ruby Pendant on Feminine Cast! */}
+          {/* Velvet Ribbon Choker & Pendant */}
           {(isRareCosplay || isFeminine) && (
             <group position={[0, 0.585, 0]}>
               <mesh rotation={[Math.PI / 2, 0, 0]}>
-                <torusGeometry args={[isFeminine ? 0.056 : 0.064, 0.0095, 8, 20]} />
-                <meshPhysicalMaterial
+                <torusGeometry args={[isFeminine ? 0.056 : 0.064, 0.0095, 6, 16]} />
+                <meshStandardMaterial
                   color={isRareCosplay ? '#be123c' : colors.neckRibbonCol}
                   roughness={0.48}
-                  sheen={0.75}
-                  sheenColor="#ffe4e6"
                 />
               </mesh>
-              <mesh position={[0, -0.01, -(isFeminine ? 0.064 : 0.074)]}>
-                <octahedronGeometry args={[0.017, 0]} />
-                <meshStandardMaterial
-                  color={isRareCosplay ? '#fde047' : '#fff1f2'}
-                  emissive={isRareCosplay ? '#eab308' : '#fb7185'}
-                  emissiveIntensity={0.45}
-                  metalness={0.82}
-                  roughness={0.14}
-                />
-              </mesh>
+              {isFullDetail && (
+                <mesh position={[0, -0.01, -(isFeminine ? 0.064 : 0.074)]}>
+                  <octahedronGeometry args={[0.017, 0]} />
+                  <meshStandardMaterial
+                    color={isRareCosplay ? '#fde047' : '#fff1f2'}
+                    emissive={isRareCosplay ? '#eab308' : '#fb7185'}
+                    emissiveIntensity={0.45}
+                    metalness={0.82}
+                    roughness={0.14}
+                  />
+                </mesh>
+              )}
             </group>
           )}
 
-          {/* === P0 & CYCLE 41-50: GOLDEN-RATIO BIJIN MORPHABLE HEAD + LIVE 3D EYE GAZE RIG (-Z) === */}
+          {/* === GOLDEN-RATIO MORPHABLE HEAD + LIVE 3D EYE GAZE RIG (-Z) === */}
           <group ref={headRef} position={[0, 0.612, 0]} visible={!firstPersonMode}>
             <group
               scale={[
@@ -3658,36 +3652,31 @@ export const HumanoidCharacter = React.memo(
                 isFeminine ? 1.015 : 1.02,
                 isFeminine ? 0.99 : 1.0,
               ]}>
-              {/* Cycle 51 & 84: Dedicated Morphable Head (Balanced studio emissive -> ZERO blown-out glow!) */}
               <mesh
                 ref={headMeshRef}
                 geometry={isFeminine ? facialBank.morphHeadFeminine : facialBank.morphHead}
-                morphTargetInfluences={headMorphInfluences}
-                castShadow={castShadow}>
-                <meshPhysicalMaterial
+                morphTargetInfluences={headMorphInfluences}>
+                <meshStandardMaterial
                   map={faceTex ?? undefined}
                   color={faceTex ? '#ffffff' : skinColor}
                   emissive={skinColor}
                   emissiveIntensity={isFeminine ? 0.055 : 0.035}
                   roughness={0.62}
-                  sheen={isFeminine ? 0.16 : 0.06}
-                  sheenRoughness={0.78}
-                  sheenColor="#ffe4ec"
                   onBeforeCompile={skinRimShaderCompile}
                   customProgramCacheKey={CACHE_KEY_SKIN_RIM}
                 />
               </mesh>
-              {/* Ultra-Fine Pin-Line Anime Face Contour matching exact head silhouette */}
-              <mesh
-                geometry={isFeminine ? bank.headFeminine : bank.head}
-                scale={[1.0085, 1.007, 1.0085]}>
-                <meshBasicMaterial
-                  color={isFeminine ? '#6b2c44' : '#261b1e'}
-                  side={THREE.BackSide}
-                />
-              </mesh>
+              {isFullDetail && (
+                <mesh
+                  geometry={isFeminine ? bank.headFeminine : bank.head}
+                  scale={[1.0085, 1.007, 1.0085]}>
+                  <meshBasicMaterial
+                    color={isFeminine ? '#6b2c44' : '#261b1e'}
+                    side={THREE.BackSide}
+                  />
+                </mesh>
+              )}
 
-              {/* Cycle 83 & 84: Exact Gender-Matched Sclera Sockets (ZERO clipping on men, ZERO bloom blowout!) */}
               {resolvedExpression !== 'stunned' && (
                 <>
                   <mesh geometry={faceSet.scleraL} renderOrder={1}>
@@ -3719,21 +3708,19 @@ export const HumanoidCharacter = React.memo(
                 </>
               )}
 
-              {/* Live 3D Orbit-Tracking Glossy Irises (exact gender-matched eyeY & eyeTheta!) */}
+              {/* Live 3D Orbit-Tracking Glossy Irises (MeshStandardMaterial — 3x lighter shader!) */}
               <group
                 ref={irisLRef}
                 position={[0, faceSet.eyeY, 0]}
                 rotation={[0, faceSet.eyeTheta, 0]}
                 visible={resolvedExpression !== 'happy'}>
                 <mesh geometry={faceSet.irisPatch} renderOrder={2}>
-                  <meshPhysicalMaterial
+                  <meshStandardMaterial
                     map={irisTex ?? undefined}
                     emissive="#ffffff"
                     emissiveMap={irisTex ?? undefined}
-                    emissiveIntensity={0.28}
-                    roughness={0.16}
-                    clearcoat={0.78}
-                    clearcoatRoughness={0.12}
+                    emissiveIntensity={0.3}
+                    roughness={0.18}
                     transparent
                     depthWrite={false}
                     polygonOffset
@@ -3747,14 +3734,12 @@ export const HumanoidCharacter = React.memo(
                 rotation={[0, -faceSet.eyeTheta, 0]}
                 visible={resolvedExpression !== 'happy'}>
                 <mesh geometry={faceSet.irisPatch} renderOrder={2}>
-                  <meshPhysicalMaterial
+                  <meshStandardMaterial
                     map={irisTex ?? undefined}
                     emissive="#ffffff"
                     emissiveMap={irisTex ?? undefined}
-                    emissiveIntensity={0.28}
-                    roughness={0.16}
-                    clearcoat={0.78}
-                    clearcoatRoughness={0.12}
+                    emissiveIntensity={0.3}
+                    roughness={0.18}
                     transparent
                     depthWrite={false}
                     polygonOffset
@@ -3763,8 +3748,9 @@ export const HumanoidCharacter = React.memo(
                 </mesh>
               </group>
 
-              {/* Independent Parallax Breathing Star-Twinkle Catchlight Overlay */}
-              {isFeminine &&
+              {/* Independent Parallax Star-Twinkle Catchlight (Showcase full detail only; iris already has triple catchlights!) */}
+              {isFullDetail &&
+                isFeminine &&
                 resolvedExpression !== 'happy' &&
                 resolvedExpression !== 'stunned' && (
                   <>
@@ -3801,12 +3787,11 @@ export const HumanoidCharacter = React.memo(
                   </>
                 )}
 
-              {/* Seamless Lit Eyelid Curtains (exact gender-matched lidTopY!) */}
               {resolvedExpression !== 'stunned' && (
                 <>
                   <group ref={eyelidLRef} position={[0, faceSet.lidTopY, 0]} visible={false}>
                     <mesh geometry={faceSet.eyelidL} renderOrder={3}>
-                      <meshPhysicalMaterial
+                      <meshStandardMaterial
                         map={eyelidTex ?? undefined}
                         emissive={skinColor}
                         emissiveIntensity={0.05}
@@ -3822,7 +3807,7 @@ export const HumanoidCharacter = React.memo(
                   </group>
                   <group ref={eyelidRRef} position={[0, faceSet.lidTopY, 0]} visible={false}>
                     <mesh geometry={faceSet.eyelidR} renderOrder={3}>
-                      <meshPhysicalMaterial
+                      <meshStandardMaterial
                         map={eyelidTex ?? undefined}
                         emissive={skinColor}
                         emissiveIntensity={0.05}
@@ -3839,7 +3824,6 @@ export const HumanoidCharacter = React.memo(
                 </>
               )}
 
-              {/* Articulated Eyebrows (exact gender-matched anchor + subtle through-bangs pass!) */}
               <group ref={browLRef} position={faceSet.browAnchorL}>
                 <mesh geometry={faceSet.browL} renderOrder={4}>
                   <meshBasicMaterial
@@ -3850,15 +3834,17 @@ export const HumanoidCharacter = React.memo(
                     polygonOffsetFactor={-4}
                   />
                 </mesh>
-                <mesh geometry={faceSet.browL} renderOrder={8}>
-                  <meshBasicMaterial
-                    map={browTex ?? undefined}
-                    transparent
-                    opacity={isFeminine ? 0.34 : 0.42}
-                    depthTest={false}
-                    depthWrite={false}
-                  />
-                </mesh>
+                {isFullDetail && (
+                  <mesh geometry={faceSet.browL} renderOrder={8}>
+                    <meshBasicMaterial
+                      map={browTex ?? undefined}
+                      transparent
+                      opacity={isFeminine ? 0.34 : 0.42}
+                      depthTest={false}
+                      depthWrite={false}
+                    />
+                  </mesh>
+                )}
               </group>
               <group ref={browRRef} position={faceSet.browAnchorR}>
                 <mesh geometry={faceSet.browR} renderOrder={4}>
@@ -3870,19 +3856,20 @@ export const HumanoidCharacter = React.memo(
                     polygonOffsetFactor={-4}
                   />
                 </mesh>
-                <mesh geometry={faceSet.browR} renderOrder={8}>
-                  <meshBasicMaterial
-                    map={browTex ?? undefined}
-                    transparent
-                    opacity={isFeminine ? 0.34 : 0.42}
-                    depthTest={false}
-                    depthWrite={false}
-                  />
-                </mesh>
+                {isFullDetail && (
+                  <mesh geometry={faceSet.browR} renderOrder={8}>
+                    <meshBasicMaterial
+                      map={browTex ?? undefined}
+                      transparent
+                      opacity={isFeminine ? 0.34 : 0.42}
+                      depthTest={false}
+                      depthWrite={false}
+                    />
+                  </mesh>
+                )}
               </group>
 
-              {/* Delicate 3D Sculpted Almond Upper Eyelash Arch on Feminine Cast */}
-              {isFeminine && resolvedExpression !== 'stunned' && (
+              {isFullDetail && isFeminine && resolvedExpression !== 'stunned' && (
                 <>
                   {([-1, 1] as const).map((side) => (
                     <mesh
@@ -3897,17 +3884,14 @@ export const HumanoidCharacter = React.memo(
                 </>
               )}
 
-              {/* Cycle 83 & 84: Exact Gender-Matched Lit Clearcoat Mouth (ZERO blown-out white glow!) */}
               <group ref={mouthRef} position={faceSet.mouthAnchor}>
                 <mesh geometry={faceSet.mouthPatch} renderOrder={2}>
-                  <meshPhysicalMaterial
+                  <meshStandardMaterial
                     map={mouthTex ?? undefined}
                     emissive="#ffffff"
                     emissiveMap={mouthTex ?? undefined}
                     emissiveIntensity={isFeminine ? 0.18 : 0.1}
                     roughness={isFeminine ? 0.24 : 0.54}
-                    clearcoat={isFeminine ? 0.65 : 0.05}
-                    clearcoatRoughness={0.2}
                     transparent
                     depthWrite={false}
                     polygonOffset
@@ -3956,7 +3940,7 @@ export const HumanoidCharacter = React.memo(
                             roughness={0.2}
                           />
                         </mesh>
-                        {/* Glossy Curved Clearcoat Lens */}
+                        {/* Glossy Curved Lens (MeshStandardMaterial) */}
                         <mesh
                           geometry={lensGeo}
                           position={[side * 0.068, 0, -0.01]}
@@ -3966,7 +3950,7 @@ export const HumanoidCharacter = React.memo(
                             eyewear === 'glasses' ? 0.72 : 0.96,
                             0.85,
                           ]}>
-                          <meshPhysicalMaterial
+                          <meshStandardMaterial
                             color={
                               eyewear === 'glasses'
                                 ? '#e0f2fe'
@@ -3974,10 +3958,8 @@ export const HumanoidCharacter = React.memo(
                                   ? '#1c1917'
                                   : '#09090b'
                             }
-                            roughness={0.05}
-                            metalness={eyewear === 'glasses' ? 0.1 : 0.5}
-                            clearcoat={1.0}
-                            clearcoatRoughness={0.04}
+                            roughness={0.08}
+                            metalness={eyewear === 'glasses' ? 0.15 : 0.62}
                             transparent={eyewear === 'glasses'}
                             opacity={eyewear === 'glasses' ? 0.36 : 0.96}
                           />
@@ -4004,13 +3986,12 @@ export const HumanoidCharacter = React.memo(
               )}
             </group>
 
-            {/* Separate nose ridge accent only for masculine/broad faces (feminine bijin nose is seamlessly sculpted into the head!) */}
             {!isFeminine && (
               <mesh
                 position={[0, 0.123, -0.162]}
                 scale={[0.82, 0.85, 0.8]}>
                 <primitive object={bank.nose} attach="geometry" />
-                <meshPhysicalMaterial
+                <meshStandardMaterial
                   color={skinColor}
                   emissive={skinColor}
                   emissiveIntensity={0.1}
@@ -4019,26 +4000,25 @@ export const HumanoidCharacter = React.memo(
               </mesh>
             )}
 
-            {/* Sculpted Delicate Anime Ears aligned cleanly to slim Bijin Oval Head + Crystal Drop Earrings! */}
+            {/* Sculpted Anime Ears (+ Dangling Pearl Earrings on Showcase Full Detail!) */}
             {([-1, 1] as const).map((side, ei) => (
               <group
                 key={side}
                 position={[side * (isFeminine ? 0.156 : 0.175), 0.154, 0.014]}>
                 <mesh geometry={bank.earSculpted} scale={[side, 1, 1]}>
-                  <meshPhysicalMaterial
+                  <meshStandardMaterial
                     color={skinColor}
                     emissive={isFeminine ? '#fda4af' : skinColor}
                     emissiveIntensity={isFeminine ? 0.16 : 0.08}
                     roughness={0.6}
                   />
                 </mesh>
-                {isFeminine && (
+                {isFullDetail && isFeminine && (
                   <group
                     ref={(el) => {
                       earringRefs.current[ei] = el;
                     }}
                     position={[side * 0.007, -0.038, -0.006]}>
-                    {/* Gold floral stud */}
                     <mesh>
                       <octahedronGeometry args={[0.011, 0]} />
                       <meshStandardMaterial
@@ -4049,7 +4029,6 @@ export const HumanoidCharacter = React.memo(
                         roughness={0.14}
                       />
                     </mesh>
-                    {/* Delicate hanging gold chain */}
                     <mesh position={[0, -0.02, 0]}>
                       <cylinderGeometry args={[0.0032, 0.0032, 0.034, 6]} />
                       <meshStandardMaterial
@@ -4058,10 +4037,9 @@ export const HumanoidCharacter = React.memo(
                         roughness={0.15}
                       />
                     </mesh>
-                    {/* Luminous swinging pearl / sakura crystal teardrop */}
                     <mesh position={[0, -0.044, 0]} scale={[0.88, 1.28, 0.88]}>
-                      <sphereGeometry args={[0.016, 12, 10]} />
-                      <meshPhysicalMaterial
+                      <sphereGeometry args={[0.016, 8, 8]} />
+                      <meshStandardMaterial
                         color={
                           characterStyle === 'director' ? '#f43f5e' : '#fff1f2'
                         }
@@ -4070,8 +4048,7 @@ export const HumanoidCharacter = React.memo(
                         }
                         emissiveIntensity={0.42}
                         metalness={0.25}
-                        roughness={0.12}
-                        clearcoat={0.92}
+                        roughness={0.16}
                       />
                     </mesh>
                   </group>
@@ -4079,126 +4056,96 @@ export const HumanoidCharacter = React.memo(
               </group>
             ))}
 
-            {/* === CYCLE 6, 7 & 24: SCULPTED PARTED HAIR CROWN + GPU DUAL ANGEL-RING SHADER === */}
+            {/* === SEAMLESS FULL-SKULL HAIR CROWN + LAYERED NAPE + SHARED GPU SILK MATERIALS === */}
             <group position={[0, 0.185, 0]}>
-              {/* Cycle 24: Sculpted Parted Hair Crown with 14 Radial Silky Wave Ridges (ZERO helmet sphere!) */}
               <mesh
                 geometry={bank.hairCrown}
-                position={[0, 0.048, 0.024]}
-                scale={[1.055, 1.035, 1.055]}
-                castShadow={castShadow}
                 material={sharedMats.hairCrown}
+                position={[0, 0.032, 0.014]}
+                scale={[1.02, 1.02, 1.03]}
               />
-              {/* Cycle 58: Sculpted Tapered Salon Nape Hair Shell (replaces crude rear sphere!) */}
               <mesh
                 geometry={bank.hairNapeShell}
-                position={[0, 0.015, 0.008]}
-                castShadow={castShadow}
                 material={sharedMats.hairCrown}
+                position={[0, 0.012, 0.01]}
               />
 
-              {/* Cute Bouncy Heart-Curl Ahoge + Cycle 76 Airy Salon Crown Flyaway Wisps! */}
-              {isFeminine && (hatDetached || headgear === 'none') && (
-                <>
-                  <group ref={ahogeRef} position={[0, 0.214, 0.006]}>
-                    <mesh geometry={bank.ahogeStrand}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.4}
-                        clearcoat={0.32}
-                      />
-                    </mesh>
-                  </group>
-                  <mesh geometry={bank.hairCrownWisps}
-                    material={sharedMats.hairCrown}
-                  />
-                </>
+              {isFullDetail && isFeminine && (hatDetached || headgear === 'none') && (
+                <group ref={ahogeRef} position={[0, 0.205, 0.006]}>
+                  <mesh geometry={bank.ahogeStrand} material={sharedMats.hairPlain} />
+                </group>
               )}
 
-              {/* Cycle 8: Cute Side Satin Ribbon Hair Clip & Pearl Charm on Feminine Styles! */}
-              {isFeminine && (hatDetached || headgear === 'none') && (
+              {isFullDetail && isFeminine && (hatDetached || headgear === 'none') && (
                 <group
                   position={[0.148, 0.118, -0.072]}
                   rotation={[0.18, -0.68, -0.34]}
                   scale={[0.58, 0.58, 0.58]}>
                   <mesh
                     geometry={bank.satinBowLoop}
-                    material={sharedMats.waistBow}
+                    material={sharedMats.bowSatin}
                     scale={[-1, 1, 1]}
                   />
-                  <mesh
-                    geometry={bank.satinBowLoop}
-                    material={sharedMats.waistBow}
-                  />
+                  <mesh geometry={bank.satinBowLoop} material={sharedMats.bowSatin} />
                   <mesh position={[0, 0, 0.016]}>
-                    <sphereGeometry args={[0.018, 8, 8]} />
-                    <meshPhysicalMaterial
+                    <sphereGeometry args={[0.018, 6, 6]} />
+                    <meshStandardMaterial
                       color="#fff1f2"
                       emissive="#fda4af"
                       emissiveIntensity={0.35}
-                      clearcoat={0.9}
+                      roughness={0.18}
                     />
                   </mesh>
                 </group>
               )}
 
-              {/* Cycle 47: 11-Strand Volumetric Sculpted Multi-Clump Bangs + 7 Inner Airy Forehead Wisps! */}
               {resolvedHairStyle !== 'pompadour' && resolvedHairStyle !== 'slick_back' && (
                 <>
                   <mesh
                     geometry={bank.hairBangs}
+                    material={sharedMats.hairSilk}
                     position={[0, 0.028, 0.004]}
                     scale={[isFeminine ? 0.99 : 1.04, 1.0, 1.0]}
-                    castShadow={castShadow}
-                    material={sharedMats.hairSilk}
                   />
-                  {isFeminine && (
+                  {isFullDetail && isFeminine && (
                     <mesh
                       geometry={bank.hairBangsInner}
+                      material={sharedMats.hairSilk}
                       position={[0, 0.024, 0.0]}
                       scale={[0.98, 1.0, 1.0]}
-                      material={sharedMats.hairSilk}
                     />
                   )}
                 </>
               )}
 
-              {/* Cycle 48 & 54: Small-Face Cheek Tendrils + Temple-Behind-Ear Tuck Locks + Nape Tendrils! */}
-              {isFeminine && (
+              {isFullDetail && isFeminine && (
                 <>
                   {([-1, 1] as const).map((side) => (
                     <mesh
                       key={`wisp_${side}`}
                       geometry={bank.hairWispyTendril}
+                      material={sharedMats.hairSilk}
                       position={[side * 0.152, 0.044, -0.044]}
                       scale={[side, 1.0, 1.0]}
-                      material={sharedMats.hairSilk}
                     />
                   ))}
-                  {/* Cycle 54: Temple-to-Ear Sweeping Hair Tuck Locks closing any bald temple gap! */}
                   {([-1, 1] as const).map((side) => (
                     <mesh
                       key={`tuck_${side}`}
                       geometry={bank.hairTempleTuck}
+                      material={sharedMats.hairCrown}
                       position={[side * 0.148, 0.036, -0.01]}
                       scale={[side, 1.0, 1.0]}
-                      material={sharedMats.hairCrown}
                     />
                   ))}
                   {([-1, 1] as const).map((side) => (
                     <mesh
                       key={`nape_${side}`}
                       geometry={bank.hairNapeTendril}
+                      material={sharedMats.hairPlain}
                       position={[side * 0.068, -0.105, 0.125]}
-                      scale={[side, 1.0, 1.0]}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.42}
-                        clearcoat={0.28}
-                      />
-                    </mesh>
+                      scale={[side, 1.0, 1.0]}
+                    />
                   ))}
                 </>
               )}
@@ -4206,15 +4153,13 @@ export const HumanoidCharacter = React.memo(
               {resolvedHairStyle === 'spiky' && (
                 <mesh
                   geometry={bank.hairMasculineSpiky}
-                  position={[0, 0.02, 0]}
-                  castShadow={castShadow}
                   material={sharedMats.hairCrown}
+                  position={[0, 0.015, 0.008]}
                 />
               )}
 
               {resolvedHairStyle === 'glam_updo' && (
                 <>
-                  {/* 2 Sleek Face-Framing Side Locks positioned OUTSIDE cheeks */}
                   {([-1, 1] as const).map((side, si) => (
                     <group
                       key={side}
@@ -4224,71 +4169,35 @@ export const HumanoidCharacter = React.memo(
                       position={[side * 0.168, 0.048, -0.018]}>
                       <mesh
                         geometry={bank.hairSideLock}
+                        material={sharedMats.hairPlain}
                         scale={[side, 1.02, 1.0]}
-                        castShadow={castShadow}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.46}
-                          clearcoat={0.22}
-                          clearcoatRoughness={0.35}
-                        />
-                      </mesh>
+                      />
                     </group>
                   ))}
-                  {/* Cycle 79: Sculpted Spiral-Braided Rear Chignon Bun + Gold Kanzashi Hairpin + Flowing Silk Ribbon! */}
                   <group
                     ref={(el) => {
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.035, 0.194]}>
-                    <mesh geometry={bank.hairGlamBun} castShadow={castShadow}
-                      material={sharedMats.hairCrown}
-                    />
+                    <mesh geometry={bank.hairGlamBun} material={sharedMats.hairCrown} />
                     <mesh rotation={[0, 0, 0.65]}>
-                      <cylinderGeometry args={[0.011, 0.011, 0.3, 8]} />
-                      <meshStandardMaterial
-                        color="#facc15"
-                        metalness={0.92}
-                        roughness={0.18}
-                      />
+                      <cylinderGeometry args={[0.011, 0.011, 0.3, 6]} />
+                      <meshStandardMaterial color="#facc15" metalness={0.92} roughness={0.18} />
                     </mesh>
-                    {/* Cycle 15: Blooming Sakura-Pearl Kanzashi Blossom Ornaments! */}
-                    {([-1, 1] as const).map((ks) => (
-                      <group key={`kz_${ks}`} position={[ks * 0.115, ks * 0.078, 0.01]}>
-                        {[0, 1, 2, 3, 4].map((pi) => {
-                          const pa = (pi / 5) * Math.PI * 2;
-                          return (
-                            <mesh
-                              key={pi}
-                              position={[Math.cos(pa) * 0.02, Math.sin(pa) * 0.02, 0]}
-                              scale={[1.1, 0.85, 0.45]}>
-                              <sphereGeometry args={[0.014, 8, 6]} />
-                              <meshPhysicalMaterial
-                                color="#fbcfe8"
-                                emissive="#f472b6"
-                                emissiveIntensity={0.28}
-                                roughness={0.35}
-                              />
-                            </mesh>
-                          );
-                        })}
-                        <mesh position={[0, 0, 0.008]}>
-                          <sphereGeometry args={[0.01, 8, 8]} />
-                          <meshStandardMaterial color="#fde047" metalness={0.88} roughness={0.18} />
-                        </mesh>
-                      </group>
-                    ))}
+                    {isFullDetail &&
+                      ([-1, 1] as const).map((ks) => (
+                        <group key={`kz_${ks}`} position={[ks * 0.115, ks * 0.078, 0.01]}>
+                          <mesh>
+                            <sphereGeometry args={[0.022, 8, 6]} />
+                            <meshStandardMaterial color="#fbcfe8" emissive="#f472b6" emissiveIntensity={0.28} roughness={0.35} />
+                          </mesh>
+                        </group>
+                      ))}
                     <mesh
                       geometry={bank.clothRibbonLower}
                       position={[0, -0.03, 0.085]}
                       scale={[0.85, 1.2, 1]}>
-                      <meshPhysicalMaterial
-                        color="#be123c"
-                        roughness={0.58}
-                        sheen={0.7}
-                        side={THREE.DoubleSide}
-                      />
+                      <meshStandardMaterial color="#be123c" roughness={0.58} side={THREE.DoubleSide} />
                     </mesh>
                   </group>
                 </>
@@ -4305,67 +4214,32 @@ export const HumanoidCharacter = React.memo(
                       position={[side * 0.168, 0.048, -0.018]}>
                       <mesh
                         geometry={bank.hairSideLock}
+                        material={sharedMats.hairPlain}
                         scale={[side, 0.94, 1.0]}
-                        castShadow={castShadow}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.44}
-                          clearcoat={0.26}
-                        />
-                      </mesh>
+                      />
                     </group>
                   ))}
-                  {/* Lush Continuous Multi-Wave Ponytail Ribbon Fan + Cycle 15 Couture Satin Hair-Tie Bow! */}
                   <group
                     ref={(el) => {
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.065, 0.172]}>
-                    <mesh rotation={[Math.PI / 2, 0, 0]}>
-                      <torusGeometry args={[0.046, 0.014, 8, 16]} />
-                      <meshStandardMaterial color={colors.neckRibbonCol} roughness={0.42} />
+                    <mesh rotation={[Math.PI / 2, 0, 0]} material={sharedMats.bowSatin}>
+                      <torusGeometry args={[0.046, 0.014, 6, 12]} />
                     </mesh>
-                    {/* Couture Satin Hair-Tie Bow perched atop the ponytail! */}
-                    <group position={[0, 0.025, 0.026]} scale={[0.92, 0.92, 0.92]}>
-                      <mesh geometry={bank.satinBowLoop} scale={[-1, 1, 1]}>
-                        <meshPhysicalMaterial
-                          color={colors.neckRibbonCol}
-                          roughness={0.38}
-                          sheen={0.88}
-                          side={THREE.DoubleSide}
-                        />
-                      </mesh>
-                      <mesh geometry={bank.satinBowLoop}>
-                        <meshPhysicalMaterial
-                          color={colors.neckRibbonCol}
-                          roughness={0.38}
-                          sheen={0.88}
-                          side={THREE.DoubleSide}
-                        />
-                      </mesh>
-                      <mesh position={[0, 0, 0.018]}>
-                        <sphereGeometry args={[0.016, 8, 8]} />
-                        <meshPhysicalMaterial
-                          color="#fff1f2"
-                          emissive="#fda4af"
-                          emissiveIntensity={0.35}
-                          clearcoat={0.92}
-                        />
-                      </mesh>
-                    </group>
-                    <mesh
-                      geometry={bank.ponytail}
-                      castShadow={castShadow}
-                      material={sharedMats.hairSilk}
-                    />
+                    {isFullDetail && (
+                      <group position={[0, 0.025, 0.026]} scale={[0.92, 0.92, 0.92]}>
+                        <mesh geometry={bank.satinBowLoop} material={sharedMats.bowSatin} scale={[-1, 1, 1]} />
+                        <mesh geometry={bank.satinBowLoop} material={sharedMats.bowSatin} />
+                      </group>
+                    )}
+                    <mesh geometry={bank.ponytail} material={sharedMats.hairSilk} />
                   </group>
                 </>
               )}
 
               {resolvedHairStyle === 'long_wave' && (
                 <>
-                  {/* Cycle 15: Sleek Cheek-Framing Side Locks + Princess Spiral Corkscrew Ringlets! */}
                   {([-1, 1] as const).map((side, si) => (
                     <group
                       key={side}
@@ -4375,52 +4249,41 @@ export const HumanoidCharacter = React.memo(
                       position={[side * 0.17, 0.048, -0.016]}>
                       <mesh
                         geometry={bank.hairSideLock}
-                        scale={[side * 1.0, 1.2, 1.0]}
-                        castShadow={castShadow}
                         material={sharedMats.hairSilk}
+                        scale={[side * 1.0, 1.2, 1.0]}
                       />
-                      {isFeminine && (
+                      {isFullDetail && isFeminine && (
                         <mesh
                           geometry={bank.hairSpiralCurl}
+                          material={sharedMats.hairSilk}
                           position={[side * 0.018, -0.03, 0.025]}
                           scale={[side, 1.0, 1.0]}
-                          material={sharedMats.hairSilk}
                         />
                       )}
                     </group>
                   ))}
-                  {/* Cycle 15: 2-Tier Voluminous Silky Long Hair Curtain (Outer + Inner Layered Fullness!) */}
                   <group
                     ref={(el) => {
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.02, 0]}>
-                    <mesh
-                      geometry={bank.hairCurtainLong}
-                      castShadow={castShadow}
-                      material={sharedMats.hairSilk}
-                    />
-                    <mesh
-                      geometry={bank.hairCurtainLongInner}
-                      position={[0, -0.02, -0.012]}
-                      material={sharedMats.hairSilk}
-                    />
-                    {/* Cycle 75: Zero-Gap Dark Inner Shadow Hair Under-Shell for authentic 2-tone anime hair depth! */}
-                    <mesh geometry={bank.hairBackUnderShell}>
-                      <meshStandardMaterial
-                        map={hairTex ?? undefined}
-                        color="#948299"
-                        roughness={0.58}
-                        side={THREE.DoubleSide}
-                      />
-                    </mesh>
+                    <mesh geometry={bank.hairCurtainLong} material={sharedMats.hairSilk} />
+                    {isFullDetail && (
+                      <mesh geometry={bank.hairBackUnderShell}>
+                        <meshStandardMaterial
+                          map={hairTex ?? undefined}
+                          color="#948299"
+                          roughness={0.58}
+                          side={THREE.DoubleSide}
+                        />
+                      </mesh>
+                    )}
                   </group>
                 </>
               )}
 
               {resolvedHairStyle === 'twin_tails' && (
                 <>
-                  {/* Cycle 22: Adorable Princess Twin-Tails with Independent Left/Right Bounce Physics + Twin Satin Ribbons! */}
                   {([-1, 1] as const).map((side, si) => (
                     <group
                       key={`tt_side_${side}`}
@@ -4430,15 +4293,9 @@ export const HumanoidCharacter = React.memo(
                       position={[side * 0.168, 0.048, -0.018]}>
                       <mesh
                         geometry={bank.hairSideLock}
+                        material={sharedMats.hairPlain}
                         scale={[side, 0.95, 1.0]}
-                        castShadow={castShadow}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.42}
-                          clearcoat={0.3}
-                        />
-                      </mesh>
+                      />
                     </group>
                   ))}
                   {([-1, 1] as const).map((side) => (
@@ -4448,49 +4305,17 @@ export const HumanoidCharacter = React.memo(
                         hairBackRefs.current[side < 0 ? 0 : 2] = el;
                       }}
                       position={[side * 0.168, 0.088, 0.082]}>
-                      {/* Couture Satin Twin-Tail Bow + Pearl Center! */}
                       <group
                         position={[side * 0.018, 0.014, 0.01]}
                         rotation={[0.12, side * 0.55, -side * 0.25]}
                         scale={[0.84, 0.84, 0.84]}>
-                        <mesh geometry={bank.satinBowLoop} scale={[-1, 1, 1]}>
-                          <meshPhysicalMaterial
-                            color={colors.neckRibbonCol}
-                            roughness={0.38}
-                            sheen={0.88}
-                            side={THREE.DoubleSide}
-                          />
-                        </mesh>
-                        <mesh geometry={bank.satinBowLoop}>
-                          <meshPhysicalMaterial
-                            color={colors.neckRibbonCol}
-                            roughness={0.38}
-                            sheen={0.88}
-                            side={THREE.DoubleSide}
-                          />
-                        </mesh>
-                        <mesh position={[0, 0, 0.018]}>
-                          <sphereGeometry args={[0.017, 8, 8]} />
-                          <meshPhysicalMaterial
-                            color="#fff1f2"
-                            emissive="#fda4af"
-                            emissiveIntensity={0.4}
-                            clearcoat={0.92}
-                          />
-                        </mesh>
+                        <mesh geometry={bank.satinBowLoop} material={sharedMats.bowSatin} scale={[-1, 1, 1]} />
+                        <mesh geometry={bank.satinBowLoop} material={sharedMats.bowSatin} />
                       </group>
-                      {/* Flowing S-Wave Twin-Tail Lock + Inner Spiral Curl Accent! */}
                       <mesh
                         geometry={bank.hairTwinTail}
+                        material={sharedMats.hairSilk}
                         scale={[side, 1.0, 1.0]}
-                        castShadow={castShadow}
-                        material={sharedMats.hairSilk}
-                      />
-                      <mesh
-                        geometry={bank.hairSpiralCurl}
-                        position={[side * 0.08, -0.04, 0.05]}
-                        scale={[side * 0.95, 1.05, 0.95]}
-                        material={sharedMats.hairSilk}
                       />
                     </group>
                   ))}
@@ -4499,31 +4324,24 @@ export const HumanoidCharacter = React.memo(
 
               {resolvedHairStyle === 'braid_crown' && (
                 <>
-                  {/* Cycle 22: Noble Half-Up Braided Crown + Pearl Hairpins + Flowing Princess Long Curtain! */}
                   <mesh
                     geometry={bank.hairBraidCrown}
-                    position={[0, 0.048, 0.01]}
-                    castShadow={castShadow}
                     material={sharedMats.hairCrown}
+                    position={[0, 0.048, 0.01]}
                   />
-                  {/* 5 Luminous Pearl Hairpins woven along the braided crown! */}
-                  {[-0.68, -0.34, 0, 0.34, 0.68].map((pa, pi) => (
-                    <mesh
-                      key={`bp_${pi}`}
-                      position={[
-                        Math.sin(pa) * 0.205,
-                        Math.cos(pa) * 0.205 + 0.044,
-                        -0.015,
-                      ]}>
-                      <sphereGeometry args={[0.012, 8, 8]} />
-                      <meshPhysicalMaterial
-                        color="#fff5f8"
-                        emissive="#fbcfe8"
-                        emissiveIntensity={0.45}
-                        clearcoat={0.95}
-                      />
-                    </mesh>
-                  ))}
+                  {isFullDetail &&
+                    [-0.68, -0.34, 0, 0.34, 0.68].map((pa, pi) => (
+                      <mesh
+                        key={`bp_${pi}`}
+                        position={[
+                          Math.sin(pa) * 0.205,
+                          Math.cos(pa) * 0.205 + 0.044,
+                          -0.015,
+                        ]}>
+                        <sphereGeometry args={[0.012, 6, 6]} />
+                        <meshStandardMaterial color="#fff5f8" emissive="#fbcfe8" emissiveIntensity={0.45} roughness={0.18} />
+                      </mesh>
+                    ))}
                   {([-1, 1] as const).map((side, si) => (
                     <group
                       key={`bc_s_${side}`}
@@ -4533,15 +4351,9 @@ export const HumanoidCharacter = React.memo(
                       position={[side * 0.17, 0.048, -0.016]}>
                       <mesh
                         geometry={bank.hairSideLock}
+                        material={sharedMats.hairPlain}
                         scale={[side, 1.15, 1.0]}
-                        castShadow={castShadow}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.42}
-                          clearcoat={0.3}
-                        />
-                      </mesh>
+                      />
                     </group>
                   ))}
                   <group
@@ -4549,31 +4361,13 @@ export const HumanoidCharacter = React.memo(
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.02, 0]}>
-                    <mesh
-                      geometry={bank.hairCurtainLong}
-                      castShadow={castShadow}
-                      material={sharedMats.hairSilk}
-                    />
-                    <mesh
-                      geometry={bank.hairCurtainLongInner}
-                      position={[0, -0.02, -0.012]}
-                      material={sharedMats.hairSilk}
-                    />
-                    <mesh geometry={bank.hairBackUnderShell}>
-                      <meshStandardMaterial
-                        map={hairTex ?? undefined}
-                        color="#948299"
-                        roughness={0.58}
-                        side={THREE.DoubleSide}
-                      />
-                    </mesh>
+                    <mesh geometry={bank.hairCurtainLong} material={sharedMats.hairSilk} />
                   </group>
                 </>
               )}
 
               {resolvedHairStyle === 'hime_cut' && (
                 <>
-                  {/* Cycle 34: Royal Glossy Straight "Hime-Cut" Cheek Panels + Gold Mizuhiki Ribbon & 2-Layer Long Curtain! */}
                   {([-1, 1] as const).map((side, si) => (
                     <group
                       key={`hc_s_${side}`}
@@ -4583,57 +4377,42 @@ export const HumanoidCharacter = React.memo(
                       position={[side * 0.162, 0.044, -0.024]}>
                       <mesh
                         geometry={bank.hairHimeLock}
-                        scale={[side, 1.0, 1.0]}
-                        castShadow={castShadow}
                         material={sharedMats.hairSilk}
+                        scale={[side, 1.0, 1.0]}
                       />
                     </group>
                   ))}
-                  {/* Twin Royal Gold-Trimmed Crimson Hair Ribbons framing the temples! */}
-                  {([-1, 1] as const).map((side) => (
-                    <group
-                      key={`hc_b_${side}`}
-                      position={[side * 0.165, 0.088, 0.02]}
-                      rotation={[0.08, side * 0.9, -side * 0.18]}
-                      scale={[0.68, 0.68, 0.68]}>
-                      <mesh geometry={bank.satinBowLoop} scale={[-1, 1, 1]}>
-                        <meshPhysicalMaterial color="#e11d48" roughness={0.36} sheen={0.9} side={THREE.DoubleSide} />
-                      </mesh>
-                      <mesh geometry={bank.satinBowLoop}>
-                        <meshPhysicalMaterial color="#e11d48" roughness={0.36} sheen={0.9} side={THREE.DoubleSide} />
-                      </mesh>
-                      <mesh position={[0, 0, 0.016]}>
-                        <sphereGeometry args={[0.018, 8, 8]} />
-                        <meshStandardMaterial color="#facc15" metalness={0.92} roughness={0.14} />
-                      </mesh>
-                    </group>
-                  ))}
+                  {isFullDetail &&
+                    ([-1, 1] as const).map((side) => (
+                      <group
+                        key={`hc_b_${side}`}
+                        position={[side * 0.165, 0.088, 0.02]}
+                        rotation={[0.08, side * 0.9, -side * 0.18]}
+                        scale={[0.68, 0.68, 0.68]}>
+                        <mesh geometry={bank.satinBowLoop} scale={[-1, 1, 1]}>
+                          <meshStandardMaterial color="#e11d48" roughness={0.36} side={THREE.DoubleSide} />
+                        </mesh>
+                        <mesh geometry={bank.satinBowLoop}>
+                          <meshStandardMaterial color="#e11d48" roughness={0.36} side={THREE.DoubleSide} />
+                        </mesh>
+                      </group>
+                    ))}
                   <group
                     ref={(el) => {
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.02, 0]}>
-                    <mesh geometry={bank.hairCurtainLong} scale={[1.04, 1.08, 1.0]} castShadow={castShadow}
+                    <mesh
+                      geometry={bank.hairCurtainLong}
                       material={sharedMats.hairSilk}
+                      scale={[1.04, 1.08, 1.0]}
                     />
-                    <mesh geometry={bank.hairCurtainLongInner} position={[0, -0.02, -0.012]}
-                      material={sharedMats.hairSilk}
-                    />
-                    <mesh geometry={bank.hairBackUnderShell} scale={[1.02, 1.04, 1.0]}>
-                      <meshStandardMaterial
-                        map={hairTex ?? undefined}
-                        color="#948299"
-                        roughness={0.58}
-                        side={THREE.DoubleSide}
-                      />
-                    </mesh>
                   </group>
                 </>
               )}
 
               {resolvedHairStyle === 'side_braid' && (
                 <>
-                  {/* Cycle 34: Elegant Princess Side-Swept Woven Braid draping over the shoulder + Blossom Tie! */}
                   {([-1, 1] as const).map((side, si) => (
                     <group
                       key={`sb_s_${side}`}
@@ -4643,15 +4422,9 @@ export const HumanoidCharacter = React.memo(
                       position={[side * 0.168, 0.048, -0.016]}>
                       <mesh
                         geometry={bank.hairSideLock}
+                        material={sharedMats.hairPlain}
                         scale={[side, 0.98, 1.0]}
-                        castShadow={castShadow}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.4}
-                          clearcoat={0.32}
-                        />
-                      </mesh>
+                      />
                     </group>
                   ))}
                   <group
@@ -4659,28 +4432,11 @@ export const HumanoidCharacter = React.memo(
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.02, 0]}>
-                    <mesh geometry={bank.hairSideBraid} castShadow={castShadow}
-                      material={sharedMats.hairCrown}
-                    />
-                    {/* Cute Satin Ribbon Bow tying the braid tip over the shoulder! */}
-                    <group
-                      position={[0.112, -0.37, -0.115]}
-                      rotation={[0.2, 0.25, -0.18]}
-                      scale={[0.72, 0.72, 0.72]}>
-                      <mesh geometry={bank.satinBowLoop} scale={[-1, 1, 1]}>
-                        <meshPhysicalMaterial color={colors.neckRibbonCol} roughness={0.38} sheen={0.88} side={THREE.DoubleSide} />
-                      </mesh>
-                      <mesh geometry={bank.satinBowLoop}>
-                        <meshPhysicalMaterial color={colors.neckRibbonCol} roughness={0.38} sheen={0.88} side={THREE.DoubleSide} />
-                      </mesh>
-                      <mesh position={[0, 0, -0.014]}>
-                        <sphereGeometry args={[0.017, 8, 8]} />
-                        <meshPhysicalMaterial color="#fff1f2" emissive="#fda4af" emissiveIntensity={0.4} clearcoat={0.95} />
-                      </mesh>
-                    </group>
-                    {/* Soft layered nape bob fullness behind the side braid */}
-                    <mesh geometry={bank.hairCurtainBob} scale={[0.96, 0.86, 0.96]}
+                    <mesh geometry={bank.hairSideBraid} material={sharedMats.hairCrown} />
+                    <mesh
+                      geometry={bank.hairCurtainBob}
                       material={sharedMats.hairSilk}
+                      scale={[0.96, 0.86, 0.96]}
                     />
                   </group>
                 </>
@@ -4688,43 +4444,18 @@ export const HumanoidCharacter = React.memo(
 
               {resolvedHairStyle === 'wavy_half_up' && (
                 <>
-                  {/* Cycle 59: Noble Ojou-Sama Half-Up Loose Waves (Twisted Crown Locks + Pearl Satin Ribbon + 17-Clump Waves!) */}
-                  {([-1, 1] as const).map((side) => (
-                    <mesh
-                      key={`hu_tw_${side}`}
-                      geometry={bank.hairHalfUpTwist}
-                      scale={[side, 1.0, 1.0]}
-                      castShadow={castShadow}
-                      material={sharedMats.hairCrown}
-                    />
-                  ))}
-                  {/* Half-Up Rear Satin Bow & Sparkling Pearl Center */}
+                  {isFullDetail &&
+                    ([-1, 1] as const).map((side) => (
+                      <mesh
+                        key={`hu_tw_${side}`}
+                        geometry={bank.hairHalfUpTwist}
+                        material={sharedMats.hairCrown}
+                        scale={[side, 1.0, 1.0]}
+                      />
+                    ))}
                   <group position={[0, 0.056, 0.194]} scale={[0.98, 0.98, 0.98]}>
-                    <mesh geometry={bank.satinBowLoop} scale={[-1, 1, 1]}>
-                      <meshPhysicalMaterial
-                        color={colors.neckRibbonCol}
-                        roughness={0.36}
-                        sheen={0.9}
-                        side={THREE.DoubleSide}
-                      />
-                    </mesh>
-                    <mesh geometry={bank.satinBowLoop}>
-                      <meshPhysicalMaterial
-                        color={colors.neckRibbonCol}
-                        roughness={0.36}
-                        sheen={0.9}
-                        side={THREE.DoubleSide}
-                      />
-                    </mesh>
-                    <mesh position={[0, 0, 0.018]}>
-                      <sphereGeometry args={[0.017, 8, 8]} />
-                      <meshPhysicalMaterial
-                        color="#fff1f2"
-                        emissive="#fda4af"
-                        emissiveIntensity={0.42}
-                        clearcoat={0.95}
-                      />
-                    </mesh>
+                    <mesh geometry={bank.satinBowLoop} material={sharedMats.bowSatin} scale={[-1, 1, 1]} />
+                    <mesh geometry={bank.satinBowLoop} material={sharedMats.bowSatin} />
                   </group>
                   {([-1, 1] as const).map((side, si) => (
                     <group
@@ -4735,15 +4466,8 @@ export const HumanoidCharacter = React.memo(
                       position={[side * 0.166, 0.048, -0.016]}>
                       <mesh
                         geometry={bank.hairSideLock}
+                        material={sharedMats.hairSilk}
                         scale={[side, 1.12, 1.0]}
-                        castShadow={castShadow}
-                        material={sharedMats.hairSilk}
-                      />
-                      <mesh
-                        geometry={bank.hairSpiralCurl}
-                        position={[side * 0.016, -0.02, 0.022]}
-                        scale={[side, 1.04, 1.0]}
-                        material={sharedMats.hairSilk}
                       />
                     </group>
                   ))}
@@ -4752,27 +4476,13 @@ export const HumanoidCharacter = React.memo(
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.02, 0]}>
-                    <mesh geometry={bank.hairCurtainLong} castShadow={castShadow}
-                      material={sharedMats.hairSilk}
-                    />
-                    <mesh geometry={bank.hairCurtainLongInner} position={[0, -0.02, -0.012]}
-                      material={sharedMats.hairSilk}
-                    />
-                    <mesh geometry={bank.hairBackUnderShell}>
-                      <meshStandardMaterial
-                        map={hairTex ?? undefined}
-                        color="#948299"
-                        roughness={0.58}
-                        side={THREE.DoubleSide}
-                      />
-                    </mesh>
+                    <mesh geometry={bank.hairCurtainLong} material={sharedMats.hairSilk} />
                   </group>
                 </>
               )}
 
               {resolvedHairStyle === 'layered_wolf' && (
                 <>
-                  {/* Cycle 59: Modern Small-Face Layered Wolf-Bob (Cheek-Hugging Feathered Layers + Flicked Collarbone Tips!) */}
                   {([-1, 1] as const).map((side, si) => (
                     <group
                       key={`lw_s_${side}`}
@@ -4782,9 +4492,8 @@ export const HumanoidCharacter = React.memo(
                       position={[side * 0.164, 0.048, -0.02]}>
                       <mesh
                         geometry={bank.hairSideLock}
-                        scale={[side, 0.94, 1.0]}
-                        castShadow={castShadow}
                         material={sharedMats.hairSilk}
+                        scale={[side, 0.94, 1.0]}
                       />
                     </group>
                   ))}
@@ -4793,13 +4502,7 @@ export const HumanoidCharacter = React.memo(
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.02, 0]}>
-                    <mesh geometry={bank.hairWolfFlick} castShadow={castShadow}
-                      material={sharedMats.hairSilk}
-                    />
-                    {/* Upper shorter rounded salon crown layer for authentic 2-tier wolf-cut silhouette! */}
-                    <mesh geometry={bank.hairCurtainBob} scale={[1.03, 0.82, 1.02]}
-                      material={sharedMats.hairSilk}
-                    />
+                    <mesh geometry={bank.hairWolfFlick} material={sharedMats.hairSilk} />
                   </group>
                 </>
               )}
@@ -4815,27 +4518,17 @@ export const HumanoidCharacter = React.memo(
                       position={[side * 0.168, 0.048, -0.016]}>
                       <mesh
                         geometry={bank.hairSideLock}
+                        material={sharedMats.hairPlain}
                         scale={[side * 1.0, 0.86, 1.0]}
-                        castShadow={castShadow}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.48}
-                        />
-                      </mesh>
+                      />
                     </group>
                   ))}
-                  {/* Continuous Curved Sleek Bob Cut Shell with GPU Silky Sheen & Rim! */}
                   <group
                     ref={(el) => {
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.02, 0]}>
-                    <mesh
-                      geometry={bank.hairCurtainBob}
-                      castShadow={castShadow}
-                      material={sharedMats.hairSilk}
-                    />
+                    <mesh geometry={bank.hairCurtainBob} material={sharedMats.hairSilk} />
                   </group>
                 </>
               )}
@@ -4843,23 +4536,17 @@ export const HumanoidCharacter = React.memo(
               {resolvedHairStyle === 'slick_back' && (
                 <mesh
                   geometry={bank.hairSlickBackSculpted}
-                  position={[0, 0.018, 0]}
-                  castShadow={castShadow}
                   material={sharedMats.hairCrown}
+                  position={[0, 0.018, 0]}
                 />
               )}
 
               {resolvedHairStyle === 'pompadour' && (
                 <mesh
                   geometry={bank.hairQuiff}
+                  material={sharedMats.hairPlain}
                   position={[0, 0.095, -0.04]}
-                  castShadow={castShadow}>
-                  <meshPhysicalMaterial
-                    color={resolvedHair}
-                    roughness={0.38}
-                    clearcoat={0.28}
-                  />
-                </mesh>
+                />
               )}
             </group>
 
@@ -4895,39 +4582,53 @@ export const HumanoidCharacter = React.memo(
             )}
           </group>
 
-          {/* === BONE-SYNCED PUFF SHOULDERS, WRIST CUFFS, HANDS & HELD ITEMS (Arms are seamlessly skinned!) === */}
+          {/* === BONE-SYNCED HANDS & HELD ITEMS === */}
           <group ref={leftArmRef} position={[-shoulderX, 0.48, 0]}>
             <SculptedArm
               side={-1}
               handGeo={isFeminine ? bank.handFeminine : bank.hand}
-              puffSleeveGeo={isFeminine && damageTier < 2 ? bank.puffShoulderFrill : undefined}
+              puffSleeveGeo={
+                isFullDetail && isFeminine && damageTier < 2
+                  ? bank.puffShoulderFrill
+                  : undefined
+              }
               puffColor={isRareCosplay ? '#fff1f2' : colors.lightTrim}
               cuffColor={isFeminine ? '#fdf2f8' : colors.darkTrim}
               handColor={colors.gloveCol}
               isFeminine={isFeminine}
-              hasWristwatch={!isFeminine && (characterStyle === 'suit' || characterStyle === 'vip')}
+              isFullDetail={isFullDetail}
+              hasWristwatch={
+                isFullDetail &&
+                !isFeminine &&
+                (characterStyle === 'suit' || characterStyle === 'vip')
+              }
               forearmRef={leftForearmRef}
-              castShadow={castShadow}
+              castShadow={false}
             />
           </group>
           <group ref={rightArmRef} position={[shoulderX, 0.48, 0]}>
             <SculptedArm
               side={1}
               handGeo={isFeminine ? bank.handFeminine : bank.hand}
-              puffSleeveGeo={isFeminine && damageTier < 2 ? bank.puffShoulderFrill : undefined}
+              puffSleeveGeo={
+                isFullDetail && isFeminine && damageTier < 2
+                  ? bank.puffShoulderFrill
+                  : undefined
+              }
               puffColor={isRareCosplay ? '#fff1f2' : colors.lightTrim}
               cuffColor={isFeminine ? '#fdf2f8' : colors.darkTrim}
               handColor={colors.gloveCol}
               isFeminine={isFeminine}
+              isFullDetail={isFullDetail}
               forearmRef={rightForearmRef}
               toolType={toolType}
               heldProp={heldProp}
-              castShadow={castShadow}
+              castShadow={false}
             />
           </group>
         </group>
 
-        {/* === BONE-SYNCED ANKLE CUFFS & FOOTWEAR (Legs are seamlessly skinned! Sole @ Y = 0.00!) === */}
+        {/* === BONE-SYNCED FOOTWEAR (Sole @ Y = 0.00!) === */}
         <group ref={leftLegRef} position={[-hipX, 0.82, 0]}>
           <SculptedLeg
             shoeGeo={isFeminine ? bank.dressShoe : bank.sneakerShoe}
@@ -4936,9 +4637,10 @@ export const HumanoidCharacter = React.memo(
             shoeColor={colors.shoeCol}
             accentColor={colors.neckRibbonCol}
             isFeminine={isFeminine}
+            isFullDetail={isFullDetail}
             hasSkirt={hasSkirt}
             shinRef={leftShinRef}
-            castShadow={castShadow}
+            castShadow={false}
           />
         </group>
         <group ref={rightLegRef} position={[hipX, 0.82, 0]}>
@@ -4949,9 +4651,10 @@ export const HumanoidCharacter = React.memo(
             shoeColor={colors.shoeCol}
             accentColor={colors.neckRibbonCol}
             isFeminine={isFeminine}
+            isFullDetail={isFullDetail}
             hasSkirt={hasSkirt}
             shinRef={rightShinRef}
-            castShadow={castShadow}
+            castShadow={false}
           />
         </group>
       </group>
@@ -5367,6 +5070,7 @@ function SculptedArm({
   cuffColor,
   handColor,
   isFeminine = false,
+  isFullDetail = true,
   hasWristwatch = false,
   forearmRef,
   toolType = 'none',
@@ -5380,6 +5084,7 @@ function SculptedArm({
   cuffColor: string;
   handColor: string;
   isFeminine?: boolean;
+  isFullDetail?: boolean;
   hasWristwatch?: boolean;
   forearmRef: React.RefObject<THREE.Group | null>;
   toolType?: 'none' | 'pickaxe' | 'sword';
@@ -5389,78 +5094,59 @@ function SculptedArm({
   const showBaton = toolType === 'sword' || heldProp === 'baton';
   return (
     <group>
-      {/* Cycle 26: Delicate Princess Puff-Shoulder Lace Cap on Feminine Cast! */}
       {puffSleeveGeo && (
-        <mesh geometry={puffSleeveGeo} castShadow={castShadow}>
-          <meshPhysicalMaterial
+        <mesh geometry={puffSleeveGeo}>
+          <meshStandardMaterial
             color={puffColor}
             roughness={0.6}
-            sheen={0.76}
-            sheenColor="#ffffff"
             side={THREE.DoubleSide}
           />
         </mesh>
       )}
-      {/* Upper arm, elbow & forearm are seamlessly skinned in the unified SkinnedMesh body! */}
       <group ref={forearmRef} position={[0, -0.3, 0]}>
-        {/* Cycle 8 & 27: Delicate lace-frill cuff + Dainty Gold & Pearl Chain Bracelet on feminine wrists! */}
         <mesh position={[0, -0.25, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[isFeminine ? 0.039 : 0.046, isFeminine ? 0.01 : 0.013, 8, 16]} />
+          <torusGeometry args={[isFeminine ? 0.039 : 0.046, isFeminine ? 0.01 : 0.013, 6, 12]} />
           <meshStandardMaterial color={cuffColor} roughness={0.72} />
         </mesh>
-        {/* Cycle 96: Metallic Luxury Chronograph Wristwatch for Tailored Suit Men! */}
         {hasWristwatch && (
           <group position={[0, -0.272, 0]}>
             <mesh rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[0.044, 0.008, 6, 16]} />
+              <torusGeometry args={[0.044, 0.008, 6, 12]} />
               <meshStandardMaterial color="#cbd5e1" metalness={0.94} roughness={0.14} />
             </mesh>
             <mesh position={[0, 0, -0.046]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.02, 0.02, 0.01, 12]} />
+              <cylinderGeometry args={[0.02, 0.02, 0.01, 10]} />
               <meshStandardMaterial color="#0f172a" metalness={0.8} roughness={0.18} />
             </mesh>
           </group>
         )}
-        {isFeminine && (
+        {isFullDetail && isFeminine && (
           <>
             <mesh position={[0, -0.264, 0]}>
-              <cylinderGeometry args={[0.038, 0.052, 0.028, 14, 1, true]} />
-              <meshPhysicalMaterial
-                color="#fff5f8"
-                roughness={0.66}
-                sheen={0.7}
-                side={THREE.DoubleSide}
-              />
+              <cylinderGeometry args={[0.038, 0.052, 0.028, 12, 1, true]} />
+              <meshStandardMaterial color="#fff5f8" roughness={0.66} side={THREE.DoubleSide} />
             </mesh>
-            {/* Dainty Gold Wrist Bangle & Glowing Pearl Bead */}
             <mesh position={[0, -0.278, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[0.037, 0.0045, 6, 16]} />
+              <torusGeometry args={[0.037, 0.0045, 6, 12]} />
               <meshStandardMaterial color="#facc15" metalness={0.92} roughness={0.14} />
             </mesh>
             <mesh position={[0, -0.278, -0.04]}>
-              <sphereGeometry args={[0.009, 8, 8]} />
-              <meshPhysicalMaterial
-                color="#fff1f2"
-                emissive="#fda4af"
-                emissiveIntensity={0.42}
-                clearcoat={0.95}
-              />
+              <sphereGeometry args={[0.009, 6, 6]} />
+              <meshStandardMaterial color="#fff1f2" emissive="#fda4af" emissiveIntensity={0.42} roughness={0.16} />
             </mesh>
           </>
         )}
-        {/* Sculpted Palm & Curled Finger Hand + Opposable Thumb */}
-        <mesh
-          geometry={handGeo}
-          position={[0, -0.32, -0.008]}
-          castShadow={castShadow}>
-          <meshPhysicalMaterial color={handColor} roughness={0.6} />
+        <mesh geometry={handGeo} position={[0, -0.32, -0.008]}>
+          <meshStandardMaterial color={handColor} roughness={0.6} />
         </mesh>
-        <mesh
-          position={[-side * (isFeminine ? 0.035 : 0.044), -0.314, -0.028]}
-          rotation={[0.35, 0, side * 0.45]}>
-          <capsuleGeometry args={[isFeminine ? 0.0105 : 0.014, isFeminine ? 0.024 : 0.028, 4, 8]} />
-          <meshPhysicalMaterial color={handColor} roughness={0.6} />
-        </mesh>
+        {isFullDetail && (
+          <mesh
+            position={[-side * (isFeminine ? 0.035 : 0.044), -0.314, -0.028]}
+            rotation={[0.35, 0, side * 0.45]}>
+            <capsuleGeometry args={[isFeminine ? 0.0105 : 0.014, isFeminine ? 0.024 : 0.028, 4, 6]} />
+            <meshStandardMaterial color={handColor} roughness={0.6} />
+          </mesh>
+        )}
 
         {showBaton && (
           <group position={[0, -0.34, -0.24]} rotation={[Math.PI / 2, 0, 0]}>
@@ -5541,9 +5227,9 @@ function SculptedLeg({
   shoeColor,
   accentColor,
   isFeminine,
+  isFullDetail = true,
   hasSkirt,
   shinRef,
-  castShadow,
 }: {
   shoeGeo: THREE.BufferGeometry;
   bowLoopGeo: THREE.BufferGeometry;
@@ -5551,56 +5237,46 @@ function SculptedLeg({
   shoeColor: string;
   accentColor: string;
   isFeminine: boolean;
+  isFullDetail?: boolean;
   hasSkirt: boolean;
   shinRef: React.RefObject<THREE.Group | null>;
   castShadow: boolean;
 }) {
   return (
     <group>
-      {/* Thigh, knee & calf are seamlessly skinned in the unified SkinnedMesh body! */}
       <group ref={shinRef} position={[0, -0.37, 0]}>
-        {/* Cycle 37: Delicate Lace Ankle-Sock Frill + Crossed Satin Ankle Strap + Gold Buckle! */}
         <mesh position={[0, -0.33, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[isFeminine ? 0.042 : 0.06, isFeminine ? 0.01 : 0.014, 8, 16]} />
+          <torusGeometry args={[isFeminine ? 0.042 : 0.06, isFeminine ? 0.01 : 0.014, 6, 12]} />
           <meshStandardMaterial
             color={isFeminine && hasSkirt ? '#fff5f8' : cuffColor}
             roughness={isFeminine && hasSkirt ? 0.56 : 0.82}
           />
         </mesh>
-        {isFeminine && (
+        {isFullDetail && isFeminine && (
           <>
-            {/* Scalloped White-Ivory Frill Ankle Cuff */}
             <mesh position={[0, -0.312, 0]}>
-              <cylinderGeometry args={[0.056, 0.042, 0.032, 16, 1, true]} />
-              <meshPhysicalMaterial
-                color="#fff5f8"
-                roughness={0.62}
-                sheen={0.76}
-                side={THREE.DoubleSide}
-              />
+              <cylinderGeometry args={[0.056, 0.042, 0.032, 12, 1, true]} />
+              <meshStandardMaterial color="#fff5f8" roughness={0.62} side={THREE.DoubleSide} />
             </mesh>
-            {/* Crossed Satin Ankle Straps with Gold Clasp! */}
             <mesh position={[0, -0.348, -0.008]} rotation={[Math.PI / 2 + 0.24, 0, 0.26]}>
-              <torusGeometry args={[0.044, 0.005, 6, 16]} />
+              <torusGeometry args={[0.044, 0.005, 6, 12]} />
               <meshStandardMaterial color={accentColor} roughness={0.34} />
             </mesh>
             <mesh position={[0, -0.348, -0.008]} rotation={[Math.PI / 2 + 0.24, 0, -0.26]}>
-              <torusGeometry args={[0.044, 0.005, 6, 16]} />
+              <torusGeometry args={[0.044, 0.005, 6, 12]} />
               <meshStandardMaterial color={accentColor} roughness={0.34} />
             </mesh>
           </>
         )}
-        {/* Vertex-Sculpted Footwear (Bottom sole strictly at local Y = -0.45 -> world Y = 0.00!) */}
         <group position={[0, -0.4, -0.052]}>
-          <mesh geometry={shoeGeo} castShadow={castShadow}>
+          <mesh geometry={shoeGeo}>
             <meshStandardMaterial
               color={shoeColor}
               roughness={isFeminine ? 0.24 : 0.36}
               metalness={isFeminine ? 0.26 : 0.14}
             />
           </mesh>
-          {/* Cycle 37: Haute-Couture Crimson Rouge Sole Accent + Mary-Jane Ribbon Bow! */}
-          {isFeminine && (
+          {isFullDetail && isFeminine && (
             <>
               <mesh position={[0, -0.044, -0.006]}>
                 <boxGeometry args={[0.074, 0.011, 0.228]} />
@@ -5608,28 +5284,14 @@ function SculptedLeg({
               </mesh>
               <group position={[0, 0.018, -0.032]} scale={[0.44, 0.44, 0.44]}>
                 <mesh geometry={bowLoopGeo} scale={[-1, 1, 1]}>
-                  <meshPhysicalMaterial
-                    color={accentColor}
-                    roughness={0.38}
-                    sheen={0.84}
-                    side={THREE.DoubleSide}
-                  />
+                  <meshStandardMaterial color={accentColor} roughness={0.38} side={THREE.DoubleSide} />
                 </mesh>
                 <mesh geometry={bowLoopGeo}>
-                  <meshPhysicalMaterial
-                    color={accentColor}
-                    roughness={0.38}
-                    sheen={0.84}
-                    side={THREE.DoubleSide}
-                  />
+                  <meshStandardMaterial color={accentColor} roughness={0.38} side={THREE.DoubleSide} />
                 </mesh>
                 <mesh position={[0, 0, -0.01]}>
-                  <sphereGeometry args={[0.02, 8, 8]} />
-                  <meshStandardMaterial
-                    color="#fde047"
-                    metalness={0.92}
-                    roughness={0.16}
-                  />
+                  <sphereGeometry args={[0.02, 6, 6]} />
+                  <meshStandardMaterial color="#fde047" metalness={0.92} roughness={0.16} />
                 </mesh>
               </group>
             </>
@@ -5775,9 +5437,11 @@ function HeldItemMesh({
   }
 
   if (prop === 'camera') {
+    // Parent forearm is flexed forward ~+1.48 rad (+85° around +X), so counter-rotate -1.46 rad
+    // so the telephoto lens aims dead-ahead (-Z), flash sits on top (+Y), and rear LCD faces the player (+Z)!
     return (
-      <group position={[0, -0.33, -0.15]}>
-        <DetailedPressCamera scale={1.06} castShadow={castShadow} />
+      <group position={[-0.072, -0.355, -0.052]} rotation={[-1.46, 0.04, 0]}>
+        <DetailedPressCamera scale={1.12} castShadow={castShadow} />
       </group>
     );
   }
@@ -5878,62 +5542,46 @@ function HeldItemMesh({
     );
   }
 
-  // Default: Crafted V-Flap Sealed Love / Gossip / Promo / Fan Mail / Breakup Envelope!
-  const envColor =
-    prop === 'love'
-      ? '#fdf2f8'
-      : prop === 'gossip'
-        ? '#fef9c3'
-        : prop === 'promo'
-          ? '#e0f2fe'
-          : prop === 'fan_mail'
-            ? '#f3e8ff'
-            : '#fecdd3';
-  const flapColor =
-    prop === 'love'
-      ? '#fce7f3'
-      : prop === 'gossip'
-        ? '#fef08a'
-        : prop === 'promo'
+  // Sleek Flat Folded Stationery Envelope (Canvas-textured V-flap + subtle wax seal, ZERO 3D pyramid cone!)
+  const envKind: 'love' | 'gossip' | 'promo' | 'fan_mail' | 'breakup' =
+    prop === 'gossip' || prop === 'promo' || prop === 'fan_mail' || prop === 'breakup'
+      ? prop
+      : 'love';
+  const envTex = getEnvelopeTexture(envKind);
+  const envEdgeColor =
+    envKind === 'love'
+      ? '#fbcfe8'
+      : envKind === 'gossip'
+        ? '#fde68a'
+        : envKind === 'promo'
           ? '#bae6fd'
-          : prop === 'fan_mail'
+          : envKind === 'fan_mail'
             ? '#e9d5ff'
             : '#fda4af';
-  const sealColor =
-    prop === 'love'
-      ? '#e11d48'
-      : prop === 'gossip'
-        ? '#d97706'
-        : prop === 'promo'
-          ? '#0284c7'
-          : prop === 'fan_mail'
-            ? '#9333ea'
-            : '#be123c';
 
   return (
-    <group position={[0, -0.33, -0.14]} rotation={[0.42, 0.12, 0]}>
-      <mesh castShadow={castShadow}>
-        <boxGeometry args={[0.2, 0.016, 0.14]} />
-        <meshStandardMaterial color={envColor} roughness={0.62} />
+    <group position={[0, -0.33, -0.14]} rotation={[0.45, 0.14, 0]}>
+      {/* Slim Stationery Envelope Body */}
+      <mesh>
+        <boxGeometry args={[0.21, 0.01, 0.142]} />
+        <meshStandardMaterial color={envEdgeColor} roughness={0.62} />
       </mesh>
-      {/* Triangular Folded V-Flap on Top Face */}
-      <mesh position={[0, 0.01, -0.02]} rotation={[Math.PI / 2, 0, 0]}>
-        <coneGeometry args={[0.095, 0.095, 3]} />
-        <meshStandardMaterial color={flapColor} roughness={0.58} />
-      </mesh>
-      {/* Raised Gold-Edged Wax Seal Stamp */}
-      <mesh position={[0, 0.015, 0.01]}>
-        <cylinderGeometry args={[0.028, 0.032, 0.01, 14]} />
+      {/* Top & Bottom Crisp Printed Folded Flap + Heart Wax Seal Surfaces */}
+      <mesh position={[0, 0.0062, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[0.208, 0.14]} />
         <meshStandardMaterial
-          color={sealColor}
-          emissive={sealColor}
-          emissiveIntensity={0.42}
-          roughness={0.24}
+          map={envTex ?? undefined}
+          color={envTex ? '#ffffff' : envEdgeColor}
+          roughness={0.58}
         />
       </mesh>
-      <mesh position={[0, 0.02, 0.01]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.024, 0.004, 6, 14]} />
-        <meshStandardMaterial color="#facc15" metalness={0.85} roughness={0.2} />
+      <mesh position={[0, -0.0062, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[0.208, 0.14]} />
+        <meshStandardMaterial
+          map={envTex ?? undefined}
+          color={envTex ? '#ffffff' : envEdgeColor}
+          roughness={0.58}
+        />
       </mesh>
     </group>
   );

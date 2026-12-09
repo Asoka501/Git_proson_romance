@@ -135,8 +135,8 @@ export const FEEL_TUNING = {
   ferrySwayFreq: 1.4,
 
   // --- Particles & Sync ---
-  particlePoolSize: 96,
-  hudSyncIntervalSec: 0.12,
-  timerSyncIntervalSec: 0.35,
+  particlePoolSize: 64,
+  hudSyncIntervalSec: 0.22,
+  timerSyncIntervalSec: 0.5,
   maxDeltaSec: 0.08,
 } as const;

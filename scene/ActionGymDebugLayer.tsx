@@ -24,15 +24,15 @@ interface ActionGymDebugProps {
   telemetryRef: MutableRefObject<FrameTelemetry>;
 }
 
+/** Unmounts inner component when hidden so useFrame is NEVER even registered during normal play! */
 export const ActionGymDebugLayer = React.memo(function ActionGymDebugLayer(
   props: ActionGymDebugProps,
 ) {
   if (!props.visible) return null;
-  return <ActionGymDebugLayerActive {...props} />;
+  return <ActionGymDebugLayerInner {...props} />;
 });
 
-function ActionGymDebugLayerActive({
-  visible,
+function ActionGymDebugLayerInner({
   isGymMode,
   showLabels,
   lang,
@@ -48,7 +48,6 @@ function ActionGymDebugLayerActive({
   const cartBoxRef = useRef<THREE.Mesh>(null);
 
   useFrame(() => {
-    if (!visible) return;
     const s = simRef.current;
     const tel = telemetryRef.current;
 
@@ -126,7 +125,6 @@ function ActionGymDebugLayerActive({
     }
   });
 
-  if (!visible) return null;
   const actR = getConfig('actionRange');
   const hearR = FEEL_TUNING.footstepHearingRadius;
   const isEn = lang === 'en';

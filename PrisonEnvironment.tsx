@@ -14,57 +14,6 @@ import {
 } from './engine/pbrMaterialFactory';
 import type {Lang, SeasonTheme, StageDefinition, WallBox} from './types';
 
-const _pilasterDummy = new THREE.Object3D();
-
-const PerimeterPilasters = React.memo(function PerimeterPilasters({
-  half,
-  wallHeight,
-  offsets,
-}: {
-  half: number;
-  wallHeight: number;
-  offsets: number[];
-}) {
-  const count = offsets.length * 3;
-  const meshRef = useRef<THREE.InstancedMesh>(null);
-
-  useEffect(() => {
-    const im = meshRef.current;
-    if (!im || count === 0) return;
-    let idx = 0;
-    const midY = wallHeight * 0.5;
-    for (let i = 0; i < offsets.length; i++) {
-      const pOff = offsets[i];
-      // North pilaster (0.68 x wallHeight x 0.36)
-      _pilasterDummy.position.set(pOff, midY, -half + 0.12);
-      _pilasterDummy.rotation.set(0, 0, 0);
-      _pilasterDummy.scale.set(0.68, wallHeight, 0.36);
-      _pilasterDummy.updateMatrix();
-      im.setMatrixAt(idx++, _pilasterDummy.matrix);
-      // West pilaster (0.36 x wallHeight x 0.68)
-      _pilasterDummy.position.set(-half + 0.12, midY, pOff);
-      _pilasterDummy.scale.set(0.36, wallHeight, 0.68);
-      _pilasterDummy.updateMatrix();
-      im.setMatrixAt(idx++, _pilasterDummy.matrix);
-      // East pilaster (0.36 x wallHeight x 0.68)
-      _pilasterDummy.position.set(half - 0.12, midY, pOff);
-      _pilasterDummy.scale.set(0.36, wallHeight, 0.68);
-      _pilasterDummy.updateMatrix();
-      im.setMatrixAt(idx++, _pilasterDummy.matrix);
-    }
-    im.instanceMatrix.needsUpdate = true;
-    im.computeBoundingSphere();
-  }, [count, half, offsets, wallHeight]);
-
-  if (count === 0) return null;
-  return (
-    <instancedMesh key={count} ref={meshRef} args={[undefined, undefined, count]} castShadow>
-      <boxGeometry args={[1, 1, 1]} />
-      <meshStandardMaterial color="#334155" roughness={0.78} metalness={0.22} />
-    </instancedMesh>
-  );
-});
-
 const WallProp = React.memo(function WallProp({
   wall,
   wallPbr,
@@ -856,6 +805,56 @@ const SodiumLamp = React.memo(function SodiumLamp({
   );
 });
 
+const pilasterDummy = new THREE.Object3D();
+
+/** Batches all 15–24 North/West/East perimeter structural pilasters into 1 single GPU InstancedMesh draw call! */
+const PerimeterPilasters = React.memo(function PerimeterPilasters({
+  offsets,
+  half,
+  wallHeight,
+}: {
+  offsets: number[];
+  half: number;
+  wallHeight: number;
+}) {
+  const count = offsets.length * 3;
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  useEffect(() => {
+    const inst = meshRef.current;
+    if (!inst || count === 0) return;
+    let idx = 0;
+    const midY = wallHeight * 0.5;
+    for (let i = 0; i < offsets.length; i++) {
+      const pOff = offsets[i];
+      // North pilaster (0.68 x wallHeight x 0.36)
+      pilasterDummy.position.set(pOff, midY, -half + 0.12);
+      pilasterDummy.rotation.set(0, 0, 0);
+      pilasterDummy.scale.set(0.68, wallHeight, 0.36);
+      pilasterDummy.updateMatrix();
+      inst.setMatrixAt(idx++, pilasterDummy.matrix);
+      // West pilaster (0.36 x wallHeight x 0.68)
+      pilasterDummy.position.set(-half + 0.12, midY, pOff);
+      pilasterDummy.scale.set(0.36, wallHeight, 0.68);
+      pilasterDummy.updateMatrix();
+      inst.setMatrixAt(idx++, pilasterDummy.matrix);
+      // East pilaster (0.36 x wallHeight x 0.68)
+      pilasterDummy.position.set(half - 0.12, midY, pOff);
+      pilasterDummy.scale.set(0.36, wallHeight, 0.68);
+      pilasterDummy.updateMatrix();
+      inst.setMatrixAt(idx++, pilasterDummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+  }, [count, half, offsets, wallHeight]);
+
+  if (count === 0) return null;
+  return (
+    <instancedMesh ref={meshRef} args={[undefined, undefined, count]} castShadow>
+      <boxGeometry args={[1, 1, 1]} />
+      <meshStandardMaterial color="#334155" roughness={0.78} metalness={0.22} />
+    </instancedMesh>
+  );
+});
+
 /**
  * Sprint 2.3 — Atmospheric Horizon Haze Wall (dissolves the map boundary smoothly into the sky fog).
  */
@@ -881,7 +880,7 @@ const HorizonHazeWall = React.memo(function HorizonHazeWall({
   );
 });
 
-  /**
+/**
  * High-Detail Industrial High-Voltage Steel Switchgear Breaker Cabinet!
  * Features: bolted concrete footing, dual copper power conduit pipes, louvered switchgear
  * housing, analog glass voltmeter with live needle, triple pilot LEDs, weathered caution
@@ -2164,31 +2163,28 @@ const ScoopMailbox = React.memo(function ScoopMailbox({
       <group position={[0, 1.88, 0]}>
         {/* Main Cylindrical Enamel-Coated Cast-Iron Cabinet */}
         <mesh castShadow receiveShadow>
-          <cylinderGeometry args={[0.48, 0.46, 0.96, 22]} />
-          <meshPhysicalMaterial
+          <cylinderGeometry args={[0.48, 0.46, 0.96, 18]} />
+          <meshStandardMaterial
             color={bodyCol}
             emissive={bodyEmissive}
             emissiveIntensity={unlocked ? 0.55 : 0.16}
-            roughness={0.28}
-            metalness={0.18}
-            clearcoat={0.65}
-            clearcoatRoughness={0.2}
+            roughness={0.26}
+            metalness={0.22}
           />
         </mesh>
         {/* Sculpted Overhanging Crown Rim + Domed Cast-Iron Cap */}
-        <mesh position={[0, 0.48, 0]} castShadow>
-          <cylinderGeometry args={[0.56, 0.54, 0.09, 22]} />
+        <mesh position={[0, 0.48, 0]}>
+          <cylinderGeometry args={[0.56, 0.54, 0.09, 18]} />
           <meshStandardMaterial color="#18181b" metalness={0.72} roughness={0.3} />
         </mesh>
-        <mesh position={[0, 0.52, 0]} castShadow>
-          <sphereGeometry args={[0.51, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
-          <meshPhysicalMaterial
+        <mesh position={[0, 0.52, 0]}>
+          <sphereGeometry args={[0.51, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
+          <meshStandardMaterial
             color={bodyCol}
             emissive={bodyEmissive}
             emissiveIntensity={unlocked ? 0.48 : 0.14}
-            roughness={0.28}
-            metalness={0.2}
-            clearcoat={0.6}
+            roughness={0.26}
+            metalness={0.22}
           />
         </mesh>
         {/* Top Glowing Press Glass Beacon Lantern Finial */}
@@ -2442,7 +2438,7 @@ const SnowfallParticles = React.memo(function SnowfallParticles({
   arenaHalfSize: number;
   isPaused: boolean;
 }) {
-  const COUNT = 72;
+  const COUNT = 34;
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const seeds = useMemo(
     () =>
@@ -2606,7 +2602,7 @@ const SakuraSteamParticles = React.memo(function SakuraSteamParticles({
   arenaHalfSize: number;
   isPaused: boolean;
 }) {
-  const COUNT = 64;
+  const COUNT = 30;
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const seeds = useMemo(
     () =>
@@ -2776,7 +2772,7 @@ const StarfieldSpaceDome = React.memo(function StarfieldSpaceDome({
   arenaHalfSize: number;
   isPaused: boolean;
 }) {
-  const COUNT = 90;
+  const COUNT = 44;
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const seeds = useMemo(
     () =>
@@ -3687,7 +3683,7 @@ const AmbientMotes = React.memo(function AmbientMotes({
   arenaHalfSize: number;
   isPaused: boolean;
 }) {
-  const COUNT = 42;
+  const COUNT = 18;
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const seeds = useMemo(() => {
     return Array.from({length: COUNT}, (_, i) => ({
@@ -3961,8 +3957,12 @@ export const PrisonEnvironment = React.memo(function PrisonEnvironment({
         </mesh>
       </RigidBody>
 
-      {/* Architectural Structural Pilasters along North, West & East perimeter walls (1 instanced draw call) */}
-      <PerimeterPilasters half={half} wallHeight={wallHeight} offsets={pilasterOffsets} />
+      {/* Architectural Structural Pilasters along North, West & East perimeter walls (1 InstancedMesh draw call!) */}
+      <PerimeterPilasters
+        offsets={pilasterOffsets}
+        half={half}
+        wallHeight={wallHeight}
+      />
 
       {/* Corner security watch-towers with tiered plinth, PBR masonry & beacon crown */}
       {[
@@ -4017,14 +4017,14 @@ export const PrisonEnvironment = React.memo(function PrisonEnvironment({
         />
       ))}
 
-      {/* Sodium wall lamps (all render volumetric cones & light pools; only 2 key lamps emit dynamic pointLights for 3x fragment speed!) */}
+      {/* Sodium wall lamps (all render volumetric cones & light pools; only 1 key lamp emits a dynamic pointLight for ultra-fast GPU shading!) */}
       {stage.lampPositions.map((pos, idx) => (
         <SodiumLamp
           key={idx}
           position={pos}
           isPaused={isPaused}
           isBlackout={isBlackout}
-          emitLight={idx < 2}
+          emitLight={idx === 0}
         />
       ))}
 

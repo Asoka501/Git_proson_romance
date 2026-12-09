@@ -484,11 +484,218 @@ export function getNewsprintWebTexture(): THREE.CanvasTexture | null {
 }
 
 /**
- * Reusable High-Detail Vintage-Pro DSLR Press Camera (used by Player right hand,
- * Junior Reporter Haru, Rival Paparazzi & Legend Paparazzi chest rig!).
- * Features: leatherette grip body, brushed metallic top plate, pentaprism viewfinder hump,
- * 3-stage telescoping telephoto lens barrel, rubber focus ring, gold/crimson accent ring,
- * recessed multi-coated sapphire glass element, hot-shoe xenon flash, mode dial & red REC LED!
+ * Generates a crisp 256x160 Rear DSLR Live-View LCD Screen Texture
+ * so the camera looks unmistakably authentic from Over-the-Shoulder view!
+ */
+export function getCameraLcdTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const key = 'press_cam_lcd_v1';
+  const hit = texCache.get(key);
+  if (hit) return hit;
+  try {
+    const W = 256;
+    const H = 160;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+
+    // Deep optical viewfinder LCD backdrop
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#0f2942');
+    bg.addColorStop(0.55, '#1e3a5f');
+    bg.addColorStop(1, '#091526');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle Rule-of-Thirds grid lines
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.28)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(W / 3, 18);
+    ctx.lineTo(W / 3, H - 24);
+    ctx.moveTo((W * 2) / 3, 18);
+    ctx.lineTo((W * 2) / 3, H - 24);
+    ctx.moveTo(12, H / 3);
+    ctx.lineTo(W - 12, H / 3);
+    ctx.moveTo(12, (H * 2) / 3);
+    ctx.lineTo(W - 12, (H * 2) / 3);
+    ctx.stroke();
+
+    // Glowing green center AF lock brackets
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 4;
+    const cx = W * 0.5;
+    const cy = H * 0.48;
+    const bw = 34;
+    const bh = 26;
+    ctx.strokeRect(cx - bw, cy - bh, bw * 2, bh * 2);
+
+    // Top bar: Red REC dot + Battery icon
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(22, 16, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText('LIVE', 34, 21);
+    ctx.fillStyle = '#34d399';
+    ctx.fillRect(W - 42, 10, 26, 12);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(W - 16, 13, 4, 6);
+
+    // Bottom exposure info bar
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+    ctx.fillRect(0, H - 26, W, 26);
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 13px monospace';
+    ctx.fillText('1/500  F1.8  ISO800', 14, H - 8);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    texCache.set(key, tex);
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Generates a crisp flat folded stationery Envelope Texture (eliminates ugly 3D pyramid cones!).
+ */
+export function getEnvelopeTexture(
+  kind: 'love' | 'gossip' | 'promo' | 'fan_mail' | 'breakup',
+): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const key = `envelope_v2_${kind}`;
+  const hit = texCache.get(key);
+  if (hit) return hit;
+  try {
+    const W = 256;
+    const H = 176;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+
+    const palette: Record<
+      typeof kind,
+      {paper: string; flap: string; trim: string; seal: string; label: string}
+    > = {
+      love: {
+        paper: '#fff1f5',
+        flap: '#fce7f3',
+        trim: '#f43f5e',
+        seal: '#e11d48',
+        label: 'LOVE ♥',
+      },
+      gossip: {
+        paper: '#fefce8',
+        flap: '#fef08a',
+        trim: '#d97706',
+        seal: '#b45309',
+        label: 'SCOOP!',
+      },
+      promo: {
+        paper: '#f0f9ff',
+        flap: '#bae6fd',
+        trim: '#0284c7',
+        seal: '#0369a1',
+        label: 'VIP ★',
+      },
+      fan_mail: {
+        paper: '#faf5ff',
+        flap: '#e9d5ff',
+        trim: '#9333ea',
+        seal: '#7e22ce',
+        label: 'FAN ♥',
+      },
+      breakup: {
+        paper: '#fff1f2',
+        flap: '#fecdd3',
+        trim: '#9f1239',
+        seal: '#881337',
+        label: 'BYE...',
+      },
+    };
+    const p = palette[kind];
+
+    // Fine textured stationery card base + elegant double border
+    ctx.fillStyle = p.paper;
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = p.trim;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(5, 5, W - 10, H - 10);
+
+    // Subtle shaded bottom fold triangles
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.05)';
+    ctx.beginPath();
+    ctx.moveTo(8, H - 8);
+    ctx.lineTo(W * 0.5, H * 0.48);
+    ctx.lineTo(W - 8, H - 8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Clean flat folded V-flap from top edge down to center
+    ctx.fillStyle = p.flap;
+    ctx.beginPath();
+    ctx.moveTo(8, 8);
+    ctx.lineTo(W * 0.5, H * 0.58);
+    ctx.lineTo(W - 8, 8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp crease shadow under the V-flap
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(8, 10);
+    ctx.lineTo(W * 0.5, H * 0.59);
+    ctx.lineTo(W - 8, 10);
+    ctx.stroke();
+
+    // Embossed gold-rimmed crimson wax seal at flap tip
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(W * 0.5, H * 0.56, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = p.seal;
+    ctx.beginPath();
+    ctx.arc(W * 0.5, H * 0.56, 22, 0, Math.PI * 2);
+    ctx.fill();
+    // Crisp heart emblem inside wax seal
+    ctx.fillStyle = '#fff1f2';
+    ctx.font = 'bold 24px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(kind === 'gossip' ? '!' : kind === 'promo' ? '★' : '♥', W * 0.5, H * 0.57);
+
+    // Delicate corner stationery stamp text
+    ctx.fillStyle = p.trim;
+    ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(p.label, W - 18, H - 20);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    texCache.set(key, tex);
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * High-Detail Pro Press DSLR Camera (`v7.24` rebuilt for crystal-clear silhouette from ALL angles!):
+ * - Matte-black textured leatherette magnesium chassis + ergonomic right-hand grip
+ * - Brushed silver/titanium top deck + properly squared trapezoidal pentaprism finder housing
+ * - Rear Live-View LCD Screen with real viewfinder grid CanvasTexture + rubber eyecup + control buttons!
+ * - Multi-stage pro telephoto lens barrel (-Z) with ribbed focus ring, red L-series stripe,
+ *   flared lens hood, recessed coated sapphire glass element, hot-shoe xenon speedlight & mode dials!
  */
 export function DetailedPressCamera({
   bodyColor = '#18181b',
@@ -496,7 +703,7 @@ export function DetailedPressCamera({
   accentRingColor = '#ef4444',
   lensGlassColor = '#0284c7',
   scale = 1,
-  castShadow = true,
+  castShadow = false,
 }: {
   bodyColor?: string;
   topPlateColor?: string;
@@ -505,122 +712,136 @@ export function DetailedPressCamera({
   scale?: number;
   castShadow?: boolean;
 }) {
+  const lcdTex = useMemo(() => getCameraLcdTexture(), []);
   return (
     <group scale={[scale, scale, scale]}>
-      {/* Main Leatherette DSLR Chassis */}
+      {/* Main Textured Black Magnesium DSLR Chassis */}
       <mesh castShadow={castShadow}>
-        <boxGeometry args={[0.21, 0.125, 0.095]} />
-        <meshStandardMaterial color={bodyColor} roughness={0.72} metalness={0.22} />
+        <boxGeometry args={[0.23, 0.135, 0.098]} />
+        <meshStandardMaterial color={bodyColor} roughness={0.72} metalness={0.25} />
       </mesh>
-      {/* Ergonomic Sculpted Right Hand Grip Bulge */}
-      <mesh position={[0.088, -0.005, -0.022]} castShadow={castShadow}>
-        <cylinderGeometry args={[0.036, 0.038, 0.122, 12]} />
-        <meshStandardMaterial color="#0f172a" roughness={0.85} metalness={0.12} />
+      {/* Ergonomic Sculpted Right-Hand Grip Bulge + Red Signature Grip Accent */}
+      <mesh position={[0.096, -0.004, -0.024]}>
+        <cylinderGeometry args={[0.038, 0.04, 0.132, 12]} />
+        <meshStandardMaterial color="#09090b" roughness={0.86} metalness={0.12} />
+      </mesh>
+      <mesh position={[0.096, 0.036, -0.062]}>
+        <boxGeometry args={[0.042, 0.012, 0.008]} />
+        <meshStandardMaterial color={accentRingColor} roughness={0.3} />
       </mesh>
       {/* Brushed Chrome/Titanium Top Deck Plate */}
-      <mesh position={[0, 0.068, 0]} castShadow={castShadow}>
-        <boxGeometry args={[0.206, 0.024, 0.092]} />
-        <meshStandardMaterial color={topPlateColor} metalness={0.78} roughness={0.26} />
+      <mesh position={[0, 0.074, 0]}>
+        <boxGeometry args={[0.226, 0.024, 0.094]} />
+        <meshStandardMaterial color={topPlateColor} metalness={0.82} roughness={0.24} />
       </mesh>
-      {/* Trapezoidal Pentaprism Viewfinder Hump */}
-      <mesh position={[-0.005, 0.098, -0.004]} castShadow={castShadow}>
-        <cylinderGeometry args={[0.042, 0.056, 0.045, 4]} />
-        <meshStandardMaterial color={bodyColor} metalness={0.55} roughness={0.35} />
+      {/* Clean Trapezoidal Pentaprism Viewfinder Hump (properly aligned square-to-body!) */}
+      <mesh position={[-0.005, 0.106, -0.006]} rotation={[0, Math.PI / 4, 0]}>
+        <cylinderGeometry args={[0.044, 0.066, 0.046, 4]} />
+        <meshStandardMaterial color={bodyColor} metalness={0.58} roughness={0.32} />
       </mesh>
-      {/* Rear Rubber Eyecup & Glowing Live-View LCD Screen (+Z) */}
-      <mesh position={[-0.005, 0.092, 0.048]}>
-        <boxGeometry args={[0.048, 0.032, 0.02]} />
-        <meshStandardMaterial color="#09090b" roughness={0.9} />
+      {/* Rear Rubber Eyecup (+Z, facing camera in over-the-shoulder view!) */}
+      <mesh position={[-0.005, 0.102, 0.048]}>
+        <boxGeometry args={[0.056, 0.036, 0.024]} />
+        <meshStandardMaterial color="#09090b" roughness={0.92} />
       </mesh>
-      <mesh position={[-0.012, -0.006, 0.05]}>
-        <boxGeometry args={[0.115, 0.078, 0.008]} />
-        <meshStandardMaterial
-          color="#38bdf8"
-          emissive="#0284c7"
-          emissiveIntensity={0.55}
-          roughness={0.15}
-        />
+      {/* Rear Recessed Live-View LCD Bezel & Glowing Viewfinder Screen (+Z) */}
+      <mesh position={[-0.022, -0.008, 0.05]}>
+        <boxGeometry args={[0.145, 0.096, 0.008]} />
+        <meshStandardMaterial color="#09090b" roughness={0.5} />
       </mesh>
-      {/* Mode Dial & Chrome Shutter Release Button */}
-      <mesh position={[0.064, 0.088, -0.01]}>
+      <mesh position={[-0.022, -0.008, 0.055]}>
+        <planeGeometry args={[0.132, 0.084]} />
+        <meshBasicMaterial map={lcdTex ?? undefined} color={lcdTex ? '#ffffff' : '#38bdf8'} />
+      </mesh>
+      {/* Rear Right Thumb Control Dial & D-Pad Buttons (+Z) */}
+      <mesh position={[0.078, 0.016, 0.052]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.022, 0.022, 0.01, 12]} />
+        <meshStandardMaterial color="#334155" metalness={0.8} roughness={0.25} />
+      </mesh>
+      <mesh position={[0.078, -0.032, 0.052]}>
+        <sphereGeometry args={[0.011, 8, 8]} />
+        <meshBasicMaterial color="#34d399" />
+      </mesh>
+      {/* Top Mode Dial, Exposure Wheel & Metallic Shutter Release Button */}
+      <mesh position={[-0.074, 0.095, -0.005]}>
+        <cylinderGeometry args={[0.024, 0.024, 0.02, 12]} />
+        <meshStandardMaterial color="#1e293b" metalness={0.85} roughness={0.22} />
+      </mesh>
+      <mesh position={[0.064, 0.095, -0.008]}>
         <cylinderGeometry args={[0.022, 0.022, 0.02, 12]} />
         <meshStandardMaterial color="#334155" metalness={0.85} roughness={0.22} />
       </mesh>
-      <mesh position={[0.088, 0.084, -0.028]}>
-        <cylinderGeometry args={[0.011, 0.011, 0.016, 10]} />
-        <meshStandardMaterial color="#ef4444" metalness={0.5} roughness={0.25} />
+      <mesh position={[0.094, 0.092, -0.032]}>
+        <cylinderGeometry args={[0.013, 0.013, 0.018, 10]} />
+        <meshStandardMaterial color="#e2e8f0" metalness={0.92} roughness={0.16} />
       </mesh>
       {/* Hot-Shoe Mounted Xenon Speedlight Flash Unit */}
-      <group position={[-0.005, 0.145, -0.012]}>
-        <mesh castShadow={castShadow}>
-          <boxGeometry args={[0.072, 0.052, 0.066]} />
-          <meshStandardMaterial color="#1e293b" metalness={0.6} roughness={0.35} />
+      <group position={[-0.005, 0.152, -0.012]}>
+        <mesh>
+          <boxGeometry args={[0.076, 0.048, 0.068]} />
+          <meshStandardMaterial color="#1e293b" metalness={0.62} roughness={0.34} />
         </mesh>
-        <mesh position={[0, 0.004, -0.035]}>
-          <boxGeometry args={[0.056, 0.034, 0.008]} />
+        <mesh position={[0, 0.004, -0.036]}>
+          <boxGeometry args={[0.06, 0.032, 0.008]} />
           <meshStandardMaterial
             color="#fef9c3"
             emissive="#fde047"
             emissiveIntensity={0.85}
-            roughness={0.15}
+            roughness={0.18}
           />
         </mesh>
       </group>
       {/* Red REC Tally Indicator LED */}
-      <mesh position={[-0.072, 0.035, -0.05]}>
+      <mesh position={[-0.078, 0.036, -0.052]}>
         <sphereGeometry args={[0.009, 8, 8]} />
         <meshBasicMaterial color="#ef4444" />
       </mesh>
       {/* 3-Stage Telescoping Pro Telephoto Lens Barrel (-Z) */}
-      <group position={[-0.005, -0.005, -0.048]} rotation={[Math.PI / 2, 0, 0]}>
-        {/* Lens Mount Base Flange */}
-        <mesh position={[0, -0.014, 0]} castShadow={castShadow}>
-          <cylinderGeometry args={[0.054, 0.056, 0.032, 18]} />
+      <group position={[-0.008, -0.005, -0.05]} rotation={[Math.PI / 2, 0, 0]}>
+        <mesh position={[0, -0.016, 0]}>
+          <cylinderGeometry args={[0.06, 0.062, 0.036, 18]} />
           <meshStandardMaterial color="#94a3b8" metalness={0.88} roughness={0.2} />
         </mesh>
-        {/* Knurled Rubber Zoom & Focus Ring */}
-        <mesh position={[0, -0.052, 0]} castShadow={castShadow}>
-          <cylinderGeometry args={[0.051, 0.052, 0.054, 18]} />
+        <mesh position={[0, -0.062, 0]}>
+          <cylinderGeometry args={[0.057, 0.058, 0.068, 18]} />
           <meshStandardMaterial color="#0f172a" roughness={0.88} metalness={0.15} />
         </mesh>
-        {/* Signature Pro L-Series Accent Ring */}
-        <mesh position={[0, -0.082, 0]}>
-          <cylinderGeometry args={[0.052, 0.052, 0.01, 18]} />
+        {/* Signature Pro L-Series Crimson/Gold Ring */}
+        <mesh position={[0, -0.098, 0]}>
+          <cylinderGeometry args={[0.0585, 0.0585, 0.012, 18]} />
           <meshStandardMaterial
             color={accentRingColor}
             emissive={accentRingColor}
-            emissiveIntensity={0.45}
+            emissiveIntensity={0.48}
             metalness={0.75}
             roughness={0.22}
           />
         </mesh>
-        {/* Flared Petal Lens Hood Front Ring */}
-        <mesh position={[0, -0.105, 0]} castShadow={castShadow}>
-          <cylinderGeometry args={[0.056, 0.05, 0.038, 18, 1, true]} />
+        {/* Flared Lens Hood Front Barrel */}
+        <mesh position={[0, -0.126, 0]}>
+          <cylinderGeometry args={[0.064, 0.056, 0.048, 18, 1, true]} />
           <meshStandardMaterial
             color="#18181b"
             roughness={0.55}
             side={THREE.DoubleSide}
           />
         </mesh>
-        {/* Multi-Coated Sapphire Convex Front Glass Element */}
-        <mesh position={[0, -0.095, 0]} scale={[1, 0.35, 1]}>
-          <sphereGeometry args={[0.044, 16, 12]} />
-          <meshPhysicalMaterial
+        {/* Multi-Coated Sapphire Convex Front Glass Element (lightweight StandardMaterial) */}
+        <mesh position={[0, -0.114, 0]} scale={[1, 0.35, 1]}>
+          <sphereGeometry args={[0.05, 14, 10]} />
+          <meshStandardMaterial
             color={lensGlassColor}
             emissive={lensGlassColor}
-            emissiveIntensity={0.35}
-            metalness={0.35}
-            roughness={0.06}
-            clearcoat={1.0}
-            clearcoatRoughness={0.05}
+            emissiveIntensity={0.42}
+            metalness={0.5}
+            roughness={0.1}
           />
         </mesh>
       </group>
       {/* Left/Right Chrome Strap Lugs */}
-      {[-0.108, 0.108].map((lx, i) => (
-        <mesh key={i} position={[lx, 0.048, 0]} rotation={[0, Math.PI / 2, 0]}>
-          <torusGeometry args={[0.012, 0.0035, 6, 12]} />
+      {[-0.118, 0.118].map((lx, i) => (
+        <mesh key={i} position={[lx, 0.052, 0]} rotation={[0, Math.PI / 2, 0]}>
+          <torusGeometry args={[0.013, 0.0038, 6, 12]} />
           <meshStandardMaterial color="#e2e8f0" metalness={0.9} roughness={0.18} />
         </mesh>
       ))}

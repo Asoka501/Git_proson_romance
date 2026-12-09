@@ -192,7 +192,6 @@ import type {
   FloatingPopupItem,
   GadgetMode,
   Lang,
-  LaserGateSpec,
   LetterType,
   LightingTintId,
   MvpSummary,
@@ -207,18 +206,11 @@ import type {
   ScoopTone,
   SeasonTheme,
   ShakeLevel,
-  StageAnimalSpec,
-  StageGimmickSpec,
   UpgradeLevels,
   WeatherPreset,
 } from './types';
 import {isBodyAlive, tempVec3, toVec3} from './utils';
 import {GameState, gameAudio} from './utils/helper';
-
-const EMPTY_GIMMICKS: StageGimmickSpec[] = [];
-const EMPTY_ANIMALS: StageAnimalSpec[] = [];
-const EMPTY_LASERS: LaserGateSpec[] = [];
-const EMPTY_CAPTURED_PHOTOS: CapturedTabloidPhoto[] = [];
 
 export interface SceneProps {
   gameLevel: number;
@@ -305,6 +297,7 @@ export interface SceneProps {
   telemetryRef?: MutableRefObject<FrameTelemetry>;
   mapSnapshotRef?: MutableRefObject<DungeonMapSnapshot | null>;
   mapOpenRef?: MutableRefObject<boolean>;
+  refreshMapSnapshotRef?: MutableRefObject<(() => void) | null>;
   showVisionRays?: boolean;
   gymCrowdSize?: number;
   gymRefillRequestRef?: MutableRefObject<number>;
@@ -361,6 +354,11 @@ export interface SceneProps {
   onBlackoutVisualChange: (active: boolean) => void;
   onFeverVisualChange: (active: boolean) => void;
 }
+
+const EMPTY_GIMMICKS: NonNullable<import('./types').StageDefinition['gimmicks']> = [];
+const EMPTY_ANIMALS: NonNullable<import('./types').StageDefinition['animals']> = [];
+const EMPTY_LASERS: NonNullable<import('./types').StageDefinition['lasers']> = [];
+const EMPTY_CAPTURED_PHOTOS: CapturedTabloidPhoto[] = [];
 
 const TINT_BG_MAP: Record<LightingTintId, string> = {
   default: '',
@@ -449,6 +447,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     telemetryRef,
     mapSnapshotRef,
     mapOpenRef,
+    refreshMapSnapshotRef,
     showVisionRays = false,
     gymCrowdSize = 4,
     gymRefillRequestRef,
@@ -867,6 +866,49 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     [],
   );
 
+  const buildMapSnapshot = useCallback(() => {
+    if (!mapSnapshotRef) return;
+    const s = simRef.current;
+    const langNow = langRef.current;
+    mapSnapshotRef.current = {
+      stage,
+      dungeonArch,
+      openDoorIds: Array.from(dungeonRtRef.current.openDoorIds),
+      closedShutterIds: Array.from(dungeonRtRef.current.closedShutterIds),
+      collectedKeyIds: Array.from(dungeonRtRef.current.collectedKeyIds),
+      controlRoomOverridden: dungeonRtRef.current.controlRoomOverridden,
+      px: s.px,
+      py: s.py,
+      pz: s.pz,
+      rotY: s.rotY,
+      safeOpened: s.safeOpened,
+      mailboxUnlocked: s.mailboxUnlocked,
+      npcs: npcsRef.current.map((n) => ({
+        id: n.spec.id,
+        name: langNow === 'en' ? n.spec.nameEn : n.spec.name,
+        role: n.spec.role,
+        x: n.x,
+        y: n.y,
+        z: n.z,
+        rotY: n.rotY,
+        mood: n.mood,
+        visionRange: n.spec.visionRange,
+        visionHalfAngle: n.spec.visionHalfAngle,
+        isFriendly: isFriendlyNpcRole(n.spec.role),
+      })),
+    };
+  }, [dungeonArch, mapSnapshotRef, stage]);
+
+  useEffect(() => {
+    if (!refreshMapSnapshotRef) return;
+    refreshMapSnapshotRef.current = buildMapSnapshot;
+    return () => {
+      if (refreshMapSnapshotRef.current === buildMapSnapshot) {
+        refreshMapSnapshotRef.current = null;
+      }
+    };
+  }, [buildMapSnapshot, refreshMapSnapshotRef]);
+
   // Initial mount sync, WebGL clear-state guard & camera placement
   useEffect(() => {
     gl.autoClear = true;
@@ -912,11 +954,11 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     setGameState((prev) => ({...prev, timer: s.timer, lives: s.lives}));
     if (cameraPresetRef.current === 'shoulder') {
       camera.position.set(
-        stage.spawnPos[0] + 0.46,
-        1.88,
-        stage.spawnPos[1] + 2.35,
+        stage.spawnPos[0] + 0.56,
+        2.52,
+        stage.spawnPos[1] + 3.72,
       );
-      camera.lookAt(stage.spawnPos[0] + 0.22, 1.44, stage.spawnPos[1] - 3.6);
+      camera.lookAt(stage.spawnPos[0] + 0.56, 1.32, stage.spawnPos[1] - 4.8);
     } else {
       camera.position.set(
         stage.spawnPos[0] + getConfig('cameraX'),
@@ -2252,7 +2294,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         Math.floor(s.invulnTimer * 12) % 2 === 0;
       pVisual.visible =
         invulnVisible &&
-        (cameraPresetRef.current !== 'shoulder' || camToPlayerXZ > 0.92);
+        (cameraPresetRef.current !== 'shoulder' || camToPlayerXZ > 1.38);
       if (cameraPresetRef.current === 'first_person') {
         pVisual.visible = true;
         s.rotY = cameraOrbitYawRef.current;
@@ -2519,34 +2561,9 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         });
       }
 
-      if (mapSnapshotRef && (!mapSnapshotRef.current || mapOpenRef?.current)) {
-        mapSnapshotRef.current = {
-          stage,
-          dungeonArch,
-          openDoorIds: Array.from(dungeonRtRef.current.openDoorIds),
-          closedShutterIds: Array.from(dungeonRtRef.current.closedShutterIds),
-          collectedKeyIds: Array.from(dungeonRtRef.current.collectedKeyIds),
-          controlRoomOverridden: dungeonRtRef.current.controlRoomOverridden,
-          px: s.px,
-          py: s.py,
-          pz: s.pz,
-          rotY: s.rotY,
-          safeOpened: s.safeOpened,
-          mailboxUnlocked: s.mailboxUnlocked,
-          npcs: npcsRef.current.map((n) => ({
-            id: n.spec.id,
-            name: langNow === 'en' ? n.spec.nameEn : n.spec.name,
-            role: n.spec.role,
-            x: n.x,
-            y: n.y,
-            z: n.z,
-            rotY: n.rotY,
-            mood: n.mood,
-            visionRange: n.spec.visionRange,
-            visionHalfAngle: n.spec.visionHalfAngle,
-            isFriendly: isFriendlyNpcRole(n.spec.role),
-          })),
-        };
+      // Skip 8Hz map snapshot array allocation unless map is open (on-demand refresh fires on [M] open!)
+      if (mapSnapshotRef && (!mapSnapshotRef.current || (mapOpenRef && mapOpenRef.current))) {
+        refreshMapSnapshotRef?.current?.();
       }
 
       onStatsSync(
@@ -2759,7 +2776,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
           <circleGeometry args={[0.42, 16]} />
           <meshBasicMaterial color="#020617" transparent opacity={0.34} depthWrite={false} />
         </mesh>
-        <AnimalCharacter type="cat" color="#fb923c" state="walk" size={0.92} />
+        <AnimalCharacter type="cat" color="#fb923c" state="walk" size={0.92} isPaused={isPaused} />
         {showWorldLabels && nearCatVisual && (
           <Html position={[0, 1.35, 0]} center zIndexRange={[10, 0]}>
             <div className="px-1.5 py-0.5 rounded-full border text-[10px] font-black whitespace-nowrap shadow pointer-events-none select-none bg-pink-400 text-stone-950 border-white animate-bounce">
@@ -2780,7 +2797,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
           <circleGeometry args={[0.38, 16]} />
           <meshBasicMaterial color="#020617" transparent opacity={0.34} depthWrite={false} />
         </mesh>
-        <AnimalCharacter type="chicken" color="#fef3c7" state={chickenPanicVisual ? 'run' : 'walk'} size={0.95} />
+        <AnimalCharacter type="chicken" color="#fef3c7" state={chickenPanicVisual ? 'run' : 'walk'} size={0.95} isPaused={isPaused} />
         {showWorldLabels && chickenPanicVisual && (
           <Html position={[0, 1.35, 0]} center zIndexRange={[10, 0]}>
             <div className="px-1.5 py-0.5 rounded-full border text-[9px] font-black whitespace-nowrap shadow pointer-events-none select-none bg-red-500 text-white border-yellow-200 animate-bounce">
@@ -2796,7 +2813,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             <circleGeometry args={[0.85, 20]} />
             <meshBasicMaterial color="#020617" transparent opacity={0.36} depthWrite={false} />
           </mesh>
-          <AnimalCharacter type="horse" color="#f8fafc" state="walk" size={1.08} />
+          <AnimalCharacter type="horse" color="#f8fafc" state="walk" size={1.08} isPaused={isPaused} />
           {showWorldLabels && nearHorseVisual && (
             <Html position={[0, 2.05, 0]} center zIndexRange={[10, 0]}>
               <div className="px-1.5 py-0.5 rounded-full border text-[10px] font-black whitespace-nowrap shadow pointer-events-none select-none bg-amber-400 text-stone-950 border-white animate-bounce">
@@ -2915,6 +2932,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             </group>
           ) : (
             <HumanoidCharacter
+              isPaused={isPaused}
               state={playerAnim}
               toolType={hasBatonVisual ? 'sword' : 'none'}
               heldProp={
@@ -2934,7 +2952,9 @@ const Scene = React.memo(function Scene(props: SceneProps) {
                               ? 'snack'
                               : activeGadget === 'holo' || activeGadget === 'magnet'
                                 ? 'camera'
-                                : activeLetter) as HeldPropId
+                                : activeLetter === 'love'
+                                  ? 'camera'
+                                  : activeLetter) as HeldPropId
               }
               firstPersonMode={
                 cameraPreset === 'first_person' && defeatKindVisual === 'none'
@@ -3041,7 +3061,6 @@ const Scene = React.memo(function Scene(props: SceneProps) {
                     ? '#0f172a'
                     : playerBasePants
               }
-              isPaused={isPaused}
             />
           )}
           <group ref={playerAccessoryRigRef} visible={cameraPreset !== 'first_person'}>
@@ -3141,15 +3160,17 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             </group>
           )}
           </group>
-          {/* Cycle 84 & 98: Ultra-Clean 45° Studio Fill Light (zero forehead glare or whiteout!) */}
-          <pointLight
-            color={nightmareMode ? '#fef08a' : isBlackoutVisual ? '#f9a8d4' : '#fff7ed'}
-            intensity={nightmareMode ? 8.0 : isBlackoutVisual ? 4.2 : 1.15}
-            distance={nightmareMode ? 9 : 8}
-            decay={1.9}
-            position={[0.85, 2.75, -2.1]}
-            castShadow={false}
-          />
+          {/* Dynamic Player Flashlight PointLight ONLY during Nightmare / Blackout (saves a full scene-wide fragment pass in normal play!) */}
+          {(nightmareMode || isBlackoutVisual) && (
+            <pointLight
+              color={nightmareMode ? '#fef08a' : '#f9a8d4'}
+              intensity={nightmareMode ? 8.0 : 4.2}
+              distance={9}
+              decay={1.8}
+              position={[0.85, 2.75, -2.1]}
+              castShadow={false}
+            />
+          )}
           {/* Subtle stealth-status foot ring (hidden during normal standing play so no hitbox ring shows!) */}
           <mesh
             ref={stealthRingRef}
@@ -3419,7 +3440,6 @@ export const Game = React.memo(function Game(
   },
 ) {
   const {
-    exitChat: _exitChat,
     externalInputRef,
     lowGraphicsMode,
     ecoMode,
@@ -3448,11 +3468,12 @@ export const Game = React.memo(function Game(
 
   const createGlRenderer = useCallback((defaultProps: Record<string, unknown>) => {
     try {
+      const useAa = !ecoMode && !lowGraphicsMode && !usingTouch;
       const context =
         !defaultProps.context && defaultProps.canvas instanceof HTMLCanvasElement
           ? (defaultProps.canvas.getContext('webgl2', {
               alpha: false,
-              antialias: true,
+              antialias: useAa,
               powerPreference: 'high-performance',
               preserveDrawingBuffer: false,
             }) ?? undefined)
@@ -3461,7 +3482,7 @@ export const Game = React.memo(function Game(
         ...defaultProps,
         ...(context ? {context} : {}),
         alpha: false,
-        antialias: true,
+        antialias: useAa,
         powerPreference: 'high-performance',
         preserveDrawingBuffer: false,
       });
@@ -3476,7 +3497,7 @@ export const Game = React.memo(function Game(
       setWebGlAvailable(false);
       return new Promise<never>(() => {}) as unknown as THREE.WebGLRenderer;
     }
-  }, []);
+  }, [ecoMode, lowGraphicsMode, usingTouch]);
 
   return (
     <div
@@ -3533,6 +3554,11 @@ export const Game = React.memo(function Game(
         }
         // Allow Left-drag, Right-drag, Middle-drag, or single-finger touch drag to orbit 360° smoothly!
         if (e.button === 0 || e.button === 1 || e.button === 2 || e.pointerType === 'touch') {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore synthetic pointer events
+          }
           orbitVelRef.current.yaw = 0;
           orbitVelRef.current.pitch = 0;
           dragStateRef.current = {
@@ -3588,13 +3614,13 @@ export const Game = React.memo(function Game(
           sceneRest.viewfinderActive && sceneRest.viewfinderZoomRef
             ? 1 / Math.max(1, sceneRest.viewfinderZoomRef.current * 0.85)
             : 1.0;
-        const dYaw = -dx * 0.0085 * vfScale;
-        const dPitch = dy * 0.0055 * vfScale;
+        const dYaw = -dx * 0.0078 * vfScale;
+        const dPitch = dy * 0.0056 * vfScale;
         sceneRest.cameraOrbitYawRef.current += dYaw;
         sceneRest.cameraOrbitPitchRef.current = THREE.MathUtils.clamp(
           sceneRest.cameraOrbitPitchRef.current + dPitch,
-          -0.48,
-          0.75,
+          -0.55,
+          0.78,
         );
         // Track smoothed flick velocity for buttery inertia on pointer release!
         const dtSec = dtMs / 1000;
@@ -3610,10 +3636,16 @@ export const Game = React.memo(function Game(
         );
       }}
       onPointerUp={(e) => {
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // ignore
+        }
         activeTouchesRef.current.delete(e.pointerId);
         if (activeTouchesRef.current.size < 2) pinchDistRef.current = 0;
         if (dragStateRef.current.pointerId === e.pointerId) {
-          // If pointer rested still > 90ms before release, zero out residual flick inertia
           if (performance.now() - dragStateRef.current.lastTime > 90) {
             orbitVelRef.current.yaw = 0;
             orbitVelRef.current.pitch = 0;
@@ -3622,6 +3654,13 @@ export const Game = React.memo(function Game(
         }
       }}
       onPointerCancel={(e) => {
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // ignore
+        }
         activeTouchesRef.current.delete(e.pointerId);
         pinchDistRef.current = 0;
         dragStateRef.current.active = false;
@@ -3632,7 +3671,7 @@ export const Game = React.memo(function Game(
         <CanvasErrorBoundary>
           <Canvas
             shadows={!lowGraphicsMode && !ecoMode}
-            dpr={ecoMode ? 0.8 : lowGraphicsMode ? 0.95 : [1, 1.18]}
+            dpr={ecoMode ? 0.72 : lowGraphicsMode ? 0.85 : 1}
             camera={INITIAL_CAMERA}
             gl={createGlRenderer}
             className="w-full h-full block">

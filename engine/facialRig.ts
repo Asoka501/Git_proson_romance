@@ -478,10 +478,11 @@ export function getEyeSparkleOverlayTexture(): THREE.CanvasTexture | null {
     const W = 256;
     const H = 256;
     const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
+    c.width = 128;
+    c.height = 128;
     const ctx = c.getContext('2d');
     if (!ctx) return null;
+    ctx.scale(0.5, 0.5);
 
     ctx.clearRect(0, 0, W, H);
     ctx.save();
@@ -572,10 +573,11 @@ export function getEyeScleraTexture(
     const W = 256;
     const H = 256;
     const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
+    c.width = 128;
+    c.height = 128;
     const ctx = c.getContext('2d');
     if (!ctx) return null;
+    ctx.scale(0.5, 0.5);
 
     ctx.clearRect(0, 0, W, H);
     ctx.save();
@@ -820,10 +822,11 @@ export function getEyeIrisTexture(
     const W = 256;
     const H = 256;
     const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
+    c.width = 128;
+    c.height = 128;
     const ctx = c.getContext('2d');
     if (!ctx) return null;
+    ctx.scale(0.5, 0.5);
 
     ctx.clearRect(0, 0, W, H);
     ctx.save();
@@ -981,10 +984,11 @@ export function getEyelidCurtainTexture(
     const W = 256;
     const H = 256;
     const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
+    c.width = 128;
+    c.height = 128;
     const ctx = c.getContext('2d');
     if (!ctx) return null;
+    ctx.scale(0.5, 0.5);
 
     ctx.clearRect(0, 0, W, H);
     const skinStyle = new THREE.Color(skinColor).getStyle();
@@ -1046,10 +1050,11 @@ export function getEyebrowTexture(
     const W = 256;
     const H = 96;
     const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
+    c.width = 128;
+    c.height = 48;
     const ctx = c.getContext('2d');
     if (!ctx) return null;
+    ctx.scale(0.5, 0.5);
 
     ctx.clearRect(0, 0, W, H);
     if (!isFeminine) {
@@ -1129,10 +1134,11 @@ export function getMouthExpressionTexture(
     const W = 512;
     const H = 256;
     const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
+    c.width = 256;
+    c.height = 128;
     const ctx = c.getContext('2d');
     if (!ctx) return null;
+    ctx.scale(0.5, 0.5);
 
     ctx.clearRect(0, 0, W, H);
     ctx.save();

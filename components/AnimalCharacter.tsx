@@ -221,13 +221,11 @@ export function useSkinnedQuadruped(params: {
   useEffect(() => {
     const {mesh, mats} = skinned;
     mesh.castShadow = castShadow;
-    const prevCoatHasMap = Boolean(mats[QMAT_COAT].map);
-    const nextCoatMap = coatTex ?? null;
-    mats[QMAT_COAT].map = nextCoatMap;
-    mats[QMAT_COAT].color.set(nextCoatMap ? '#ffffff' : coatColor);
-    if (prevCoatHasMap !== Boolean(nextCoatMap)) {
-      mats[QMAT_COAT].needsUpdate = true;
-    }
+    const prevHadMap = Boolean(mats[QMAT_COAT].map);
+    const nextHasMap = Boolean(coatTex);
+    mats[QMAT_COAT].map = coatTex ?? null;
+    mats[QMAT_COAT].color.set(coatTex ? '#ffffff' : coatColor);
+    if (prevHadMap !== nextHasMap) mats[QMAT_COAT].needsUpdate = true;
 
     mats[QMAT_SOCK].color.set(sockColor);
     mats[QMAT_PAW].color.set(pawColor);
@@ -237,8 +235,7 @@ export function useSkinnedQuadruped(params: {
 }
 
 export const AnimalCharacter = React.memo(
-  forwardRef<THREE.Group, ProceduralAnimalProps>(
-  function AnimalCharacter(
+  forwardRef<THREE.Group, ProceduralAnimalProps>(function AnimalCharacter(
     {
       type = 'dog',
       color = '#8b5a2b',
@@ -251,6 +248,10 @@ export const AnimalCharacter = React.memo(
     }: ProceduralAnimalProps,
     ref,
   ) {
+    const hasSyncedPausePoseRef = useRef(false);
+    useEffect(() => {
+      hasSyncedPausePoseRef.current = false;
+    }, [state, type, size]);
     const bank = useMemo(() => getAddonBank(), []);
     const coatTex = useMemo(
       () =>
@@ -323,15 +324,14 @@ export const AnimalCharacter = React.memo(
     const backLeftLeg = useRef<THREE.Group>(null);
     const backRightLeg = useRef<THREE.Group>(null);
     const blinkSeedRef = useRef(Math.random() * 4.0);
-    const hasTickedRef = useRef(false);
-
-    useEffect(() => {
-      hasTickedRef.current = false;
-    }, [type, state]);
 
     useFrame(({clock}) => {
-      if (isPaused && hasTickedRef.current) return;
-      hasTickedRef.current = true;
+      if (isPaused) {
+        if (hasSyncedPausePoseRef.current) return;
+        hasSyncedPausePoseRef.current = true;
+      } else {
+        hasSyncedPausePoseRef.current = false;
+      }
       const t = clock.getElapsedTime();
       const speed = state === 'run' ? 14.5 : state === 'walk' ? 8.8 : 2.6;
       const intensity = state === 'idle' ? 0 : state === 'run' ? 0.52 : 0.32;
@@ -626,7 +626,7 @@ export const AnimalCharacter = React.memo(
               {/* Cute Pink Button Nose & Whiskers */}
               <mesh position={[0, -0.022, -0.174]}>
                 <sphereGeometry args={[0.017, 8, 8]} />
-                <meshPhysicalMaterial color="#fb7185" roughness={0.22} clearcoat={0.8} />
+                <meshStandardMaterial color="#fb7185" roughness={0.2} metalness={0.12} />
               </mesh>
               {[-1, 1].map((side) =>
                 [-0.18, 0, 0.18].map((ang, wi) => (
@@ -839,7 +839,7 @@ export const AnimalCharacter = React.memo(
             ))}
             <mesh position={[0, -0.025, -0.278]} scale={[1.18, 0.85, 0.8]}>
               <sphereGeometry args={[0.036, 12, 10]} />
-              <meshPhysicalMaterial color="#09090b" roughness={0.12} clearcoat={0.95} />
+              <meshStandardMaterial color="#09090b" roughness={0.14} metalness={0.25} />
             </mesh>
             <mesh position={[0, -0.086, -0.205]} rotation={[0.35, 0, 0]} scale={[0.68, 0.38, 1.15]}>
               <sphereGeometry args={[0.034, 10, 8]} />
@@ -907,8 +907,8 @@ export const AnimalCharacter = React.memo(
         </group>
       </group>
     );
-  },
-));
+  }),
+);
 
 function ChickenLeg({castShadow}: {castShadow: boolean}) {
   return (

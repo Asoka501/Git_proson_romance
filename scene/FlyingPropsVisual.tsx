@@ -6,7 +6,7 @@ import React, {useEffect, useRef} from 'react';
 import type * as THREE from 'three';
 import type {FlyingPropRuntime} from '../engine/flyingProps';
 
-function SingleFlyingProp({
+const SingleFlyingProp = React.memo(function SingleFlyingProp({
   prop,
   registerRef,
 }: {
@@ -129,18 +129,17 @@ function SingleFlyingProp({
           </mesh>
           <mesh position={[0, 0.06, 0]} castShadow>
             <cylinderGeometry args={[0.085, 0.038, 0.11, 14]} />
-            <meshPhysicalMaterial
+            <meshStandardMaterial
               color="#fde047"
-              metalness={0.75}
-              roughness={0.16}
-              clearcoat={0.8}
+              metalness={0.8}
+              roughness={0.18}
             />
           </mesh>
         </group>
       )}
     </group>
   );
-}
+});
 
 export const FlyingPropsLayer = React.memo(function FlyingPropsLayer({
   propsList,
