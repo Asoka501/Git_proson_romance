@@ -85,18 +85,27 @@ const TRAIT_LABELS: Record<GuardTrait, {ja: string; en: string}> = {
   lost_wanderer: {ja: '🧭方向音痴', en: '🧭Lost'},
 };
 
-export function NpcEmotionRig({
+export const NpcEmotionRig = React.memo(function NpcEmotionRig({
   mood,
   heightScale,
+  isPaused = false,
 }: {
   mood: NpcMood;
   heightScale: number;
+  isPaused?: boolean;
 }) {
   const bank = useMemo(() => getCharacterGeometryBank(), []);
   const ringRef = useRef<THREE.Group>(null);
   const heartRef = useRef<THREE.Group>(null);
+  const hasTickedRef = useRef(false);
+
+  useEffect(() => {
+    hasTickedRef.current = false;
+  }, [mood, heightScale]);
 
   useFrame(({clock, camera}) => {
+    if (isPaused && hasTickedRef.current) return;
+    hasTickedRef.current = true;
     const t = clock.getElapsedTime();
     if (ringRef.current) {
       ringRef.current.rotation.y = t * 5.2;
@@ -178,9 +187,9 @@ export function NpcEmotionRig({
     );
   }
   return null;
-}
+});
 
-export function NpcVisual({
+export const NpcVisual = React.memo(function NpcVisual({
   spec,
   trait,
   mood,
@@ -197,6 +206,7 @@ export function NpcVisual({
   usingTouch,
   isTargetable,
   isBlackout,
+  isPaused = false,
   gazeTargetRef,
   registerRefs,
 }: {
@@ -216,6 +226,7 @@ export function NpcVisual({
   usingTouch: boolean;
   isTargetable: boolean;
   isBlackout: boolean;
+  isPaused?: boolean;
   gazeTargetRef?: React.MutableRefObject<THREE.Vector3>;
   registerRefs: (
     id: string,
@@ -643,6 +654,7 @@ export function NpcVisual({
             clothesColor={isDashingSuitGuard ? '#0f172a' : spec.clothesColor}
             pantsColor={isDashingSuitGuard ? '#09090b' : spec.pantsColor}
             gazeTargetRef={gazeTargetRef}
+            isPaused={isPaused}
           />
         )}
 
@@ -719,7 +731,7 @@ export function NpcVisual({
         )}
       </group>
 
-      <NpcEmotionRig mood={mood} heightScale={spec.heightScale} />
+      <NpcEmotionRig mood={mood} heightScale={spec.heightScale} isPaused={isPaused} />
 
       {!isFriendlyNpcRole(spec.role) && spec.role !== 'rival_paparazzi' && (
         <mesh
@@ -802,9 +814,9 @@ export function NpcVisual({
       )}
     </group>
   );
-}
+});
 
-export function SecurityCameraVisual({
+export const SecurityCameraVisual = React.memo(function SecurityCameraVisual({
   spec,
   isBlackout,
   registerRefs,
@@ -991,19 +1003,21 @@ export function SecurityCameraVisual({
       </group>
     </group>
   );
-}
+});
 
-export function GuardDogVisual({
+export const GuardDogVisual = React.memo(function GuardDogVisual({
   spec,
   mood,
   lang,
   showWorldLabels,
+  isPaused = false,
   registerRefs,
 }: {
   spec: DogSpec;
   mood: DogMood;
   lang: Lang;
   showWorldLabels: boolean;
+  isPaused?: boolean;
   registerRefs: (
     id: string,
     group: THREE.Group | null,
@@ -1045,7 +1059,7 @@ export function GuardDogVisual({
         <circleGeometry args={[0.56, 18]} />
         <meshBasicMaterial color="#020617" transparent opacity={0.36} depthWrite={false} />
       </mesh>
-      <AnimalCharacter type="dog" color={spec.color} state={animState} size={1.08} />
+      <AnimalCharacter type="dog" color={spec.color} state={animState} size={1.08} isPaused={isPaused} />
       {/* Sculpted Curved K9 Leather Collar & Brass Tag */}
       <group position={[0, 0.61, -0.39]} rotation={[0.62, 0, 0]}>
         <mesh>
@@ -1086,9 +1100,9 @@ export function GuardDogVisual({
       )}
     </group>
   );
-}
+});
 
-export function PickupMesh({
+export const PickupMesh = React.memo(function PickupMesh({
   pickup,
   isPaused,
 }: {
@@ -1260,9 +1274,9 @@ export function PickupMesh({
       )}
     </group>
   );
-}
+});
 
-export function BananaTrapMesh({trap, isPaused}: {trap: RuntimeBananaTrap; isPaused: boolean}) {
+export const BananaTrapMesh = React.memo(function BananaTrapMesh({trap, isPaused}: {trap: RuntimeBananaTrap; isPaused: boolean}) {
   const ringRef = useRef<THREE.Mesh>(null);
   const petalGeo = useMemo(() => getCurledBananaPeelPetalGeometry(), []);
   useFrame(({clock}) => {
@@ -1306,9 +1320,9 @@ export function BananaTrapMesh({trap, isPaused}: {trap: RuntimeBananaTrap; isPau
       </mesh>
     </group>
   );
-}
+});
 
-export function LureMesh({lure, isPaused}: {lure: RuntimeLure; isPaused: boolean}) {
+export const LureMesh = React.memo(function LureMesh({lure, isPaused}: {lure: RuntimeLure; isPaused: boolean}) {
   const ringRef = useRef<THREE.Mesh>(null);
   const dishRef = useRef<THREE.Group>(null);
   useFrame(({clock}) => {
@@ -1361,9 +1375,9 @@ export function LureMesh({lure, isPaused}: {lure: RuntimeLure; isPaused: boolean
       </mesh>
     </group>
   );
-}
+});
 
-export function PaperPlaneMesh({
+export const PaperPlaneMesh = React.memo(function PaperPlaneMesh({
   plane,
   registerPlaneRef,
 }: {
@@ -1404,9 +1418,9 @@ export function PaperPlaneMesh({
       </mesh>
     </group>
   );
-}
+});
 
-export function FirecrackerMesh({cracker, isPaused}: {cracker: RuntimeFirecracker; isPaused: boolean}) {
+export const FirecrackerMesh = React.memo(function FirecrackerMesh({cracker, isPaused}: {cracker: RuntimeFirecracker; isPaused: boolean}) {
   const ringRef = useRef<THREE.Mesh>(null);
   const sparkRef = useRef<THREE.Mesh>(null);
   useFrame(({clock}) => {
@@ -1458,9 +1472,9 @@ export function FirecrackerMesh({cracker, isPaused}: {cracker: RuntimeFirecracke
       </mesh>
     </group>
   );
-}
+});
 
-export function WhoopeeTrapMesh({trap}: {trap: RuntimeWhoopeeTrap}) {
+export const WhoopeeTrapMesh = React.memo(function WhoopeeTrapMesh({trap}: {trap: RuntimeWhoopeeTrap}) {
   return (
     <group position={[trap.x, 0.05, trap.z]}>
       <mesh>
@@ -1473,9 +1487,9 @@ export function WhoopeeTrapMesh({trap}: {trap: RuntimeWhoopeeTrap}) {
       </mesh>
     </group>
   );
-}
+});
 
-export function DiscoBallMesh({ball, isPaused}: {ball: RuntimeDiscoBall; isPaused: boolean}) {
+export const DiscoBallMesh = React.memo(function DiscoBallMesh({ball, isPaused}: {ball: RuntimeDiscoBall; isPaused: boolean}) {
   const spinRef = useRef<THREE.Group>(null);
   useFrame(({clock}) => {
     if (isPaused || !spinRef.current) return;
@@ -1501,9 +1515,9 @@ export function DiscoBallMesh({ball, isPaused}: {ball: RuntimeDiscoBall; isPause
       </group>
     </group>
   );
-}
+});
 
-export function BubbleZoneMesh({zone, isPaused}: {zone: RuntimeBubbleZone; isPaused: boolean}) {
+export const BubbleZoneMesh = React.memo(function BubbleZoneMesh({zone, isPaused}: {zone: RuntimeBubbleZone; isPaused: boolean}) {
   const groupRef = useRef<THREE.Group>(null);
   useFrame(({clock}) => {
     if (isPaused || !groupRef.current) return;
@@ -1535,9 +1549,9 @@ export function BubbleZoneMesh({zone, isPaused}: {zone: RuntimeBubbleZone; isPau
       </group>
     </group>
   );
-}
+});
 
-export function SmokeCloudMesh({cloud, isPaused}: {cloud: RuntimeSmokeCloud; isPaused: boolean}) {
+export const SmokeCloudMesh = React.memo(function SmokeCloudMesh({cloud, isPaused}: {cloud: RuntimeSmokeCloud; isPaused: boolean}) {
   const groupRef = useRef<THREE.Group>(null);
   useFrame(({clock}) => {
     if (isPaused || !groupRef.current) return;
@@ -1561,9 +1575,9 @@ export function SmokeCloudMesh({cloud, isPaused}: {cloud: RuntimeSmokeCloud; isP
       ))}
     </group>
   );
-}
+});
 
-export function LaserGateVisual({
+export const LaserGateVisual = React.memo(function LaserGateVisual({
   spec,
   isBlackout,
   isPaused,
@@ -1606,9 +1620,9 @@ export function LaserGateVisual({
       </group>
     </group>
   );
-}
+});
 
-export function WaxPoolMesh({wax, isPaused}: {wax: RuntimeWaxPool; isPaused: boolean}) {
+export const WaxPoolMesh = React.memo(function WaxPoolMesh({wax, isPaused}: {wax: RuntimeWaxPool; isPaused: boolean}) {
   const ref = useRef<THREE.Mesh>(null);
   useFrame(({clock}) => {
     if (isPaused || !ref.current) return;
@@ -1630,7 +1644,7 @@ export function WaxPoolMesh({wax, isPaused}: {wax: RuntimeWaxPool; isPaused: boo
       />
     </mesh>
   );
-}
+});
 
 /**
  * High-Detail Quadcopter Cinema Press Drone + Reinforced Parachute Air-Drop Supply Crate!
@@ -1639,7 +1653,7 @@ export function WaxPoolMesh({wax, isPaused}: {wax: RuntimeWaxPool; isPaused: boo
  * ventral 2-axis gimbal camera pod, red/green navigation LEDs, curved carbon skids,
  * AND an air-drop crate with ribbed corner bumpers, brass latches & 4 parachute cords!
  */
-export function PressDroneSupplyMesh({
+export const PressDroneSupplyMesh = React.memo(function PressDroneSupplyMesh({
   drop,
   droneGroupRef,
   crateGroupRef,
@@ -1831,9 +1845,9 @@ export function PressDroneSupplyMesh({
       )}
     </group>
   );
-}
+});
 
-export function SecretSwitchPad({
+export const SecretSwitchPad = React.memo(function SecretSwitchPad({
   position,
   open,
   showWorldLabels,
@@ -1885,9 +1899,9 @@ export function SecretSwitchPad({
       )}
     </group>
   );
-}
+});
 
-export function HoloProjectorMesh({
+export const HoloProjectorMesh = React.memo(function HoloProjectorMesh({
   holo,
   showWorldLabels,
   isPaused,
@@ -1949,9 +1963,9 @@ export function HoloProjectorMesh({
       )}
     </group>
   );
-}
+});
 
-export function DecoyMannequinMesh({
+export const DecoyMannequinMesh = React.memo(function DecoyMannequinMesh({
   decoy,
   showWorldLabels,
   lang,
@@ -1991,9 +2005,9 @@ export function DecoyMannequinMesh({
       )}
     </group>
   );
-}
+});
 
-export function FloorCardboardBox({
+export const FloorCardboardBox = React.memo(function FloorCardboardBox({
   position,
   near,
   visible,
@@ -2075,9 +2089,9 @@ export function FloorCardboardBox({
       )}
     </group>
   );
-}
+});
 
-export function MealCartVisual({
+export const MealCartVisual = React.memo(function MealCartVisual({
   cartGroupRef,
   initialPos,
   showWorldLabels,
@@ -2184,9 +2198,9 @@ export function MealCartVisual({
       )}
     </group>
   );
-}
+});
 
-export function SunLight({
+export const SunLight = React.memo(function SunLight({
   isBlackout,
   castShadow = true,
 }: {
@@ -2230,4 +2244,4 @@ export function SunLight({
       shadow-normalBias={0.02}
     />
   );
-}
+});

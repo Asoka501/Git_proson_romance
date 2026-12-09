@@ -41,7 +41,7 @@ function SkinnedCapybaraBody({
   return <primitive object={skinned.mesh} />;
 }
 
-function SingleAnimalCompanion({
+const SingleAnimalCompanion = React.memo(function SingleAnimalCompanion({
   spec,
   lang,
   isPaused,
@@ -511,9 +511,9 @@ function SingleAnimalCompanion({
       )}
     </group>
   );
-}
+});
 
-export function StageAnimalsLayer({
+export const StageAnimalsLayer = React.memo(function StageAnimalsLayer({
   animals,
   lang,
   isPaused,
@@ -546,4 +546,4 @@ export function StageAnimalsLayer({
       ))}
     </group>
   );
-}
+});

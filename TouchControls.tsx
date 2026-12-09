@@ -598,7 +598,7 @@ function resolveAmbushAction(props: {
   return {cls: 'border-amber-200 bg-amber-600/80', label: t.touchAmbush, sub: t.touchStealSub, subCls: 'opacity-90'};
 }
 
-export function TouchControlsOverlay(props: {
+export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(props: {
   touchRef: React.MutableRefObject<TouchState>;
   snacks: number;
   roses: number;
@@ -739,4 +739,4 @@ export function TouchControlsOverlay(props: {
       </div>
     </div>
   );
-}
+});

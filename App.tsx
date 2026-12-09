@@ -11,7 +11,15 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ACTION_GYM_STAGE,
   AVAILABLE_MUSIC_TRACKS,
@@ -29,10 +37,7 @@ import {
   createFrameTelemetry,
   type FrameTelemetry,
 } from './engine/simTypes';
-import {
-  DungeonMapOverlay,
-  type DungeonMapSnapshot,
-} from './components/DungeonMapOverlay';
+import type {DungeonMapSnapshot} from './components/DungeonMapOverlay';
 import {
   CapturedPhotoGalleryModal,
   PhotoViewfinderOverlay,
@@ -52,34 +57,95 @@ import type {
   ViewfinderEvalResult,
 } from './engine/photoScoring';
 import {dynamicNoirBgm} from './engine/dynamicBgm';
-import {TelemetryHud} from './TelemetryHud';
 import {TABLOID_ANIMATION_CSS, TABLOID_TOKENS} from './ui/tabloidTheme';
-import {
-  ArchiveTheaterModal,
-  CastParadeModal,
-  CheatSheetModal,
-  Comic4PanelModal,
-  CreditsRollModal,
-  DailyStampModal,
-  NewspaperExtrasPanel,
-  PaperStyleSwatches,
-  PassportModal,
-  RoadmapModal,
-  SponsorBreakModal,
-} from './CelebrationModals';
 import {Game} from './Game';
 import {computeMorningHeadlineLocalized, getText} from './i18n';
 import {createInitialInputSnapshot, type InputSnapshot} from './input';
-import {getCardCoverAccent} from './engine/scoopArtRenderer';
-import {
-  NewspaperScoopPhoto,
-  downloadGrandDiplomaPng,
-  downloadPhoneWallpaperPng,
-  downloadPressIdCardPng,
-  downloadScoopPosterPng,
-} from './NewspaperPhoto';
-import {PhotoStudioModal} from './PhotoStudioModal';
-import {GadgetPaletteModal, SoundTestModal} from './QuickModals';
+import {getCardCoverAccent} from './engine/scoopCardPalette';
+
+// Code-split heavy optional UI/CG/3D-studio modules so initial startup stays fast & lean
+const DungeonMapOverlay = lazy(() =>
+  import('./components/DungeonMapOverlay').then((m) => ({
+    default: m.DungeonMapOverlay,
+  })),
+);
+const TelemetryHud = lazy(() =>
+  import('./TelemetryHud').then((m) => ({default: m.TelemetryHud})),
+);
+const PhotoStudioModal = lazy(() =>
+  import('./PhotoStudioModal').then((m) => ({default: m.PhotoStudioModal})),
+);
+const NewspaperScoopPhoto = lazy(() =>
+  import('./NewspaperPhoto').then((m) => ({default: m.NewspaperScoopPhoto})),
+);
+const GadgetPaletteModal = lazy(() =>
+  import('./QuickModals').then((m) => ({default: m.GadgetPaletteModal})),
+);
+const SoundTestModal = lazy(() =>
+  import('./QuickModals').then((m) => ({default: m.SoundTestModal})),
+);
+const ArchiveTheaterModal = lazy(() =>
+  import('./CelebrationModals').then((m) => ({default: m.ArchiveTheaterModal})),
+);
+const CastParadeModal = lazy(() =>
+  import('./CelebrationModals').then((m) => ({default: m.CastParadeModal})),
+);
+const CheatSheetModal = lazy(() =>
+  import('./CelebrationModals').then((m) => ({default: m.CheatSheetModal})),
+);
+const Comic4PanelModal = lazy(() =>
+  import('./CelebrationModals').then((m) => ({default: m.Comic4PanelModal})),
+);
+const CreditsRollModal = lazy(() =>
+  import('./CelebrationModals').then((m) => ({default: m.CreditsRollModal})),
+);
+const DailyStampModal = lazy(() =>
+  import('./CelebrationModals').then((m) => ({default: m.DailyStampModal})),
+);
+const NewspaperExtrasPanel = lazy(() =>
+  import('./CelebrationModals').then((m) => ({
+    default: m.NewspaperExtrasPanel,
+  })),
+);
+const PaperStyleSwatches = lazy(() =>
+  import('./CelebrationModals').then((m) => ({default: m.PaperStyleSwatches})),
+);
+const PassportModal = lazy(() =>
+  import('./CelebrationModals').then((m) => ({default: m.PassportModal})),
+);
+const RoadmapModal = lazy(() =>
+  import('./CelebrationModals').then((m) => ({default: m.RoadmapModal})),
+);
+const SponsorBreakModal = lazy(() =>
+  import('./CelebrationModals').then((m) => ({default: m.SponsorBreakModal})),
+);
+
+const downloadScoopPosterPng = (
+  opts: Parameters<typeof import('./NewspaperPhoto').downloadScoopPosterPng>[0],
+) => {
+  void import('./NewspaperPhoto').then((m) => m.downloadScoopPosterPng(opts));
+};
+const downloadPressIdCardPng = (
+  opts: Parameters<typeof import('./NewspaperPhoto').downloadPressIdCardPng>[0],
+) => {
+  void import('./NewspaperPhoto').then((m) => m.downloadPressIdCardPng(opts));
+};
+const downloadPhoneWallpaperPng = (
+  opts: Parameters<
+    typeof import('./NewspaperPhoto').downloadPhoneWallpaperPng
+  >[0],
+) => {
+  void import('./NewspaperPhoto').then((m) =>
+    m.downloadPhoneWallpaperPng(opts),
+  );
+};
+const downloadGrandDiplomaPng = (
+  opts: Parameters<
+    typeof import('./NewspaperPhoto').downloadGrandDiplomaPng
+  >[0],
+) => {
+  void import('./NewspaperPhoto').then((m) => m.downloadGrandDiplomaPng(opts));
+};
 import {
   ACCESSORIES,
   ACHIEVEMENTS,
@@ -678,6 +744,8 @@ export default function App() {
   );
   const [isSoundTestOpen, setIsSoundTestOpen] = useState<boolean>(false);
   const [isMapOpen, setIsMapOpen] = useState<boolean>(false);
+  const mapOpenRef = useRef<boolean>(false);
+  mapOpenRef.current = isMapOpen;
   const mapSnapshotRef = useRef<DungeonMapSnapshot | null>(null);
   const [shoulderSide, setShoulderSide] = useState<1 | -1>(1);
   const cameraRecenterRequestRef = useRef(0);
@@ -3324,7 +3392,7 @@ export default function App() {
       <div className="flex-1 w-full min-h-0 relative overflow-hidden">
         <Game
           key={gameKey}
-          gameState={gameState}
+          gameLevel={gameState.level}
           setGameState={setGameState}
           exitChat={exitChat}
           gameStateRef={gameStateRef}
@@ -3402,6 +3470,7 @@ export default function App() {
           poseRequestRef={poseRequestRef}
           telemetryRef={telemetryRef}
           mapSnapshotRef={mapSnapshotRef}
+          mapOpenRef={mapOpenRef}
           showVisionRays={showVisionRays}
           gymRefillRequestRef={gymRefillRequestRef}
           gymBatonRequestRef={gymBatonRequestRef}
@@ -3640,56 +3709,58 @@ export default function App() {
           gameState.status === 'PLAYING' &&
           !isPaused &&
           !hideHud && (
-            <TelemetryHud
-              lang={lang}
-              isGymMode={playMode === 'action_gym'}
-              showVisionRays={showVisionRays}
-              cameraPreset={cameraPreset}
-              telemetryRef={telemetryRef}
-              onToggleRays={() => {
-                gameAudio.playCrispClick();
-                setShowVisionRays((v) => !v);
-              }}
-              onSelectCamera={selectCameraPreset}
-              onZoomStep={stepCameraZoom}
-              onOrbitStep={stepCameraOrbit}
-              onResetCamera={resetCameraView}
-              onResetGym={() => {
-                gameAudio.playCrispClick();
-                startRun(1, 0, undefined, true, 'action_gym');
-              }}
-              onRefillGym={() => {
-                gymRefillRequestRef.current += 1;
-              }}
-              onGrantBatonGym={() => {
-                gymBatonRequestRef.current += 1;
-              }}
-              onTriggerFiestaGym={() => {
-                gymFiestaRequestRef.current += 1;
-              }}
-              onTriggerWindGym={() => {
-                gymWindRequestRef.current += 1;
-              }}
-              onTriggerKoGym={() => {
-                gymKoRequestRef.current += 1;
-              }}
-              onTriggerHurtGym={() => {
-                gymHurtRequestRef.current += 1;
-              }}
-              onTriggerDefeatPreviewGym={() => {
-                gymDefeatPreviewRequestRef.current += 1;
-              }}
-              gymCrowdSize={gymCrowdSize}
-              onCycleGymCrowd={() => {
-                gameAudio.playCrispClick();
-                setGymCrowdSize((cur) => (cur < 12 ? 14 : cur < 24 ? 24 : 4));
-                setGameKey((k) => k + 1);
-              }}
-              onClose={() => {
-                gameAudio.playCrispClick();
-                setShowTelemetryHud(false);
-              }}
-            />
+            <Suspense fallback={null}>
+              <TelemetryHud
+                lang={lang}
+                isGymMode={playMode === 'action_gym'}
+                showVisionRays={showVisionRays}
+                cameraPreset={cameraPreset}
+                telemetryRef={telemetryRef}
+                onToggleRays={() => {
+                  gameAudio.playCrispClick();
+                  setShowVisionRays((v) => !v);
+                }}
+                onSelectCamera={selectCameraPreset}
+                onZoomStep={stepCameraZoom}
+                onOrbitStep={stepCameraOrbit}
+                onResetCamera={resetCameraView}
+                onResetGym={() => {
+                  gameAudio.playCrispClick();
+                  startRun(1, 0, undefined, true, 'action_gym');
+                }}
+                onRefillGym={() => {
+                  gymRefillRequestRef.current += 1;
+                }}
+                onGrantBatonGym={() => {
+                  gymBatonRequestRef.current += 1;
+                }}
+                onTriggerFiestaGym={() => {
+                  gymFiestaRequestRef.current += 1;
+                }}
+                onTriggerWindGym={() => {
+                  gymWindRequestRef.current += 1;
+                }}
+                onTriggerKoGym={() => {
+                  gymKoRequestRef.current += 1;
+                }}
+                onTriggerHurtGym={() => {
+                  gymHurtRequestRef.current += 1;
+                }}
+                onTriggerDefeatPreviewGym={() => {
+                  gymDefeatPreviewRequestRef.current += 1;
+                }}
+                gymCrowdSize={gymCrowdSize}
+                onCycleGymCrowd={() => {
+                  gameAudio.playCrispClick();
+                  setGymCrowdSize((cur) => (cur < 12 ? 14 : cur < 24 ? 24 : 4));
+                  setGameKey((k) => k + 1);
+                }}
+                onClose={() => {
+                  gameAudio.playCrispClick();
+                  setShowTelemetryHud(false);
+                }}
+              />
+            </Suspense>
           )}
 
         {/* Safe-Zone Floor Radar (respects user Radar ON/OFF toggle) */}
@@ -5713,18 +5784,20 @@ export default function App() {
                   )}
 
                   <div className="relative">
-                    <NewspaperScoopPhoto
-                      cardId={selectedAlbumCard}
-                      lang={lang}
-                      large
-                      locked={
-                        !albumArtPreview &&
-                        !unlockedCards.includes(selectedAlbumCard)
-                      }
-                      foil={
-                        foilCards.includes(selectedAlbumCard) || albumArtPreview
-                      }
-                    />
+                    <Suspense fallback={null}>
+                      <NewspaperScoopPhoto
+                        cardId={selectedAlbumCard}
+                        lang={lang}
+                        large
+                        locked={
+                          !albumArtPreview &&
+                          !unlockedCards.includes(selectedAlbumCard)
+                        }
+                        foil={
+                          foilCards.includes(selectedAlbumCard) || albumArtPreview
+                        }
+                      />
+                    </Suspense>
                     <div className="absolute bottom-10 right-2 flex items-center gap-1.5">
                       {!unlockedCards.includes(selectedAlbumCard) && (
                         <button
@@ -6336,12 +6409,14 @@ export default function App() {
                           style={{fontFamily: THEME.headlineFont}}>
                           {iss.headline}
                         </div>
-                        <NewspaperScoopPhoto
-                          cardId={iss.cardId}
-                          lang={lang}
-                          foil={iss.foil}
-                          customStamp={iss.customStamp}
-                        />
+                        <Suspense fallback={null}>
+                          <NewspaperScoopPhoto
+                            cardId={iss.cardId}
+                            lang={lang}
+                            foil={iss.foil}
+                            customStamp={iss.customStamp}
+                          />
+                        </Suspense>
                         <button
                           type="button"
                           onClick={() => {
@@ -7095,12 +7170,14 @@ export default function App() {
                 ? getScoopCardMeta(selectedAlbumCard).titleEn
                 : getScoopCardMeta(selectedAlbumCard).titleJa}
             </h2>
-            <NewspaperScoopPhoto
-              cardId={selectedAlbumCard}
-              lang={lang}
-              large
-              foil={foilCards.includes(selectedAlbumCard)}
-            />
+            <Suspense fallback={null}>
+              <NewspaperScoopPhoto
+                cardId={selectedAlbumCard}
+                lang={lang}
+                large
+                foil={foilCards.includes(selectedAlbumCard)}
+              />
+            </Suspense>
             <p className="text-xs sm:text-sm text-stone-800 text-center font-bold">
               {lang === 'en'
                 ? getScoopCardMeta(selectedAlbumCard).captionEn
@@ -7193,14 +7270,16 @@ export default function App() {
             </div>
             <div className="w-full flex items-center justify-between gap-2 text-[10px] font-black opacity-90">
               <span className="truncate">🗞️ {t.paperCirculation(paperCopies)}</span>
-              <PaperStyleSwatches
-                paperStyle={paperStyle}
-                lang={lang}
-                onChange={(ps) => {
-                  setPaperStyle(ps);
-                  savePaperStyle(ps);
-                }}
-              />
+              <Suspense fallback={null}>
+                <PaperStyleSwatches
+                  paperStyle={paperStyle}
+                  lang={lang}
+                  onChange={(ps) => {
+                    setPaperStyle(ps);
+                    savePaperStyle(ps);
+                  }}
+                />
+              </Suspense>
             </div>
             <h2
               className="text-lg sm:text-xl [@media(max-height:450px)]:text-base font-black text-center leading-tight"
@@ -7222,12 +7301,14 @@ export default function App() {
               }}
             />
             {stagePhotos.length === 0 && (
-              <NewspaperScoopPhoto
-                cardId={displayedPaperCard}
-                lang={lang}
-                foil={foilCards.includes(displayedPaperCard)}
-                customStamp={displayedPaperStamp}
-              />
+              <Suspense fallback={null}>
+                <NewspaperScoopPhoto
+                  cardId={displayedPaperCard}
+                  lang={lang}
+                  foil={foilCards.includes(displayedPaperCard)}
+                  customStamp={displayedPaperStamp}
+                />
+              </Suspense>
             )}
             <div className="w-full flex items-center justify-around bg-stone-900 text-amber-300 rounded-lg py-1.5 px-2 text-xs font-black">
               <span>{gameState.score}pt</span>
@@ -7271,49 +7352,51 @@ export default function App() {
                   : '🛠️ 朝刊編集・PNG保存・4コマ・読者反響をひらく ▼'}
             </button>
             {showPaperExtras && (
-              <NewspaperExtrasPanel
-                lang={lang}
-                isVictory={false}
-                isDarkPaper={isDarkPaper}
-                paperSubBoxCls={paperSubBoxCls}
-                paperMutedTextCls={paperMutedTextCls}
-                displayedPaperCard={displayedPaperCard}
-                displayedPaperStamp={displayedPaperStamp}
-                customPhotoIdx={customPhotoIdx}
-                customPhotoPoolLen={customPhotoPool.length}
-                digestPlaying={digestPlaying}
-                gachaHeadline={gachaHeadline}
-                fallbackHeadline={t.extraTitle}
-                foil={foilCards.includes(displayedPaperCard)}
-                penName={penName}
-                paperName={paperName}
-                paperStyle={paperStyle}
-                relationLinks={relationLinks}
-                mvpSummary={mvpSummary}
-                timelineEvents={timelineEvents}
-                readerMails={readerMails}
-                topScoops={topScoops}
-                onSwapPhoto={() => {
-                  gameAudio.playCrispClick();
-                  setDigestPlaying(false);
-                  setCustomPhotoIdx((i) => i + 1);
-                }}
-                onToggleDigest={() => {
-                  gameAudio.playCrispClick();
-                  setDigestPlaying((p) => !p);
-                }}
-                onCycleStamp={() => {
-                  gameAudio.playCrispClick();
-                  setCustomStampIdx((i) => i + 1);
-                }}
-                onHeadlineChange={setGachaHeadline}
-                onOpenComic={() => {
-                  gameAudio.playLevelUpStinger();
-                  unlockCard('comic_4panel_extra', true);
-                  setIsComicOpen(true);
-                }}
-                onCopySummary={copyRunSummaryText}
-              />
+              <Suspense fallback={null}>
+                <NewspaperExtrasPanel
+                  lang={lang}
+                  isVictory={false}
+                  isDarkPaper={isDarkPaper}
+                  paperSubBoxCls={paperSubBoxCls}
+                  paperMutedTextCls={paperMutedTextCls}
+                  displayedPaperCard={displayedPaperCard}
+                  displayedPaperStamp={displayedPaperStamp}
+                  customPhotoIdx={customPhotoIdx}
+                  customPhotoPoolLen={customPhotoPool.length}
+                  digestPlaying={digestPlaying}
+                  gachaHeadline={gachaHeadline}
+                  fallbackHeadline={t.extraTitle}
+                  foil={foilCards.includes(displayedPaperCard)}
+                  penName={penName}
+                  paperName={paperName}
+                  paperStyle={paperStyle}
+                  relationLinks={relationLinks}
+                  mvpSummary={mvpSummary}
+                  timelineEvents={timelineEvents}
+                  readerMails={readerMails}
+                  topScoops={topScoops}
+                  onSwapPhoto={() => {
+                    gameAudio.playCrispClick();
+                    setDigestPlaying(false);
+                    setCustomPhotoIdx((i) => i + 1);
+                  }}
+                  onToggleDigest={() => {
+                    gameAudio.playCrispClick();
+                    setDigestPlaying((p) => !p);
+                  }}
+                  onCycleStamp={() => {
+                    gameAudio.playCrispClick();
+                    setCustomStampIdx((i) => i + 1);
+                  }}
+                  onHeadlineChange={setGachaHeadline}
+                  onOpenComic={() => {
+                    gameAudio.playLevelUpStinger();
+                    unlockCard('comic_4panel_extra', true);
+                    setIsComicOpen(true);
+                  }}
+                  onCopySummary={copyRunSummaryText}
+                />
+              </Suspense>
             )}
           </div>
         </MenuOverlay>
@@ -7336,14 +7419,16 @@ export default function App() {
             </div>
             <div className="w-full flex items-center justify-between gap-2 text-[10px] font-black opacity-90">
               <span className="truncate">🗞️ {t.paperCirculation(paperCopies)}</span>
-              <PaperStyleSwatches
-                paperStyle={paperStyle}
-                lang={lang}
-                onChange={(ps) => {
-                  setPaperStyle(ps);
-                  savePaperStyle(ps);
-                }}
-              />
+              <Suspense fallback={null}>
+                <PaperStyleSwatches
+                  paperStyle={paperStyle}
+                  lang={lang}
+                  onChange={(ps) => {
+                    setPaperStyle(ps);
+                    savePaperStyle(ps);
+                  }}
+                />
+              </Suspense>
             </div>
             <h1
               className="text-lg sm:text-xl [@media(max-height:450px)]:text-base font-black text-center leading-snug"
@@ -7377,12 +7462,14 @@ export default function App() {
               }}
             />
             {stagePhotos.length === 0 && capturedPhotos.length === 0 && (
-              <NewspaperScoopPhoto
-                cardId={displayedPaperCard}
-                lang={lang}
-                foil={foilCards.includes(displayedPaperCard)}
-                customStamp={displayedPaperStamp}
-              />
+              <Suspense fallback={null}>
+                <NewspaperScoopPhoto
+                  cardId={displayedPaperCard}
+                  lang={lang}
+                  foil={foilCards.includes(displayedPaperCard)}
+                  customStamp={displayedPaperStamp}
+                />
+              </Suspense>
             )}
             <p className={`text-[11px] sm:text-xs text-center font-medium [@media(max-height:450px)]:hidden ${paperMutedTextCls}`}>
               {headlineData.sub}
@@ -7441,66 +7528,68 @@ export default function App() {
             </button>
 
             {showPaperExtras && (
-              <NewspaperExtrasPanel
-                lang={lang}
-                isVictory
-                isDarkPaper={isDarkPaper}
-                paperSubBoxCls={paperSubBoxCls}
-                paperMutedTextCls={paperMutedTextCls}
-                displayedPaperCard={displayedPaperCard}
-                displayedPaperStamp={displayedPaperStamp}
-                customPhotoIdx={customPhotoIdx}
-                customPhotoPoolLen={customPhotoPool.length}
-                digestPlaying={digestPlaying}
-                gachaHeadline={gachaHeadline}
-                fallbackHeadline={headlineData.title}
-                foil={foilCards.includes(displayedPaperCard)}
-                penName={penName}
-                paperName={paperName}
-                paperStyle={paperStyle}
-                relationLinks={relationLinks}
-                mvpSummary={mvpSummary}
-                timelineEvents={timelineEvents}
-                readerMails={readerMails}
-                topScoops={topScoops}
-                onSwapPhoto={() => {
-                  gameAudio.playCrispClick();
-                  setDigestPlaying(false);
-                  setCustomPhotoIdx((i) => i + 1);
-                }}
-                onToggleDigest={() => {
-                  gameAudio.playCrispClick();
-                  setDigestPlaying((p) => !p);
-                }}
-                onCycleStamp={() => {
-                  gameAudio.playCrispClick();
-                  setCustomStampIdx((i) => i + 1);
-                }}
-                onHeadlineChange={setGachaHeadline}
-                onOpenComic={() => {
-                  gameAudio.playLevelUpStinger();
-                  unlockCard('comic_4panel_extra', true);
-                  setIsComicOpen(true);
-                }}
-                onOpenParade={() => {
-                  gameAudio.playVictoryFanfare();
-                  unlockCard('grand_cast_parade', true);
-                  setIsCastParadeOpen(true);
-                }}
-                onOpenCredits={() => {
-                  gameAudio.playVictoryFanfare();
-                  unlockCard('midnight_credits_roll', true);
-                  setIsCreditsOpen(true);
-                }}
-                onOpenTheater={() => {
-                  gameAudio.playVictoryFanfare();
-                  unlockCard('grand_press_archive_60', true);
-                  setTheaterIdx(0);
-                  setTheaterAuto(true);
-                  setIsTheaterOpen(true);
-                }}
-                onCopySummary={copyRunSummaryText}
-              />
+              <Suspense fallback={null}>
+                <NewspaperExtrasPanel
+                  lang={lang}
+                  isVictory
+                  isDarkPaper={isDarkPaper}
+                  paperSubBoxCls={paperSubBoxCls}
+                  paperMutedTextCls={paperMutedTextCls}
+                  displayedPaperCard={displayedPaperCard}
+                  displayedPaperStamp={displayedPaperStamp}
+                  customPhotoIdx={customPhotoIdx}
+                  customPhotoPoolLen={customPhotoPool.length}
+                  digestPlaying={digestPlaying}
+                  gachaHeadline={gachaHeadline}
+                  fallbackHeadline={headlineData.title}
+                  foil={foilCards.includes(displayedPaperCard)}
+                  penName={penName}
+                  paperName={paperName}
+                  paperStyle={paperStyle}
+                  relationLinks={relationLinks}
+                  mvpSummary={mvpSummary}
+                  timelineEvents={timelineEvents}
+                  readerMails={readerMails}
+                  topScoops={topScoops}
+                  onSwapPhoto={() => {
+                    gameAudio.playCrispClick();
+                    setDigestPlaying(false);
+                    setCustomPhotoIdx((i) => i + 1);
+                  }}
+                  onToggleDigest={() => {
+                    gameAudio.playCrispClick();
+                    setDigestPlaying((p) => !p);
+                  }}
+                  onCycleStamp={() => {
+                    gameAudio.playCrispClick();
+                    setCustomStampIdx((i) => i + 1);
+                  }}
+                  onHeadlineChange={setGachaHeadline}
+                  onOpenComic={() => {
+                    gameAudio.playLevelUpStinger();
+                    unlockCard('comic_4panel_extra', true);
+                    setIsComicOpen(true);
+                  }}
+                  onOpenParade={() => {
+                    gameAudio.playVictoryFanfare();
+                    unlockCard('grand_cast_parade', true);
+                    setIsCastParadeOpen(true);
+                  }}
+                  onOpenCredits={() => {
+                    gameAudio.playVictoryFanfare();
+                    unlockCard('midnight_credits_roll', true);
+                    setIsCreditsOpen(true);
+                  }}
+                  onOpenTheater={() => {
+                    gameAudio.playVictoryFanfare();
+                    unlockCard('grand_press_archive_60', true);
+                    setTheaterIdx(0);
+                    setTheaterAuto(true);
+                    setIsTheaterOpen(true);
+                  }}
+                  onCopySummary={copyRunSummaryText}
+                />
+              </Suspense>
             )}
           </div>
         </MenuOverlay>
@@ -7555,272 +7644,274 @@ export default function App() {
         </MenuOverlay>
       )}
 
-      {isSponsorModalOpen && (
-        <SponsorBreakModal
-          lang={lang}
-          countdown={sponsorCountdown}
-          claimsToday={sponsorClaimsToday}
-          onClaim={claimSponsorReward}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsSponsorModalOpen(false);
-          }}
-        />
-      )}
+      <Suspense fallback={null}>
+        {isSponsorModalOpen && (
+          <SponsorBreakModal
+            lang={lang}
+            countdown={sponsorCountdown}
+            claimsToday={sponsorClaimsToday}
+            onClaim={claimSponsorReward}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsSponsorModalOpen(false);
+            }}
+          />
+        )}
 
-      {isDailyOpen && (
-        <DailyStampModal
-          lang={lang}
-          dailyLogin={dailyLogin}
-          canClaimDaily={canClaimDaily}
-          todaysMissions={todaysMissions}
-          dailyMissions={dailyMissions}
-          isWeekend={isWeekend}
-          onClaimDaily={claimDailyStamp}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsDailyOpen(false);
-          }}
-        />
-      )}
+        {isDailyOpen && (
+          <DailyStampModal
+            lang={lang}
+            dailyLogin={dailyLogin}
+            canClaimDaily={canClaimDaily}
+            todaysMissions={todaysMissions}
+            dailyMissions={dailyMissions}
+            isWeekend={isWeekend}
+            onClaimDaily={claimDailyStamp}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsDailyOpen(false);
+            }}
+          />
+        )}
 
-      {isCheatSheetOpen && (
-        <CheatSheetModal
-          lang={lang}
-          usingTouch={showTouchControls}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsCheatSheetOpen(false);
-          }}
-        />
-      )}
+        {isCheatSheetOpen && (
+          <CheatSheetModal
+            lang={lang}
+            usingTouch={showTouchControls}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsCheatSheetOpen(false);
+            }}
+          />
+        )}
 
-      {isRoadmapOpen && (
-        <RoadmapModal
-          lang={lang}
-          completionPct={completionPct}
-          finaleGiftClaimed={finaleGiftClaimed}
-          penName={penName}
-          paperName={paperName}
-          nightsClearedCount={nightsClearedCount}
-          albumCount={albumCount}
-          albumTotal={albumTotal}
-          achievementsCount={achievements.length}
-          unlockedEndingsCount={unlockedEndings.length}
-          careerStats={careerStats}
-          onClaimGift={claimFinaleGift}
-          onOpenPassport={() => {
-            gameAudio.playCrispClick();
-            setIsRoadmapOpen(false);
-            setIsPassportOpen(true);
-          }}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsRoadmapOpen(false);
-          }}
-        />
-      )}
+        {isRoadmapOpen && (
+          <RoadmapModal
+            lang={lang}
+            completionPct={completionPct}
+            finaleGiftClaimed={finaleGiftClaimed}
+            penName={penName}
+            paperName={paperName}
+            nightsClearedCount={nightsClearedCount}
+            albumCount={albumCount}
+            albumTotal={albumTotal}
+            achievementsCount={achievements.length}
+            unlockedEndingsCount={unlockedEndings.length}
+            careerStats={careerStats}
+            onClaimGift={claimFinaleGift}
+            onOpenPassport={() => {
+              gameAudio.playCrispClick();
+              setIsRoadmapOpen(false);
+              setIsPassportOpen(true);
+            }}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsRoadmapOpen(false);
+            }}
+          />
+        )}
 
-      {isPassportOpen && (
-        <PassportModal
-          lang={lang}
-          completionPct={completionPct}
-          stageRecords={stageRecords}
-          graffitiFound={graffitiFound}
-          penName={penName}
-          paperName={paperName}
-          nightsClearedCount={nightsClearedCount}
-          albumCount={albumCount}
-          albumTotal={albumTotal}
-          achievementsCount={achievements.length}
-          unlockedEndingsCount={unlockedEndings.length}
-          careerStats={careerStats}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsPassportOpen(false);
-          }}
-        />
-      )}
+        {isPassportOpen && (
+          <PassportModal
+            lang={lang}
+            completionPct={completionPct}
+            stageRecords={stageRecords}
+            graffitiFound={graffitiFound}
+            penName={penName}
+            paperName={paperName}
+            nightsClearedCount={nightsClearedCount}
+            albumCount={albumCount}
+            albumTotal={albumTotal}
+            achievementsCount={achievements.length}
+            unlockedEndingsCount={unlockedEndings.length}
+            careerStats={careerStats}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsPassportOpen(false);
+            }}
+          />
+        )}
 
-      {isCastParadeOpen && (
-        <CastParadeModal
-          lang={lang}
-          affinityMap={affinityMap}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsCastParadeOpen(false);
-          }}
-        />
-      )}
+        {isCastParadeOpen && (
+          <CastParadeModal
+            lang={lang}
+            affinityMap={affinityMap}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsCastParadeOpen(false);
+            }}
+          />
+        )}
 
-      {isCreditsOpen && (
-        <CreditsRollModal
-          lang={lang}
-          paperName={paperName}
-          penName={penName}
-          careerStats={careerStats}
-          albumCount={albumCount}
-          albumTotal={albumTotal}
-          achievements={achievements}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsCreditsOpen(false);
-          }}
-        />
-      )}
+        {isCreditsOpen && (
+          <CreditsRollModal
+            lang={lang}
+            paperName={paperName}
+            penName={penName}
+            careerStats={careerStats}
+            albumCount={albumCount}
+            albumTotal={albumTotal}
+            achievements={achievements}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsCreditsOpen(false);
+            }}
+          />
+        )}
 
-      {isComicOpen && (
-        <Comic4PanelModal
-          lang={lang}
-          paperName={paperName}
-          penName={penName}
-          panels={comicPanels}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsComicOpen(false);
-          }}
-        />
-      )}
+        {isComicOpen && (
+          <Comic4PanelModal
+            lang={lang}
+            paperName={paperName}
+            penName={penName}
+            panels={comicPanels}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsComicOpen(false);
+            }}
+          />
+        )}
 
-      {isTheaterOpen && (
-        <ArchiveTheaterModal
-          lang={lang}
-          tabloidShelf={tabloidShelf}
-          unlockedCards={unlockedCards}
-          foilCards={foilCards}
-          theaterIdx={theaterIdx}
-          theaterAuto={theaterAuto}
-          onPrev={(len) => {
-            gameAudio.playCrispClick();
-            setTheaterIdx((i) => (i - 1 + len) % len);
-          }}
-          onToggleAuto={() => {
-            gameAudio.playCrispClick();
-            setTheaterAuto((a) => !a);
-          }}
-          onNext={(len) => {
-            gameAudio.playCrispClick();
-            setTheaterIdx((i) => (i + 1) % len);
-          }}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsTheaterOpen(false);
-          }}
-        />
-      )}
+        {isTheaterOpen && (
+          <ArchiveTheaterModal
+            lang={lang}
+            tabloidShelf={tabloidShelf}
+            unlockedCards={unlockedCards}
+            foilCards={foilCards}
+            theaterIdx={theaterIdx}
+            theaterAuto={theaterAuto}
+            onPrev={(len) => {
+              gameAudio.playCrispClick();
+              setTheaterIdx((i) => (i - 1 + len) % len);
+            }}
+            onToggleAuto={() => {
+              gameAudio.playCrispClick();
+              setTheaterAuto((a) => !a);
+            }}
+            onNext={(len) => {
+              gameAudio.playCrispClick();
+              setTheaterIdx((i) => (i + 1) % len);
+            }}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsTheaterOpen(false);
+            }}
+          />
+        )}
 
-      {isSoundTestOpen && (
-        <SoundTestModal
-          lang={lang}
-          title={t.soundTestTitle}
-          bgmLabelText={bgmLabelText}
-          volBgmLabel={t.volBgm}
-          volSfxLabel={t.volSfx}
-          volAmbientLabel={t.volAmbient}
-          optStereoPan={t.optStereoPan}
-          optAutoDuck={t.optAutoDuck}
-          hapticsLevelLabel={t.hapticsLevelLabel}
-          closeLabel={t.closeBtn}
-          bgmVolume={bgmVolume}
-          sfxVolume={sfxVolume}
-          ambientVolume={ambientVolume}
-          ambientMode={ambientMode}
-          stereoPanOn={stereoPanOn}
-          autoDuckOn={autoDuckOn}
-          hapticsStrength={hapticsStrength}
-          testBgmRate={testBgmRate}
-          onBgmVolumeChange={setBgmVolume}
-          onSfxVolumeChange={setSfxVolume}
-          onAmbientVolumeChange={setAmbientVolume}
-          onAmbientModeChange={setAmbientMode}
-          onToggleStereo={() => {
-            gameAudio.playCrispClick();
-            setStereoPanOn((v) => !v);
-          }}
-          onToggleAutoDuck={() => {
-            gameAudio.playCrispClick();
-            setAutoDuckOn((v) => !v);
-          }}
-          onCycleHaptics={() => {
-            const next =
-              hapticsStrength === 'strong'
-                ? 'soft'
-                : hapticsStrength === 'soft'
-                  ? 'off'
-                  : 'strong';
-            setHapticsStrength(next);
-            setHapticsOn(next !== 'off');
-            saveHapticsEnabled(next !== 'off');
-            if (next !== 'off') triggerHaptic(true, next === 'strong' ? 35 : 15);
-          }}
-          onCycleRate={() => {
-            gameAudio.playCrispClick();
-            setTestBgmRate((r) => (r === 1.0 ? 1.15 : r > 1.0 ? 0.85 : 1.0));
-          }}
-          onCycleBgmTrack={cycleBgmTrack}
-          onHapticPulse={(ms) => handleHapticPulse(ms)}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsSoundTestOpen(false);
-          }}
-        />
-      )}
+        {isSoundTestOpen && (
+          <SoundTestModal
+            lang={lang}
+            title={t.soundTestTitle}
+            bgmLabelText={bgmLabelText}
+            volBgmLabel={t.volBgm}
+            volSfxLabel={t.volSfx}
+            volAmbientLabel={t.volAmbient}
+            optStereoPan={t.optStereoPan}
+            optAutoDuck={t.optAutoDuck}
+            hapticsLevelLabel={t.hapticsLevelLabel}
+            closeLabel={t.closeBtn}
+            bgmVolume={bgmVolume}
+            sfxVolume={sfxVolume}
+            ambientVolume={ambientVolume}
+            ambientMode={ambientMode}
+            stereoPanOn={stereoPanOn}
+            autoDuckOn={autoDuckOn}
+            hapticsStrength={hapticsStrength}
+            testBgmRate={testBgmRate}
+            onBgmVolumeChange={setBgmVolume}
+            onSfxVolumeChange={setSfxVolume}
+            onAmbientVolumeChange={setAmbientVolume}
+            onAmbientModeChange={setAmbientMode}
+            onToggleStereo={() => {
+              gameAudio.playCrispClick();
+              setStereoPanOn((v) => !v);
+            }}
+            onToggleAutoDuck={() => {
+              gameAudio.playCrispClick();
+              setAutoDuckOn((v) => !v);
+            }}
+            onCycleHaptics={() => {
+              const next =
+                hapticsStrength === 'strong'
+                  ? 'soft'
+                  : hapticsStrength === 'soft'
+                    ? 'off'
+                    : 'strong';
+              setHapticsStrength(next);
+              setHapticsOn(next !== 'off');
+              saveHapticsEnabled(next !== 'off');
+              if (next !== 'off') triggerHaptic(true, next === 'strong' ? 35 : 15);
+            }}
+            onCycleRate={() => {
+              gameAudio.playCrispClick();
+              setTestBgmRate((r) => (r === 1.0 ? 1.15 : r > 1.0 ? 0.85 : 1.0));
+            }}
+            onCycleBgmTrack={cycleBgmTrack}
+            onHapticPulse={(ms) => handleHapticPulse(ms)}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsSoundTestOpen(false);
+            }}
+          />
+        )}
 
-      {isMapOpen && gameState.status === 'PLAYING' && mapSnapshotRef.current && (
-        <DungeonMapOverlay
-          snapshot={mapSnapshotRef.current}
-          lang={lang}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsMapOpen(false);
-          }}
-        />
-      )}
+        {isMapOpen && gameState.status === 'PLAYING' && mapSnapshotRef.current && (
+          <DungeonMapOverlay
+            snapshot={mapSnapshotRef.current}
+            lang={lang}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsMapOpen(false);
+            }}
+          />
+        )}
 
-      {isPhotoGalleryOpen && (
-        <CapturedPhotoGalleryModal
-          photos={capturedPhotos}
-          lang={lang}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsPhotoGalleryOpen(false);
-          }}
-        />
-      )}
+        {isPhotoGalleryOpen && (
+          <CapturedPhotoGalleryModal
+            photos={capturedPhotos}
+            lang={lang}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsPhotoGalleryOpen(false);
+            }}
+          />
+        )}
 
-      {isGadgetPaletteOpen && gameState.status === 'PLAYING' && (
-        <GadgetPaletteModal
-          lang={lang}
-          stats={stats}
-          gadgetTotalCount={gadgetTotalCount}
-          activeGadget={activeGadget}
-          closeLabel={t.closeBtn}
-          onSelect={(gid) => {
-            gameAudio.playConfirmSelect();
-            setActiveGadget(gid);
-            activeGadgetRef.current = gid;
-            setIsGadgetPaletteOpen(false);
-          }}
-          onClose={() => {
-            gameAudio.playCrispClick();
-            setIsGadgetPaletteOpen(false);
-          }}
-        />
-      )}
+        {isGadgetPaletteOpen && gameState.status === 'PLAYING' && (
+          <GadgetPaletteModal
+            lang={lang}
+            stats={stats}
+            gadgetTotalCount={gadgetTotalCount}
+            activeGadget={activeGadget}
+            closeLabel={t.closeBtn}
+            onSelect={(gid) => {
+              gameAudio.playConfirmSelect();
+              setActiveGadget(gid);
+              activeGadgetRef.current = gid;
+              setIsGadgetPaletteOpen(false);
+            }}
+            onClose={() => {
+              gameAudio.playCrispClick();
+              setIsGadgetPaletteOpen(false);
+            }}
+          />
+        )}
 
-      {/* 3D PHOTO STUDIO MODAL */}
-      {isStudioOpen && (
-        <PhotoStudioModal
-          lang={lang}
-          initialOutfit={selectedOutfit}
-          initialPalette={selectedPalette}
-          unlockedPalettes={unlockedPalettes}
-          initialLoadout={accessoryLoadout}
-          unlockedAccessories={unlockedAccessories}
-          unlockedCount={albumCount}
-          onClose={() => setIsStudioOpen(false)}
-        />
-      )}
+        {/* 3D PHOTO STUDIO MODAL */}
+        {isStudioOpen && (
+          <PhotoStudioModal
+            lang={lang}
+            initialOutfit={selectedOutfit}
+            initialPalette={selectedPalette}
+            unlockedPalettes={unlockedPalettes}
+            initialLoadout={accessoryLoadout}
+            unlockedAccessories={unlockedAccessories}
+            unlockedCount={albumCount}
+            onClose={() => setIsStudioOpen(false)}
+          />
+        )}
+      </Suspense>
 
       {/* GAME OVER OVERLAY (3 Themed Endings: 🚓 Arrest / 😇 Angel Ascension / 😱 Despair + Tonight's Photos!) */}
       {gameState.status === 'GAME_OVER' && (() => {

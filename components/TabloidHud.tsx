@@ -25,7 +25,7 @@ import type {
 import {TABLOID_TOKENS} from '../ui/tabloidTheme';
 import {formatTime} from '../utils';
 
-export function TabloidTopHudBar({
+export const TabloidTopHudBar = React.memo(function TabloidTopHudBar({
   lang,
   playMode,
   level,
@@ -340,12 +340,12 @@ export function TabloidTopHudBar({
       </div>
     </header>
   );
-}
+});
 
 /**
  * Corner Newsprint "EXTRA / 号外" Breaking Scoop Stamp (top-left corner — ZERO center sightline blockage!)
  */
-export function TabloidBreakingStamp({
+export const TabloidBreakingStamp = React.memo(function TabloidBreakingStamp({
   lang,
   headline,
   happening,
@@ -405,13 +405,13 @@ export function TabloidBreakingStamp({
       </div>
     </div>
   );
-}
+});
 
 /**
  * Zero-Modal Contextual Micro-Onboarding Strip for Night 1 (guides player from stealth -> first scoop -> postbox
  * in < 30 seconds without ever popping an interrupting tutorial wall!).
  */
-export function FirstNightMicroGuide({
+export const FirstNightMicroGuide = React.memo(function FirstNightMicroGuide({
   lang,
   stageScoop,
   mailboxUnlocked,
@@ -458,13 +458,13 @@ export function FirstNightMicroGuide({
       </div>
     </div>
   );
-}
+});
 
 /**
  * Slim Translucent Desktop Tactical Action Dock (bottom-left corner — zero center clutter,
  * keeps Flash / Dodge / Knock-Whistle / Camera / Shoulder-Swap 1-click reachable on desktop!).
  */
-export function DesktopTacticalDock({
+export const DesktopTacticalDock = React.memo(function DesktopTacticalDock({
   lang,
   stats,
   cameraPreset,
@@ -558,7 +558,7 @@ export function DesktopTacticalDock({
       )}
     </div>
   );
-}
+});
 
 /**
  * Minimalist Tabloid Shutter Scoop Stamp (non-blocking corner celebration when scoring a scoop card!)
@@ -570,7 +570,7 @@ export function DesktopTacticalDock({
  *   - lives <= 1  (Critical / 瀕死・視野狭窄): Deep pulsing crimson-obsidian tunnel-vision closing in
  *     from all 4 edges + dramatic edge desaturation + heartbeat warning strip!
  */
-export function DamageVisionOverlay({
+export const DamageVisionOverlay = React.memo(function DamageVisionOverlay({
   lives,
   playMode,
   lang,
@@ -628,9 +628,9 @@ export function DamageVisionOverlay({
       </div>
     </div>
   );
-}
+});
 
-export function TabloidScoopPopup({
+export const TabloidScoopPopup = React.memo(function TabloidScoopPopup({
   shutterFlash,
   softFlashMode,
   shutterTag,
@@ -684,4 +684,4 @@ export function TabloidScoopPopup({
       </div>
     </div>
   );
-}
+});

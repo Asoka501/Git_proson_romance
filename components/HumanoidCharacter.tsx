@@ -17,7 +17,7 @@
  */
 import {useFrame} from '@react-three/fiber';
 import type {MutableRefObject} from 'react';
-import {forwardRef, useEffect, useMemo, useRef} from 'react';
+import React, {forwardRef, useEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import {
   getCharacterGeometryBank,
@@ -253,6 +253,8 @@ export interface HumanoidCharacterProps {
   locomotionRef?: MutableRefObject<PlayerLocomotionRig>;
   /** Optional 3D world-space target for live eye-gaze tracking (e.g., player face for NPCs; defaults to camera). */
   gazeTargetRef?: MutableRefObject<THREE.Vector3>;
+  /** When true, freezes 60Hz animation/cloth/gaze updates after posing the initial frame. */
+  isPaused?: boolean;
 }
 
 const DEFAULT_HAIR_BY_STYLE: Record<CharacterStyle, string> = {
@@ -288,10 +290,8 @@ const DEFAULT_HAIRSTYLE_BY_STYLE: Record<CharacterStyle, HairStyleId> = {
   suit: 'slick_back',
 };
 
-export const HumanoidCharacter = forwardRef<
-  THREE.Group,
-  HumanoidCharacterProps
->(function HumanoidCharacter(
+export const HumanoidCharacter = React.memo(
+  forwardRef<THREE.Group, HumanoidCharacterProps>(function HumanoidCharacter(
   {
     position = DEFAULT_POSITION,
     rotation = DEFAULT_ROTATION,
@@ -328,6 +328,7 @@ export const HumanoidCharacter = forwardRef<
     castShadow = true,
     locomotionRef,
     gazeTargetRef,
+    isPaused = false,
   }: HumanoidCharacterProps,
   ref,
 ) {
@@ -783,6 +784,132 @@ export const HumanoidCharacter = forwardRef<
     [isFeminine],
   );
 
+  // Shared per-character physical materials (replaces 35-45 duplicated JSX material instances per NPC!)
+  const sharedMats = useMemo(() => {
+    const hairCrown = new THREE.MeshPhysicalMaterial({
+      map: hairTex ?? null,
+      color: hairTex ? '#ffffff' : resolvedHair,
+      roughness: 0.4,
+      metalness: 0.04,
+      clearcoat: isFeminine ? 0.36 : 0.12,
+      clearcoatRoughness: 0.28,
+      side: THREE.DoubleSide,
+    });
+    hairCrown.onBeforeCompile = hairCrownSilkCompile;
+    hairCrown.customProgramCacheKey = CACHE_KEY_HAIR_SILK;
+
+    const hairSilk = new THREE.MeshPhysicalMaterial({
+      map: hairTex ?? null,
+      color: hairTex ? '#ffffff' : resolvedHair,
+      roughness: 0.4,
+      clearcoat: isFeminine ? 0.34 : 0.12,
+      clearcoatRoughness: 0.28,
+      side: THREE.DoubleSide,
+    });
+    hairSilk.onBeforeCompile = hairSilkShaderCompile;
+    hairSilk.customProgramCacheKey = CACHE_KEY_HAIR_SILK;
+
+    const skirtPanel = new THREE.MeshPhysicalMaterial({
+      map: skirtTex ?? null,
+      color: skirtTex ? '#ffffff' : colors.skirtCol,
+      normalMap: skirtNormalMap ?? null,
+      normalScale: SKIRT_NORMAL_SCALE,
+      roughnessMap: roughMap ?? null,
+      roughness: isRareCosplay ? 0.62 : 0.8,
+      metalness: 0.02,
+      sheen: isRareCosplay ? 0.72 : 0.52,
+      sheenRoughness: 0.6,
+      sheenColor: new THREE.Color(isRareCosplay ? '#fef08a' : colors.lightTrim),
+      side: THREE.DoubleSide,
+    });
+    skirtPanel.onBeforeCompile = skirtShaderCompile;
+    skirtPanel.customProgramCacheKey = CACHE_KEY_CLOTH_FLOW;
+
+    const coatOuter = new THREE.MeshPhysicalMaterial({
+      color: colors.coatOuterCol,
+      normalMap: skirtNormalMap ?? null,
+      normalScale: SKIRT_NORMAL_SCALE,
+      roughnessMap: roughMap ?? null,
+      roughness: 0.82,
+      metalness: 0.02,
+      sheen: 0.42,
+      sheenRoughness: 0.72,
+      sheenColor: new THREE.Color(colors.lightTrim),
+      side: THREE.DoubleSide,
+    });
+    coatOuter.onBeforeCompile = coatShaderCompile;
+    coatOuter.customProgramCacheKey = CACHE_KEY_CLOTH_FLOW;
+
+    const coatInner = new THREE.MeshPhysicalMaterial({
+      color: colors.coatInnerCol,
+      roughness: 0.62,
+      sheen: 0.6,
+      sheenRoughness: 0.55,
+      side: THREE.BackSide,
+    });
+    coatInner.onBeforeCompile = coatShaderCompile;
+    coatInner.customProgramCacheKey = CACHE_KEY_CLOTH_FLOW;
+
+    const bowCol = isRareCosplay ? '#facc15' : colors.neckRibbonCol;
+    const waistBow = new THREE.MeshPhysicalMaterial({
+      color: bowCol,
+      roughness: 0.42,
+      sheen: 0.82,
+      sheenColor: new THREE.Color('#ffffff'),
+      side: THREE.DoubleSide,
+    });
+
+    const waistBowTail = new THREE.MeshPhysicalMaterial({
+      color: bowCol,
+      roughness: 0.48,
+      sheen: 0.78,
+      sheenColor: new THREE.Color('#ffffff'),
+      side: THREE.DoubleSide,
+    });
+    waistBowTail.onBeforeCompile = ribbonShaderCompile;
+    waistBowTail.customProgramCacheKey = CACHE_KEY_CLOTH_FLOW;
+
+    return {
+      hairCrown,
+      hairSilk,
+      skirtPanel,
+      coatOuter,
+      coatInner,
+      waistBow,
+      waistBowTail,
+    };
+  }, [
+    coatShaderCompile,
+    colors.coatInnerCol,
+    colors.coatOuterCol,
+    colors.lightTrim,
+    colors.neckRibbonCol,
+    colors.skirtCol,
+    hairCrownSilkCompile,
+    hairSilkShaderCompile,
+    hairTex,
+    isFeminine,
+    isRareCosplay,
+    resolvedHair,
+    ribbonShaderCompile,
+    roughMap,
+    skirtNormalMap,
+    skirtShaderCompile,
+    skirtTex,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      sharedMats.hairCrown.dispose();
+      sharedMats.hairSilk.dispose();
+      sharedMats.skirtPanel.dispose();
+      sharedMats.coatOuter.dispose();
+      sharedMats.coatInner.dispose();
+      sharedMats.waistBow.dispose();
+      sharedMats.waistBowTail.dispose();
+    };
+  }, [sharedMats]);
+
   // === P0 UNIFIED SINGLE-PIECE 12-BONE SKINNED MESH BODY (Cycle 11: Porcelain Sakura SSS on Skin!) ===
   const skinnedBody = useMemo(() => {
     const geom = getUnifiedSkinnedBodyGeometry(resolvedBody);
@@ -824,73 +951,101 @@ export const HumanoidCharacter = forwardRef<
   }, [skinnedBody]);
 
   // Keep the 6 unified skinned body material slots in sync with outfit/damage/cosplay props!
+  // Only trigger needsUpdate when texture presence toggles (shader #define changes) to avoid shader stalls.
   useEffect(() => {
     const {mesh, mats} = skinnedBody;
     mesh.castShadow = castShadow;
 
     const mTorso = mats[MAT_TORSO];
-    mTorso.map = torsoTex ?? null;
-    mTorso.color.set(torsoTex ? '#ffffff' : clothesColor);
-    mTorso.normalMap = torsoNormalMap ?? null;
+    const nextTorsoMap = torsoTex ?? null;
+    const nextTorsoNorm = torsoNormalMap ?? null;
+    const nextRough = roughMap ?? null;
+    const torsoDefinesChanged =
+      Boolean(mTorso.map) !== Boolean(nextTorsoMap) ||
+      Boolean(mTorso.normalMap) !== Boolean(nextTorsoNorm) ||
+      Boolean(mTorso.roughnessMap) !== Boolean(nextRough);
+    mTorso.map = nextTorsoMap;
+    mTorso.color.set(nextTorsoMap ? '#ffffff' : clothesColor);
+    mTorso.normalMap = nextTorsoNorm;
     mTorso.normalScale.copy(TORSO_NORMAL_SCALE);
-    mTorso.roughnessMap = roughMap ?? null;
+    mTorso.roughnessMap = nextRough;
     mTorso.roughness = isRareCosplay ? 0.58 : 0.8;
-    mTorso.needsUpdate = true;
+    if (torsoDefinesChanged) mTorso.needsUpdate = true;
 
     const mPelvis = mats[MAT_PELVIS];
+    const nextPelvisBump = bank.clothBump ?? null;
+    const pelvisDefinesChanged =
+      Boolean(mPelvis.roughnessMap) !== Boolean(nextRough) ||
+      Boolean(mPelvis.bumpMap) !== Boolean(nextPelvisBump);
     mPelvis.color.set(hasSkirt ? colors.underShortsCol : pantsColor);
-    mPelvis.roughnessMap = roughMap ?? null;
-    mPelvis.bumpMap = bank.clothBump ?? null;
+    mPelvis.roughnessMap = nextRough;
+    mPelvis.bumpMap = nextPelvisBump;
     mPelvis.bumpScale = 0.011;
     mPelvis.roughness = 0.82;
-    mPelvis.needsUpdate = true;
+    if (pelvisDefinesChanged) mPelvis.needsUpdate = true;
 
     const isSkinArm = colors.sleeveCol === skinColor;
     const mSleeve = mats[MAT_SLEEVE];
+    const nextSleeveNorm = isSkinArm ? null : (limbNormalMap ?? null);
+    const nextSleeveRough = isSkinArm ? null : nextRough;
+    const sleeveDefinesChanged =
+      Boolean(mSleeve.normalMap) !== Boolean(nextSleeveNorm) ||
+      Boolean(mSleeve.roughnessMap) !== Boolean(nextSleeveRough);
     mSleeve.color.set(colors.sleeveCol);
     mSleeve.emissive.set(isSkinArm ? skinColor : '#000000');
     mSleeve.emissiveIntensity = isSkinArm ? 0.07 : 0;
-    mSleeve.normalMap = isSkinArm ? null : (limbNormalMap ?? null);
+    mSleeve.normalMap = nextSleeveNorm;
     mSleeve.normalScale.copy(LIMB_NORMAL_SCALE);
-    mSleeve.roughnessMap = isSkinArm ? null : (roughMap ?? null);
+    mSleeve.roughnessMap = nextSleeveRough;
     mSleeve.roughness = isSkinArm ? 0.64 : 0.82;
-    mSleeve.needsUpdate = true;
+    if (sleeveDefinesChanged) mSleeve.needsUpdate = true;
 
     const mThigh = mats[MAT_THIGH];
-    mThigh.map = stockingTex ?? null;
-    mThigh.color.set(stockingTex ? '#ffffff' : colors.legSkinOrTights);
+    const nextThighMap = stockingTex ?? null;
+    const nextThighNorm = hasSkirt ? null : (limbNormalMap ?? null);
+    const nextThighRough = hasSkirt ? null : nextRough;
+    const thighDefinesChanged =
+      Boolean(mThigh.map) !== Boolean(nextThighMap) ||
+      Boolean(mThigh.normalMap) !== Boolean(nextThighNorm) ||
+      Boolean(mThigh.roughnessMap) !== Boolean(nextThighRough);
+    mThigh.map = nextThighMap;
+    mThigh.color.set(nextThighMap ? '#ffffff' : colors.legSkinOrTights);
     mThigh.emissive.set(
-      hasSkirt && (stockingTex || colors.legSkinOrTights === skinColor)
+      hasSkirt && (nextThighMap || colors.legSkinOrTights === skinColor)
         ? skinColor
         : '#000000',
     );
     mThigh.emissiveIntensity =
-      hasSkirt && (stockingTex || colors.legSkinOrTights === skinColor)
+      hasSkirt && (nextThighMap || colors.legSkinOrTights === skinColor)
         ? 0.08
         : 0;
-    mThigh.normalMap = hasSkirt ? null : (limbNormalMap ?? null);
+    mThigh.normalMap = nextThighNorm;
     mThigh.normalScale.copy(LIMB_NORMAL_SCALE);
-    mThigh.roughnessMap = hasSkirt ? null : (roughMap ?? null);
+    mThigh.roughnessMap = nextThighRough;
     mThigh.roughness = hasSkirt ? 0.56 : 0.84;
-    mThigh.needsUpdate = true;
+    if (thighDefinesChanged) mThigh.needsUpdate = true;
 
     const calfCol =
       isFeminine && hasSkirt ? colors.shoeCol : colors.legSkinOrTights;
     const mCalf = mats[MAT_CALF];
+    const nextCalfNorm = isFeminine && hasSkirt ? null : (limbNormalMap ?? null);
+    const nextCalfRough = isFeminine && hasSkirt ? null : nextRough;
+    const calfDefinesChanged =
+      Boolean(mCalf.normalMap) !== Boolean(nextCalfNorm) ||
+      Boolean(mCalf.roughnessMap) !== Boolean(nextCalfRough);
     mCalf.color.set(calfCol);
-    mCalf.normalMap = isFeminine && hasSkirt ? null : (limbNormalMap ?? null);
+    mCalf.normalMap = nextCalfNorm;
     mCalf.normalScale.copy(LIMB_NORMAL_SCALE);
-    mCalf.roughnessMap = isFeminine && hasSkirt ? null : (roughMap ?? null);
+    mCalf.roughnessMap = nextCalfRough;
     mCalf.roughness = isFeminine && hasSkirt ? 0.3 : 0.84;
     mCalf.metalness = isFeminine && hasSkirt ? 0.16 : 0.02;
-    mCalf.needsUpdate = true;
+    if (calfDefinesChanged) mCalf.needsUpdate = true;
 
     const mSkin = mats[MAT_SKIN];
     mSkin.color.set(skinColor);
     mSkin.emissive.set(skinColor);
     mSkin.emissiveIntensity = 0.09;
     mSkin.roughness = 0.6;
-    mSkin.needsUpdate = true;
   }, [
     bank.clothBump,
     castShadow,
@@ -909,7 +1064,27 @@ export const HumanoidCharacter = forwardRef<
     torsoTex,
   ]);
 
+  const hasTickedRef = useRef(false);
+  useEffect(() => {
+    hasTickedRef.current = false;
+  }, [
+    state,
+    toolType,
+    heldProp,
+    firstPersonMode,
+    activeDefeat,
+    knockedDown,
+    skirtFlutter,
+    galaDance,
+    hitStagger,
+    reactionKind,
+    cosplay,
+    resolvedBody,
+    resolvedHairStyle,
+  ]);
+
   useFrame(({clock, camera}, rawDelta) => {
+    if (isPaused && hasTickedRef.current) return;
     const pelvis = pelvisRef.current;
     const torso = torsoRef.current;
     const head = headRef.current;
@@ -936,6 +1111,7 @@ export const HumanoidCharacter = forwardRef<
     ) {
       return;
     }
+    hasTickedRef.current = true;
 
     const dt = Math.min(rawDelta, 0.05);
     const t = clock.getElapsedTime();
@@ -2518,24 +2694,31 @@ export const HumanoidCharacter = forwardRef<
       targetPitch = Math.sin(t * 6.5) * 0.035;
     } else if (!firstPersonMode) {
       // Track live 3D gaze target (Player face for NPCs, or active 3D Camera for close-ups/Player!)
+      // Early zero-allocation world distance pre-check avoids Matrix4.invert() for distant NPCs (>14m).
       const worldTarget = gazeTargetRef?.current ?? camera.position;
-      _gazeInvMat.copy(head.matrixWorld).invert();
-      _gazeLocalPos.copy(worldTarget).applyMatrix4(_gazeInvMat);
-      const lx = _gazeLocalPos.x;
-      const ly = _gazeLocalPos.y - faceSet.eyeY;
-      const lz = _gazeLocalPos.z;
-      const distSq = lx * lx + ly * ly + lz * lz;
-      // Only lock eyes if target is in front of face (-Z) and within 13m
-      if (lz < -0.18 && distSq < 169) {
-        const horizAng = Math.atan2(lx, -lz);
-        const vertAng = Math.atan2(ly, -lz);
-        if (Math.abs(horizAng) < 1.25) {
-          targetYaw = THREE.MathUtils.clamp(horizAng * 0.15, -0.09, 0.09);
-          targetPitch = THREE.MathUtils.clamp(vertAng * 0.11, -0.05, 0.05);
-          // Cycle 60: Subtle graceful head micro-follow toward gaze target so characters never look stiff-necked!
-          if (!knockedDown && activeDefeat === 'none' && reactionKind === 'none') {
-            targetHeadYaw = THREE.MathUtils.clamp(-horizAng * 0.16, -0.22, 0.22);
-            targetHeadPitch = THREE.MathUtils.clamp(vertAng * 0.1, -0.1, 0.12);
+      const hm = head.matrixWorld.elements;
+      const wdx = worldTarget.x - hm[12];
+      const wdy = worldTarget.y - hm[13];
+      const wdz = worldTarget.z - hm[14];
+      if (wdx * wdx + wdy * wdy + wdz * wdz < 196) {
+        _gazeInvMat.copy(head.matrixWorld).invert();
+        _gazeLocalPos.copy(worldTarget).applyMatrix4(_gazeInvMat);
+        const lx = _gazeLocalPos.x;
+        const ly = _gazeLocalPos.y - faceSet.eyeY;
+        const lz = _gazeLocalPos.z;
+        const distSq = lx * lx + ly * ly + lz * lz;
+        // Only lock eyes if target is in front of face (-Z) and within 13m
+        if (lz < -0.18 && distSq < 169) {
+          const horizAng = Math.atan2(lx, -lz);
+          const vertAng = Math.atan2(ly, -lz);
+          if (Math.abs(horizAng) < 1.25) {
+            targetYaw = THREE.MathUtils.clamp(horizAng * 0.15, -0.09, 0.09);
+            targetPitch = THREE.MathUtils.clamp(vertAng * 0.11, -0.05, 0.05);
+            // Cycle 60: Subtle graceful head micro-follow toward gaze target so characters never look stiff-necked!
+            if (!knockedDown && activeDefeat === 'none' && reactionKind === 'none') {
+              targetHeadYaw = THREE.MathUtils.clamp(-horizAng * 0.16, -0.22, 0.22);
+              targetHeadPitch = THREE.MathUtils.clamp(vertAng * 0.1, -0.1, 0.12);
+            }
           }
         }
       }
@@ -2860,26 +3043,10 @@ export const HumanoidCharacter = forwardRef<
                     }}>
                     <mesh
                       geometry={bodyGeo.skirtPanel}
+                      material={sharedMats.skirtPanel}
                       scale={[1.06, skirtLenScale, 1.0]}
-                      castShadow={castShadow}>
-                      <meshPhysicalMaterial
-                        map={skirtTex ?? undefined}
-                        color={skirtTex ? '#ffffff' : colors.skirtCol}
-                        normalMap={skirtNormalMap ?? undefined}
-                        normalScale={SKIRT_NORMAL_SCALE}
-                        roughnessMap={roughMap ?? undefined}
-                        roughness={isRareCosplay ? 0.62 : 0.8}
-                        metalness={0.02}
-                        sheen={isRareCosplay ? 0.72 : 0.52}
-                        sheenRoughness={0.6}
-                        sheenColor={
-                          isRareCosplay ? '#fef08a' : colors.lightTrim
-                        }
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={skirtShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
-                      />
-                    </mesh>
+                      castShadow={castShadow}
+                    />
                   </group>
                 </group>
               );
@@ -2893,40 +3060,24 @@ export const HumanoidCharacter = forwardRef<
             {/* Sculpted Curved Satin Bow Ears (Left & Right — ZERO rigid cone triangles!) */}
             <mesh
               geometry={bank.satinBowLoop}
+              material={sharedMats.waistBow}
               position={[-0.012, 0.006, 0.018]}
               rotation={[0.08, 0.24, 0.14]}
               scale={[-1.15, 1.15, 1.15]}
-              castShadow={castShadow}>
-              <meshPhysicalMaterial
-                color={isRareCosplay ? '#facc15' : colors.neckRibbonCol}
-                roughness={0.42}
-                sheen={0.82}
-                sheenColor="#ffffff"
-                side={THREE.DoubleSide}
-              />
-            </mesh>
+            />
             <mesh
               geometry={bank.satinBowLoop}
+              material={sharedMats.waistBow}
               position={[0.012, 0.006, 0.018]}
               rotation={[0.08, -0.24, -0.14]}
               scale={[1.15, 1.15, 1.15]}
-              castShadow={castShadow}>
-              <meshPhysicalMaterial
-                color={isRareCosplay ? '#facc15' : colors.neckRibbonCol}
-                roughness={0.42}
-                sheen={0.82}
-                sheenColor="#ffffff"
-                side={THREE.DoubleSide}
-              />
-            </mesh>
+            />
             {/* Satin center knot + Luminous Pearl & Gold Brooch */}
-            <mesh position={[0, 0.005, 0.028]} scale={[0.9, 1.05, 0.72]}>
+            <mesh
+              position={[0, 0.005, 0.028]}
+              scale={[0.9, 1.05, 0.72]}
+              material={sharedMats.waistBow}>
               <sphereGeometry args={[0.03, 12, 10]} />
-              <meshPhysicalMaterial
-                color={isRareCosplay ? '#facc15' : colors.neckRibbonCol}
-                roughness={0.42}
-                sheen={0.8}
-              />
             </mesh>
             <mesh position={[0, 0.005, 0.048]}>
               <sphereGeometry args={[0.015, 10, 8]} />
@@ -2949,18 +3100,9 @@ export const HumanoidCharacter = forwardRef<
                 rotation={[0, side * 0.18, 0]}>
                 <mesh
                   geometry={bank.waistBowTail}
+                  material={sharedMats.waistBowTail}
                   scale={[1, isRareCosplay ? 1.15 : 0.96, 1]}
-                  castShadow={castShadow}>
-                  <meshPhysicalMaterial
-                    color={isRareCosplay ? '#facc15' : colors.neckRibbonCol}
-                    roughness={0.48}
-                    sheen={0.78}
-                    sheenColor="#ffffff"
-                    side={THREE.DoubleSide}
-                    onBeforeCompile={ribbonShaderCompile}
-                    customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
-                  />
-                </mesh>
+                />
               </group>
             ))}
             {/* Cycle 36: Ethereal Sheer Organza Rear Waist Train trailing gracefully in shoulder-cam! */}
@@ -3026,10 +3168,7 @@ export const HumanoidCharacter = forwardRef<
           )}
 
         {/* Cycle 12: Slim Couture Corset Belt + Sculpted Heart-Gem Brooch Clasp for Feminine (vs. Tactical Belt for Masculine!) */}
-        <mesh
-          position={[0, 0.965, 0]}
-          rotation={[Math.PI / 2, 0, 0]}
-          castShadow={castShadow}>
+        <mesh position={[0, 0.965, 0]} rotation={[Math.PI / 2, 0, 0]}>
           <torusGeometry
             args={[
               isFeminine ? 0.118 : isBroad ? 0.215 : 0.175,
@@ -3112,38 +3251,17 @@ export const HumanoidCharacter = forwardRef<
                   {/* Outer Tailored Coat Cloth (with GPU S-Wave Flowing Hem!) */}
                   <mesh
                     geometry={bank.coatTailPanel}
+                    material={sharedMats.coatOuter}
                     scale={[cp.widthScale, cp.lenScale, 1]}
-                    castShadow={castShadow}>
-                    <meshPhysicalMaterial
-                      color={colors.coatOuterCol}
-                      normalMap={skirtNormalMap ?? undefined}
-                      normalScale={SKIRT_NORMAL_SCALE}
-                      roughnessMap={roughMap ?? undefined}
-                      roughness={0.82}
-                      metalness={0.02}
-                      sheen={0.42}
-                      sheenRoughness={0.72}
-                      sheenColor={colors.lightTrim}
-                      side={THREE.DoubleSide}
-                      onBeforeCompile={coatShaderCompile}
-                      customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
-                    />
-                  </mesh>
+                    castShadow={castShadow}
+                  />
                   {/* Contrast Silk Inner Lining Layer */}
                   <mesh
                     geometry={bank.coatTailPanel}
+                    material={sharedMats.coatInner}
                     position={[0, 0, -0.008]}
-                    scale={[cp.widthScale * 0.95, cp.lenScale * 0.97, 1]}>
-                    <meshPhysicalMaterial
-                      color={colors.coatInnerCol}
-                      roughness={0.62}
-                      sheen={0.6}
-                      sheenRoughness={0.55}
-                      side={THREE.BackSide}
-                      onBeforeCompile={coatShaderCompile}
-                      customProgramCacheKey={CACHE_KEY_CLOTH_FLOW}
-                    />
-                  </mesh>
+                    scale={[cp.widthScale * 0.95, cp.lenScale * 0.97, 1]}
+                  />
                 </group>
               </group>
             ))}
@@ -3968,39 +4086,22 @@ export const HumanoidCharacter = forwardRef<
                 geometry={bank.hairCrown}
                 position={[0, 0.048, 0.024]}
                 scale={[1.055, 1.035, 1.055]}
-                castShadow={castShadow}>
-                <meshPhysicalMaterial
-                  map={hairTex ?? undefined}
-                  color={hairTex ? '#ffffff' : resolvedHair}
-                  roughness={0.4}
-                  metalness={0.04}
-                  clearcoat={isFeminine ? 0.36 : 0.12}
-                  clearcoatRoughness={0.28}
-                  onBeforeCompile={hairCrownSilkCompile}
-                  customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                />
-              </mesh>
+                castShadow={castShadow}
+                material={sharedMats.hairCrown}
+              />
               {/* Cycle 58: Sculpted Tapered Salon Nape Hair Shell (replaces crude rear sphere!) */}
               <mesh
                 geometry={bank.hairNapeShell}
                 position={[0, 0.015, 0.008]}
-                castShadow={castShadow}>
-                <meshPhysicalMaterial
-                  map={hairTex ?? undefined}
-                  color={hairTex ? '#ffffff' : resolvedHair}
-                  roughness={0.42}
-                  clearcoat={isFeminine ? 0.32 : 0.1}
-                  side={THREE.DoubleSide}
-                  onBeforeCompile={hairCrownSilkCompile}
-                  customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                />
-              </mesh>
+                castShadow={castShadow}
+                material={sharedMats.hairCrown}
+              />
 
               {/* Cute Bouncy Heart-Curl Ahoge + Cycle 76 Airy Salon Crown Flyaway Wisps! */}
               {isFeminine && (hatDetached || headgear === 'none') && (
                 <>
                   <group ref={ahogeRef} position={[0, 0.214, 0.006]}>
-                    <mesh geometry={bank.ahogeStrand} castShadow={castShadow}>
+                    <mesh geometry={bank.ahogeStrand}>
                       <meshPhysicalMaterial
                         map={hairTex ?? undefined}
                         color={hairTex ? '#ffffff' : resolvedHair}
@@ -4009,17 +4110,9 @@ export const HumanoidCharacter = forwardRef<
                       />
                     </mesh>
                   </group>
-                  <mesh geometry={bank.hairCrownWisps}>
-                    <meshPhysicalMaterial
-                      map={hairTex ?? undefined}
-                      color={hairTex ? '#ffffff' : resolvedHair}
-                      roughness={0.38}
-                      clearcoat={0.34}
-                      side={THREE.DoubleSide}
-                      onBeforeCompile={hairCrownSilkCompile}
-                      customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                    />
-                  </mesh>
+                  <mesh geometry={bank.hairCrownWisps}
+                    material={sharedMats.hairCrown}
+                  />
                 </>
               )}
 
@@ -4031,22 +4124,13 @@ export const HumanoidCharacter = forwardRef<
                   scale={[0.58, 0.58, 0.58]}>
                   <mesh
                     geometry={bank.satinBowLoop}
-                    scale={[-1, 1, 1]}>
-                    <meshPhysicalMaterial
-                      color={isRareCosplay ? '#fde047' : colors.neckRibbonCol}
-                      roughness={0.4}
-                      sheen={0.85}
-                      side={THREE.DoubleSide}
-                    />
-                  </mesh>
-                  <mesh geometry={bank.satinBowLoop}>
-                    <meshPhysicalMaterial
-                      color={isRareCosplay ? '#fde047' : colors.neckRibbonCol}
-                      roughness={0.4}
-                      sheen={0.85}
-                      side={THREE.DoubleSide}
-                    />
-                  </mesh>
+                    material={sharedMats.waistBow}
+                    scale={[-1, 1, 1]}
+                  />
+                  <mesh
+                    geometry={bank.satinBowLoop}
+                    material={sharedMats.waistBow}
+                  />
                   <mesh position={[0, 0, 0.016]}>
                     <sphereGeometry args={[0.018, 8, 8]} />
                     <meshPhysicalMaterial
@@ -4066,33 +4150,16 @@ export const HumanoidCharacter = forwardRef<
                     geometry={bank.hairBangs}
                     position={[0, 0.028, 0.004]}
                     scale={[isFeminine ? 0.99 : 1.04, 1.0, 1.0]}
-                    castShadow={castShadow}>
-                    <meshPhysicalMaterial
-                      map={hairTex ?? undefined}
-                      color={hairTex ? '#ffffff' : resolvedHair}
-                      roughness={0.4}
-                      clearcoat={isFeminine ? 0.36 : 0.12}
-                      clearcoatRoughness={0.28}
-                      side={THREE.DoubleSide}
-                      onBeforeCompile={hairSilkShaderCompile}
-                      customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                    />
-                  </mesh>
+                    castShadow={castShadow}
+                    material={sharedMats.hairSilk}
+                  />
                   {isFeminine && (
                     <mesh
                       geometry={bank.hairBangsInner}
                       position={[0, 0.024, 0.0]}
-                      scale={[0.98, 1.0, 1.0]}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.44}
-                        clearcoat={0.3}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                      scale={[0.98, 1.0, 1.0]}
+                      material={sharedMats.hairSilk}
+                    />
                   )}
                 </>
               )}
@@ -4105,16 +4172,9 @@ export const HumanoidCharacter = forwardRef<
                       key={`wisp_${side}`}
                       geometry={bank.hairWispyTendril}
                       position={[side * 0.152, 0.044, -0.044]}
-                      scale={[side, 1.0, 1.0]}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.42}
-                        clearcoat={0.32}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                      scale={[side, 1.0, 1.0]}
+                      material={sharedMats.hairSilk}
+                    />
                   ))}
                   {/* Cycle 54: Temple-to-Ear Sweeping Hair Tuck Locks closing any bald temple gap! */}
                   {([-1, 1] as const).map((side) => (
@@ -4122,16 +4182,9 @@ export const HumanoidCharacter = forwardRef<
                       key={`tuck_${side}`}
                       geometry={bank.hairTempleTuck}
                       position={[side * 0.148, 0.036, -0.01]}
-                      scale={[side, 1.0, 1.0]}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.4}
-                        clearcoat={0.32}
-                        onBeforeCompile={hairCrownSilkCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                      scale={[side, 1.0, 1.0]}
+                      material={sharedMats.hairCrown}
+                    />
                   ))}
                   {([-1, 1] as const).map((side) => (
                     <mesh
@@ -4154,17 +4207,9 @@ export const HumanoidCharacter = forwardRef<
                 <mesh
                   geometry={bank.hairMasculineSpiky}
                   position={[0, 0.02, 0]}
-                  castShadow={castShadow}>
-                  <meshPhysicalMaterial
-                    map={hairTex ?? undefined}
-                    color={hairTex ? '#ffffff' : resolvedHair}
-                    roughness={0.42}
-                    clearcoat={0.24}
-                    side={THREE.DoubleSide}
-                    onBeforeCompile={hairCrownSilkCompile}
-                    customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                  />
-                </mesh>
+                  castShadow={castShadow}
+                  material={sharedMats.hairCrown}
+                />
               )}
 
               {resolvedHairStyle === 'glam_updo' && (
@@ -4197,16 +4242,9 @@ export const HumanoidCharacter = forwardRef<
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.035, 0.194]}>
-                    <mesh geometry={bank.hairGlamBun} castShadow={castShadow}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.38}
-                        clearcoat={0.36}
-                        onBeforeCompile={hairCrownSilkCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                    <mesh geometry={bank.hairGlamBun} castShadow={castShadow}
+                      material={sharedMats.hairCrown}
+                    />
                     <mesh rotation={[0, 0, 0.65]}>
                       <cylinderGeometry args={[0.011, 0.011, 0.3, 8]} />
                       <meshStandardMaterial
@@ -4318,18 +4356,9 @@ export const HumanoidCharacter = forwardRef<
                     </group>
                     <mesh
                       geometry={bank.ponytail}
-                      castShadow={castShadow}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.42}
-                        clearcoat={0.28}
-                        clearcoatRoughness={0.32}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                      castShadow={castShadow}
+                      material={sharedMats.hairSilk}
+                    />
                   </group>
                 </>
               )}
@@ -4347,30 +4376,16 @@ export const HumanoidCharacter = forwardRef<
                       <mesh
                         geometry={bank.hairSideLock}
                         scale={[side * 1.0, 1.2, 1.0]}
-                        castShadow={castShadow}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.42}
-                          clearcoat={0.3}
-                          onBeforeCompile={hairSilkShaderCompile}
-                          customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                        />
-                      </mesh>
+                        castShadow={castShadow}
+                        material={sharedMats.hairSilk}
+                      />
                       {isFeminine && (
                         <mesh
                           geometry={bank.hairSpiralCurl}
                           position={[side * 0.018, -0.03, 0.025]}
-                          scale={[side, 1.0, 1.0]}>
-                          <meshPhysicalMaterial
-                            map={hairTex ?? undefined}
-                            color={hairTex ? '#ffffff' : resolvedHair}
-                            roughness={0.4}
-                            clearcoat={0.32}
-                            onBeforeCompile={hairSilkShaderCompile}
-                            customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                          />
-                        </mesh>
+                          scale={[side, 1.0, 1.0]}
+                          material={sharedMats.hairSilk}
+                        />
                       )}
                     </group>
                   ))}
@@ -4382,30 +4397,14 @@ export const HumanoidCharacter = forwardRef<
                     position={[0, 0.02, 0]}>
                     <mesh
                       geometry={bank.hairCurtainLong}
-                      castShadow={castShadow}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.4}
-                        clearcoat={0.32}
-                        clearcoatRoughness={0.3}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                      castShadow={castShadow}
+                      material={sharedMats.hairSilk}
+                    />
                     <mesh
                       geometry={bank.hairCurtainLongInner}
-                      position={[0, -0.02, -0.012]}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.46}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                      position={[0, -0.02, -0.012]}
+                      material={sharedMats.hairSilk}
+                    />
                     {/* Cycle 75: Zero-Gap Dark Inner Shadow Hair Under-Shell for authentic 2-tone anime hair depth! */}
                     <mesh geometry={bank.hairBackUnderShell}>
                       <meshStandardMaterial
@@ -4484,31 +4483,15 @@ export const HumanoidCharacter = forwardRef<
                       <mesh
                         geometry={bank.hairTwinTail}
                         scale={[side, 1.0, 1.0]}
-                        castShadow={castShadow}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.4}
-                          clearcoat={0.34}
-                          clearcoatRoughness={0.28}
-                          side={THREE.DoubleSide}
-                          onBeforeCompile={hairSilkShaderCompile}
-                          customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                        />
-                      </mesh>
+                        castShadow={castShadow}
+                        material={sharedMats.hairSilk}
+                      />
                       <mesh
                         geometry={bank.hairSpiralCurl}
                         position={[side * 0.08, -0.04, 0.05]}
-                        scale={[side * 0.95, 1.05, 0.95]}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.4}
-                          clearcoat={0.32}
-                          onBeforeCompile={hairSilkShaderCompile}
-                          customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                        />
-                      </mesh>
+                        scale={[side * 0.95, 1.05, 0.95]}
+                        material={sharedMats.hairSilk}
+                      />
                     </group>
                   ))}
                 </>
@@ -4520,16 +4503,9 @@ export const HumanoidCharacter = forwardRef<
                   <mesh
                     geometry={bank.hairBraidCrown}
                     position={[0, 0.048, 0.01]}
-                    castShadow={castShadow}>
-                    <meshPhysicalMaterial
-                      map={hairTex ?? undefined}
-                      color={hairTex ? '#ffffff' : resolvedHair}
-                      roughness={0.42}
-                      clearcoat={0.32}
-                      onBeforeCompile={hairCrownSilkCompile}
-                      customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                    />
-                  </mesh>
+                    castShadow={castShadow}
+                    material={sharedMats.hairCrown}
+                  />
                   {/* 5 Luminous Pearl Hairpins woven along the braided crown! */}
                   {[-0.68, -0.34, 0, 0.34, 0.68].map((pa, pi) => (
                     <mesh
@@ -4575,29 +4551,14 @@ export const HumanoidCharacter = forwardRef<
                     position={[0, 0.02, 0]}>
                     <mesh
                       geometry={bank.hairCurtainLong}
-                      castShadow={castShadow}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.4}
-                        clearcoat={0.34}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                      castShadow={castShadow}
+                      material={sharedMats.hairSilk}
+                    />
                     <mesh
                       geometry={bank.hairCurtainLongInner}
-                      position={[0, -0.02, -0.012]}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.44}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                      position={[0, -0.02, -0.012]}
+                      material={sharedMats.hairSilk}
+                    />
                     <mesh geometry={bank.hairBackUnderShell}>
                       <meshStandardMaterial
                         map={hairTex ?? undefined}
@@ -4623,17 +4584,9 @@ export const HumanoidCharacter = forwardRef<
                       <mesh
                         geometry={bank.hairHimeLock}
                         scale={[side, 1.0, 1.0]}
-                        castShadow={castShadow}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.36}
-                          clearcoat={0.38}
-                          side={THREE.DoubleSide}
-                          onBeforeCompile={hairSilkShaderCompile}
-                          customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                        />
-                      </mesh>
+                        castShadow={castShadow}
+                        material={sharedMats.hairSilk}
+                      />
                     </group>
                   ))}
                   {/* Twin Royal Gold-Trimmed Crimson Hair Ribbons framing the temples! */}
@@ -4660,27 +4613,12 @@ export const HumanoidCharacter = forwardRef<
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.02, 0]}>
-                    <mesh geometry={bank.hairCurtainLong} scale={[1.04, 1.08, 1.0]} castShadow={castShadow}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.36}
-                        clearcoat={0.38}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
-                    <mesh geometry={bank.hairCurtainLongInner} position={[0, -0.02, -0.012]}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.42}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                    <mesh geometry={bank.hairCurtainLong} scale={[1.04, 1.08, 1.0]} castShadow={castShadow}
+                      material={sharedMats.hairSilk}
+                    />
+                    <mesh geometry={bank.hairCurtainLongInner} position={[0, -0.02, -0.012]}
+                      material={sharedMats.hairSilk}
+                    />
                     <mesh geometry={bank.hairBackUnderShell} scale={[1.02, 1.04, 1.0]}>
                       <meshStandardMaterial
                         map={hairTex ?? undefined}
@@ -4721,16 +4659,9 @@ export const HumanoidCharacter = forwardRef<
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.02, 0]}>
-                    <mesh geometry={bank.hairSideBraid} castShadow={castShadow}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.38}
-                        clearcoat={0.34}
-                        onBeforeCompile={hairCrownSilkCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                    <mesh geometry={bank.hairSideBraid} castShadow={castShadow}
+                      material={sharedMats.hairCrown}
+                    />
                     {/* Cute Satin Ribbon Bow tying the braid tip over the shoulder! */}
                     <group
                       position={[0.112, -0.37, -0.115]}
@@ -4748,17 +4679,9 @@ export const HumanoidCharacter = forwardRef<
                       </mesh>
                     </group>
                     {/* Soft layered nape bob fullness behind the side braid */}
-                    <mesh geometry={bank.hairCurtainBob} scale={[0.96, 0.86, 0.96]}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.42}
-                        clearcoat={0.3}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                    <mesh geometry={bank.hairCurtainBob} scale={[0.96, 0.86, 0.96]}
+                      material={sharedMats.hairSilk}
+                    />
                   </group>
                 </>
               )}
@@ -4771,16 +4694,9 @@ export const HumanoidCharacter = forwardRef<
                       key={`hu_tw_${side}`}
                       geometry={bank.hairHalfUpTwist}
                       scale={[side, 1.0, 1.0]}
-                      castShadow={castShadow}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.38}
-                        clearcoat={0.36}
-                        onBeforeCompile={hairCrownSilkCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                      castShadow={castShadow}
+                      material={sharedMats.hairCrown}
+                    />
                   ))}
                   {/* Half-Up Rear Satin Bow & Sparkling Pearl Center */}
                   <group position={[0, 0.056, 0.194]} scale={[0.98, 0.98, 0.98]}>
@@ -4820,29 +4736,15 @@ export const HumanoidCharacter = forwardRef<
                       <mesh
                         geometry={bank.hairSideLock}
                         scale={[side, 1.12, 1.0]}
-                        castShadow={castShadow}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.4}
-                          clearcoat={0.34}
-                          onBeforeCompile={hairSilkShaderCompile}
-                          customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                        />
-                      </mesh>
+                        castShadow={castShadow}
+                        material={sharedMats.hairSilk}
+                      />
                       <mesh
                         geometry={bank.hairSpiralCurl}
                         position={[side * 0.016, -0.02, 0.022]}
-                        scale={[side, 1.04, 1.0]}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.38}
-                          clearcoat={0.36}
-                          onBeforeCompile={hairSilkShaderCompile}
-                          customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                        />
-                      </mesh>
+                        scale={[side, 1.04, 1.0]}
+                        material={sharedMats.hairSilk}
+                      />
                     </group>
                   ))}
                   <group
@@ -4850,27 +4752,12 @@ export const HumanoidCharacter = forwardRef<
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.02, 0]}>
-                    <mesh geometry={bank.hairCurtainLong} castShadow={castShadow}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.38}
-                        clearcoat={0.36}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
-                    <mesh geometry={bank.hairCurtainLongInner} position={[0, -0.02, -0.012]}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.44}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                    <mesh geometry={bank.hairCurtainLong} castShadow={castShadow}
+                      material={sharedMats.hairSilk}
+                    />
+                    <mesh geometry={bank.hairCurtainLongInner} position={[0, -0.02, -0.012]}
+                      material={sharedMats.hairSilk}
+                    />
                     <mesh geometry={bank.hairBackUnderShell}>
                       <meshStandardMaterial
                         map={hairTex ?? undefined}
@@ -4896,16 +4783,9 @@ export const HumanoidCharacter = forwardRef<
                       <mesh
                         geometry={bank.hairSideLock}
                         scale={[side, 0.94, 1.0]}
-                        castShadow={castShadow}>
-                        <meshPhysicalMaterial
-                          map={hairTex ?? undefined}
-                          color={hairTex ? '#ffffff' : resolvedHair}
-                          roughness={0.4}
-                          clearcoat={0.34}
-                          onBeforeCompile={hairSilkShaderCompile}
-                          customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                        />
-                      </mesh>
+                        castShadow={castShadow}
+                        material={sharedMats.hairSilk}
+                      />
                     </group>
                   ))}
                   <group
@@ -4913,29 +4793,13 @@ export const HumanoidCharacter = forwardRef<
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.02, 0]}>
-                    <mesh geometry={bank.hairWolfFlick} castShadow={castShadow}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.4}
-                        clearcoat={0.34}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                    <mesh geometry={bank.hairWolfFlick} castShadow={castShadow}
+                      material={sharedMats.hairSilk}
+                    />
                     {/* Upper shorter rounded salon crown layer for authentic 2-tier wolf-cut silhouette! */}
-                    <mesh geometry={bank.hairCurtainBob} scale={[1.03, 0.82, 1.02]}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.42}
-                        clearcoat={0.32}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                    <mesh geometry={bank.hairCurtainBob} scale={[1.03, 0.82, 1.02]}
+                      material={sharedMats.hairSilk}
+                    />
                   </group>
                 </>
               )}
@@ -4969,17 +4833,9 @@ export const HumanoidCharacter = forwardRef<
                     position={[0, 0.02, 0]}>
                     <mesh
                       geometry={bank.hairCurtainBob}
-                      castShadow={castShadow}>
-                      <meshPhysicalMaterial
-                        map={hairTex ?? undefined}
-                        color={hairTex ? '#ffffff' : resolvedHair}
-                        roughness={0.44}
-                        clearcoat={0.24}
-                        side={THREE.DoubleSide}
-                        onBeforeCompile={hairSilkShaderCompile}
-                        customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                      />
-                    </mesh>
+                      castShadow={castShadow}
+                      material={sharedMats.hairSilk}
+                    />
                   </group>
                 </>
               )}
@@ -4988,17 +4844,9 @@ export const HumanoidCharacter = forwardRef<
                 <mesh
                   geometry={bank.hairSlickBackSculpted}
                   position={[0, 0.018, 0]}
-                  castShadow={castShadow}>
-                  <meshPhysicalMaterial
-                    map={hairTex ?? undefined}
-                    color={hairTex ? '#ffffff' : resolvedHair}
-                    roughness={0.3}
-                    clearcoat={0.42}
-                    side={THREE.DoubleSide}
-                    onBeforeCompile={hairCrownSilkCompile}
-                    customProgramCacheKey={CACHE_KEY_HAIR_SILK}
-                  />
-                </mesh>
+                  castShadow={castShadow}
+                  material={sharedMats.hairCrown}
+                />
               )}
 
               {resolvedHairStyle === 'pompadour' && (
@@ -5109,7 +4957,7 @@ export const HumanoidCharacter = forwardRef<
       </group>
     </group>
   );
-});
+}));
 
 function SculptedHeadgear({
   headgear,

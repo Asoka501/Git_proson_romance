@@ -5,19 +5,27 @@
  * 3. Sweeping Red/Blue Police Arrest Spotlight during the live 3D Game Over Arrest Cutscene
  */
 import {useFrame} from '@react-three/fiber';
-import React, {useRef} from 'react';
+import React, {useEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import type {SimRuntime} from '../engine/simTypes';
 
 const MAX_SOUND_RINGS = 10;
+const SOUND_RING_INDICES = Array.from({length: MAX_SOUND_RINGS}, (_, i) => i);
 
-export function StealthFieldIndicators({
+export const StealthFieldIndicators = React.memo(function StealthFieldIndicators({
   simRef,
   isPaused,
 }: {
   simRef: React.MutableRefObject<SimRuntime>;
   isPaused: boolean;
 }) {
+  const sharedSoundRingGeo = useMemo(() => new THREE.RingGeometry(0.88, 1.0, 28), []);
+  useEffect(() => {
+    return () => {
+      sharedSoundRingGeo.dispose();
+    };
+  }, [sharedSoundRingGeo]);
+
   const ringRefs = useRef<Array<THREE.Mesh | null>>(
     Array.from({length: MAX_SOUND_RINGS}, () => null),
   );
@@ -125,16 +133,16 @@ export function StealthFieldIndicators({
 
   return (
     <group>
-      {/* Pooled Expanding Floor Sound-Wave Rings */}
-      {Array.from({length: MAX_SOUND_RINGS}).map((_, idx) => (
+      {/* Pooled Expanding Floor Sound-Wave Rings (shared geometry across all 10 rings) */}
+      {SOUND_RING_INDICES.map((idx) => (
         <mesh
           key={idx}
           ref={(el) => {
             ringRefs.current[idx] = el;
           }}
+          geometry={sharedSoundRingGeo}
           visible={false}
           rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.88, 1.0, 28]} />
           <meshBasicMaterial
             ref={(el) => {
               ringMatRefs.current[idx] = el;
@@ -314,4 +322,4 @@ export function StealthFieldIndicators({
       </group>
     </group>
   );
-}
+});

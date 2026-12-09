@@ -168,6 +168,29 @@ function raycastBoxDist(
   return tMin >= 0 ? tMin : maxDist;
 }
 
+// Zero-allocation reusable typed-array buffers for spatial wall pre-filtering
+const MAX_CANDIDATE_WALLS = 128;
+const _candMinX = new Float32Array(MAX_CANDIDATE_WALLS);
+const _candMaxX = new Float32Array(MAX_CANDIDATE_WALLS);
+const _candMinZ = new Float32Array(MAX_CANDIDATE_WALLS);
+const _candMaxZ = new Float32Array(MAX_CANDIDATE_WALLS);
+
+interface VisionConeCache {
+  ox: number;
+  oz: number;
+  rotY: number;
+  maxRange: number;
+  halfAngle: number;
+  arenaHalfSize: number;
+  isSneaking: boolean;
+  cartX: number;
+  cartZ: number;
+  extraLen: number;
+  extraSig: number;
+  wallsRef: WallBox[] | null;
+  geomRef: THREE.BufferGeometry | null;
+}
+
 /**
  * Updates a live vision cone mesh's vertices in-place so the cone clips to the exact
  * millimeter against walls, pillars, lockers, crates, low cover (when sneaking),
@@ -212,20 +235,147 @@ export function updateOccludedVisionCone(params: {
   const rayCount = posAttr.count - 2;
   if (rayCount <= 0) return;
 
+  const safeMaxRange = Math.max(0.5, maxRange);
+  const effCartX = ignoreCart ? 9999 : cartX;
+  const effCartZ = ignoreCart ? 9999 : cartZ;
+  const extraLen = extraWalls ? extraWalls.length : 0;
+  let extraSig = 0;
+  if (extraWalls && extraLen > 0) {
+    for (let ei = 0; ei < extraLen; ei++) {
+      const ew = extraWalls[ei];
+      extraSig += ew.x * 31.1 + ew.z * 17.3 + ew.w * 7.7 + ew.d * 3.1;
+    }
+  }
+
+  // Skip redundant raycasting + GPU buffer upload when cone parameters are unchanged
+  const cache = coneMesh.userData.__vcCache as VisionConeCache | undefined;
+  if (
+    cache &&
+    cache.geomRef === geom &&
+    cache.wallsRef === walls &&
+    cache.arenaHalfSize === arenaHalfSize &&
+    cache.isSneaking === isSneaking &&
+    cache.extraLen === extraLen &&
+    Math.abs(cache.extraSig - extraSig) < 1e-4 &&
+    Math.abs(cache.ox - originX) < 0.005 &&
+    Math.abs(cache.oz - originZ) < 0.005 &&
+    Math.abs(cache.rotY - rotY) < 0.003 &&
+    Math.abs(cache.maxRange - safeMaxRange) < 0.01 &&
+    Math.abs(cache.halfAngle - halfAngle) < 0.003 &&
+    Math.abs(cache.cartX - effCartX) < 0.02 &&
+    Math.abs(cache.cartZ - effCartZ) < 0.02
+  ) {
+    return;
+  }
+  if (cache) {
+    cache.ox = originX;
+    cache.oz = originZ;
+    cache.rotY = rotY;
+    cache.maxRange = safeMaxRange;
+    cache.halfAngle = halfAngle;
+    cache.arenaHalfSize = arenaHalfSize;
+    cache.isSneaking = isSneaking;
+    cache.cartX = effCartX;
+    cache.cartZ = effCartZ;
+    cache.extraLen = extraLen;
+    cache.extraSig = extraSig;
+    cache.wallsRef = walls;
+    cache.geomRef = geom;
+  } else {
+    coneMesh.userData.__vcCache = {
+      ox: originX,
+      oz: originZ,
+      rotY,
+      maxRange: safeMaxRange,
+      halfAngle,
+      arenaHalfSize,
+      isSneaking,
+      cartX: effCartX,
+      cartZ: effCartZ,
+      extraLen,
+      extraSig,
+      wallsRef: walls,
+      geomRef: geom,
+    } satisfies VisionConeCache;
+  }
+
   const posArr = posAttr.array as Float32Array;
   const uvArr = uvAttr.array as Float32Array;
   const wallLen = walls.length;
   const bound = arenaHalfSize - 0.08;
-  const safeMaxRange = Math.max(0.5, maxRange);
 
-  // Check if cart is even within cone radius before testing per-ray
-  const testCart =
+  // Spatial AABB broad-phase pre-filter once per cone instead of testing all walls on all 21 rays
+  const qMinX = originX - safeMaxRange;
+  const qMaxX = originX + safeMaxRange;
+  const qMinZ = originZ - safeMaxRange;
+  const qMaxZ = originZ + safeMaxRange;
+  let candCount = 0;
+
+  for (let wi = 0; wi < wallLen; wi++) {
+    const w = walls[wi];
+    if (w.kind === 'bars') continue;
+    if ((w.kind === 'table' || w.kind === 'desk') && !isSneaking) continue;
+    const hw = w.w * 0.5;
+    const hd = w.d * 0.5;
+    const minX = w.x - hw;
+    const maxX = w.x + hw;
+    if (maxX < qMinX || minX > qMaxX) continue;
+    const minZ = w.z - hd;
+    const maxZ = w.z + hd;
+    if (maxZ < qMinZ || minZ > qMaxZ) continue;
+    if (candCount < MAX_CANDIDATE_WALLS) {
+      _candMinX[candCount] = minX;
+      _candMaxX[candCount] = maxX;
+      _candMinZ[candCount] = minZ;
+      _candMaxZ[candCount] = maxZ;
+      candCount++;
+    }
+  }
+
+  if (extraWalls && extraLen > 0) {
+    for (let ei = 0; ei < extraLen; ei++) {
+      const ew = extraWalls[ei];
+      const hw = ew.w * 0.5;
+      const hd = ew.d * 0.5;
+      const minX = ew.x - hw;
+      const maxX = ew.x + hw;
+      if (maxX < qMinX || minX > qMaxX) continue;
+      const minZ = ew.z - hd;
+      const maxZ = ew.z + hd;
+      if (maxZ < qMinZ || minZ > qMaxZ) continue;
+      if (candCount < MAX_CANDIDATE_WALLS) {
+        _candMinX[candCount] = minX;
+        _candMaxX[candCount] = maxX;
+        _candMinZ[candCount] = minZ;
+        _candMaxZ[candCount] = maxZ;
+        candCount++;
+      }
+    }
+  }
+
+  // Include pushable meal cart directly in candidate AABB list if within cone radius
+  const cartDx = effCartX - originX;
+  const cartDz = effCartZ - originZ;
+  const cartLim = safeMaxRange + 1.8;
+  if (
     !ignoreCart &&
-    Math.hypot(cartX - originX, cartZ - originZ) < safeMaxRange + 1.8;
+    cartDx * cartDx + cartDz * cartDz < cartLim * cartLim &&
+    candCount < MAX_CANDIDATE_WALLS
+  ) {
+    _candMinX[candCount] = effCartX - 1.02;
+    _candMaxX[candCount] = effCartX + 1.02;
+    _candMinZ[candCount] = effCartZ - 0.68;
+    _candMaxZ[candCount] = effCartZ + 0.68;
+    candCount++;
+  }
+
+  const invRayCount = 1 / rayCount;
+  const invMaxRange = 1 / safeMaxRange;
+  const fullAngle = halfAngle * 2;
 
   for (let i = 0; i <= rayCount; i++) {
-    const frac = i / rayCount;
-    const localA = -halfAngle + frac * (halfAngle * 2);
+    const frac = i * invRayCount;
+    const localA = -halfAngle + frac * fullAngle;
     const localSin = Math.sin(localA);
     const localCos = Math.cos(localA);
 
@@ -252,60 +402,18 @@ export function updateOccludedVisionCone(params: {
       if (d >= 0 && d < bestDist) bestDist = d;
     }
 
-    // 2. Interior solid walls, pillars, lockers, crates (+ low tables/desks when sneaking!)
-    for (let wi = 0; wi < wallLen; wi++) {
-      const w = walls[wi];
-      if (w.kind === 'bars') continue;
-      if ((w.kind === 'table' || w.kind === 'desk') && !isSneaking) continue;
-      const hw = w.w * 0.5;
-      const hd = w.d * 0.5;
+    // 2. Pre-filtered nearby walls, closed doors/shutters & meal cart (flat Float32Array loop)
+    for (let ci = 0; ci < candCount; ci++) {
       const hit = raycastBoxDist(
         originX,
         originZ,
         dirX,
         dirZ,
         bestDist,
-        w.x - hw,
-        w.x + hw,
-        w.z - hd,
-        w.z + hd,
-      );
-      if (hit < bestDist) bestDist = hit;
-    }
-
-    // 2b. Dynamic Closed Doors & Electric Security Shutters (P1 Multi-Story Dungeon!)
-    if (extraWalls && extraWalls.length > 0) {
-      for (let ei = 0; ei < extraWalls.length; ei++) {
-        const ew = extraWalls[ei];
-        const hw = ew.w * 0.5;
-        const hd = ew.d * 0.5;
-        const hit = raycastBoxDist(
-          originX,
-          originZ,
-          dirX,
-          dirZ,
-          bestDist,
-          ew.x - hw,
-          ew.x + hw,
-          ew.z - hd,
-          ew.z + hd,
-        );
-        if (hit < bestDist) bestDist = hit;
-      }
-    }
-
-    // 3. Dynamic Pushable Meal Cart cover shadow!
-    if (testCart) {
-      const hit = raycastBoxDist(
-        originX,
-        originZ,
-        dirX,
-        dirZ,
-        bestDist,
-        cartX - 1.02,
-        cartX + 1.02,
-        cartZ - 0.68,
-        cartZ + 0.68,
+        _candMinX[ci],
+        _candMaxX[ci],
+        _candMinZ[ci],
+        _candMaxZ[ci],
       );
       if (hit < bestDist) bestDist = hit;
     }
@@ -317,7 +425,8 @@ export function updateOccludedVisionCone(params: {
 
     const ui = (i + 1) * 2;
     uvArr[ui] = frac;
-    uvArr[ui + 1] = THREE.MathUtils.clamp(bestDist / safeMaxRange, 0.05, 1.0);
+    const uvV = bestDist * invMaxRange;
+    uvArr[ui + 1] = uvV < 0.05 ? 0.05 : uvV > 1.0 ? 1.0 : uvV;
   }
 
   posAttr.needsUpdate = true;

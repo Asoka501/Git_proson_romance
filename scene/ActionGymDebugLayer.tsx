@@ -13,22 +13,32 @@ import type {FrameTelemetry, SimRuntime} from '../engine/simTypes';
 import type {Lang} from '../types';
 
 const MAX_DEBUG_RAYS = 12;
+const DEBUG_RAY_INDICES = Array.from({length: MAX_DEBUG_RAYS}, (_, i) => i);
 
-export function ActionGymDebugLayer({
-  visible,
-  isGymMode,
-  showLabels,
-  lang,
-  simRef,
-  telemetryRef,
-}: {
+interface ActionGymDebugProps {
   visible: boolean;
   isGymMode: boolean;
   showLabels: boolean;
   lang: Lang;
   simRef: MutableRefObject<SimRuntime>;
   telemetryRef: MutableRefObject<FrameTelemetry>;
-}) {
+}
+
+export const ActionGymDebugLayer = React.memo(function ActionGymDebugLayer(
+  props: ActionGymDebugProps,
+) {
+  if (!props.visible) return null;
+  return <ActionGymDebugLayerActive {...props} />;
+});
+
+function ActionGymDebugLayerActive({
+  visible,
+  isGymMode,
+  showLabels,
+  lang,
+  simRef,
+  telemetryRef,
+}: ActionGymDebugProps) {
   const rayMeshesRef = useRef<Array<THREE.Mesh | null>>([]);
   const rayMatsRef = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
   const actionRingRef = useRef<THREE.Mesh>(null);
@@ -124,7 +134,7 @@ export function ActionGymDebugLayer({
   return (
     <group>
       {/* Pre-allocated Vision Ray Pool */}
-      {Array.from({length: MAX_DEBUG_RAYS}).map((_, i) => (
+      {DEBUG_RAY_INDICES.map((i) => (
         <mesh
           key={i}
           ref={(el) => {

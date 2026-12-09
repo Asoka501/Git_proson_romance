@@ -15,7 +15,7 @@ import type {Lang} from '../types';
 import {TABLOID_TOKENS} from '../ui/tabloidTheme';
 import {gameAudio} from '../utils/helper';
 
-export function PressClimaxOverlay({
+export const PressClimaxOverlay = React.memo(function PressClimaxOverlay({
   active,
   isVictory,
   headline,
@@ -155,4 +155,4 @@ export function PressClimaxOverlay({
       </div>
     </div>
   );
-}
+});

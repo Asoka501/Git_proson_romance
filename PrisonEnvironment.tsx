@@ -1,7 +1,7 @@
 import {Html} from '@react-three/drei';
 import {useFrame} from '@react-three/fiber';
 import {CuboidCollider, RigidBody} from '@react-three/rapier';
-import React, {useMemo, useRef} from 'react';
+import React, {useEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import {
   getFloorPbrSet,
@@ -13,6 +13,57 @@ import {
   type PbrTextureSet,
 } from './engine/pbrMaterialFactory';
 import type {Lang, SeasonTheme, StageDefinition, WallBox} from './types';
+
+const _pilasterDummy = new THREE.Object3D();
+
+const PerimeterPilasters = React.memo(function PerimeterPilasters({
+  half,
+  wallHeight,
+  offsets,
+}: {
+  half: number;
+  wallHeight: number;
+  offsets: number[];
+}) {
+  const count = offsets.length * 3;
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+
+  useEffect(() => {
+    const im = meshRef.current;
+    if (!im || count === 0) return;
+    let idx = 0;
+    const midY = wallHeight * 0.5;
+    for (let i = 0; i < offsets.length; i++) {
+      const pOff = offsets[i];
+      // North pilaster (0.68 x wallHeight x 0.36)
+      _pilasterDummy.position.set(pOff, midY, -half + 0.12);
+      _pilasterDummy.rotation.set(0, 0, 0);
+      _pilasterDummy.scale.set(0.68, wallHeight, 0.36);
+      _pilasterDummy.updateMatrix();
+      im.setMatrixAt(idx++, _pilasterDummy.matrix);
+      // West pilaster (0.36 x wallHeight x 0.68)
+      _pilasterDummy.position.set(-half + 0.12, midY, pOff);
+      _pilasterDummy.scale.set(0.36, wallHeight, 0.68);
+      _pilasterDummy.updateMatrix();
+      im.setMatrixAt(idx++, _pilasterDummy.matrix);
+      // East pilaster (0.36 x wallHeight x 0.68)
+      _pilasterDummy.position.set(half - 0.12, midY, pOff);
+      _pilasterDummy.scale.set(0.36, wallHeight, 0.68);
+      _pilasterDummy.updateMatrix();
+      im.setMatrixAt(idx++, _pilasterDummy.matrix);
+    }
+    im.instanceMatrix.needsUpdate = true;
+    im.computeBoundingSphere();
+  }, [count, half, offsets, wallHeight]);
+
+  if (count === 0) return null;
+  return (
+    <instancedMesh key={count} ref={meshRef} args={[undefined, undefined, count]} castShadow>
+      <boxGeometry args={[1, 1, 1]} />
+      <meshStandardMaterial color="#334155" roughness={0.78} metalness={0.22} />
+    </instancedMesh>
+  );
+});
 
 const WallProp = React.memo(function WallProp({
   wall,
@@ -709,7 +760,7 @@ const WallProp = React.memo(function WallProp({
  * Sprint 2.3 — Industrial Caged Sodium Lamp with Volumetric Light Shaft Cone
  * & Warm Glowing Floor Light Pool!
  */
-function SodiumLamp({
+const SodiumLamp = React.memo(function SodiumLamp({
   position,
   isPaused,
   isBlackout,
@@ -803,12 +854,12 @@ function SodiumLamp({
       )}
     </group>
   );
-}
+});
 
 /**
  * Sprint 2.3 — Atmospheric Horizon Haze Wall (dissolves the map boundary smoothly into the sky fog).
  */
-function HorizonHazeWall({
+const HorizonHazeWall = React.memo(function HorizonHazeWall({
   radius,
   color,
 }: {
@@ -828,7 +879,7 @@ function HorizonHazeWall({
       />
     </mesh>
   );
-}
+});
 
   /**
  * High-Detail Industrial High-Voltage Steel Switchgear Breaker Cabinet!
@@ -836,7 +887,7 @@ function HorizonHazeWall({
  * housing, analog glass voltmeter with live needle, triple pilot LEDs, weathered caution
  * chevron header, and a U-shaped insulated ceramic-grip throw lever!
  */
-function PowerBreakerBox({
+const PowerBreakerBox = React.memo(function PowerBreakerBox({
   position,
   ready,
   isBlackout,
@@ -1024,9 +1075,9 @@ function PowerBreakerBox({
       )}
     </group>
   );
-}
+});
 
-function VentDuctPad({
+const VentDuctPad = React.memo(function VentDuctPad({
   position,
   ready,
   nearDuct,
@@ -1121,9 +1172,9 @@ function VentDuctPad({
       )}
     </group>
   );
-}
+});
 
-function SecretSafeBox({
+const SecretSafeBox = React.memo(function SecretSafeBox({
   position,
   clues,
   cluesNeeded,
@@ -1268,7 +1319,7 @@ function SecretSafeBox({
       )}
     </group>
   );
-}
+});
 
 /**
  * High-Detail Vintage Prison PA Studio Broadcast Console!
@@ -1276,7 +1327,7 @@ function SecretSafeBox({
  * fader tracks, glowing "ON AIR" crimson lightbox, weighted mic stand, chrome shock-mount
  * cradle, slatted retro studio ribbon microphone capsule, and dual horn speaker cones!
  */
-function BroadcastMicStation({
+const BroadcastMicStation = React.memo(function BroadcastMicStation({
   position,
   ready,
   active,
@@ -1466,9 +1517,9 @@ function BroadcastMicStation({
       )}
     </group>
   );
-}
+});
 
-function EscapeTunnelSpot({
+const EscapeTunnelSpot = React.memo(function EscapeTunnelSpot({
   position,
   exitPos,
   digs,
@@ -1556,9 +1607,9 @@ function EscapeTunnelSpot({
       )}
     </group>
   );
-}
+});
 
-function CoffeeBreakSpot({
+const CoffeeBreakSpot = React.memo(function CoffeeBreakSpot({
   position,
   active,
   nearEavesdrop,
@@ -1601,9 +1652,9 @@ function CoffeeBreakSpot({
       )}
     </group>
   );
-}
+});
 
-function AirshipCloudsAndPropellers({
+const AirshipCloudsAndPropellers = React.memo(function AirshipCloudsAndPropellers({
   half,
   isPaused,
 }: {
@@ -1667,9 +1718,9 @@ function AirshipCloudsAndPropellers({
       ))}
     </group>
   );
-}
+});
 
-function PressParachuteGoal({
+const PressParachuteGoal = React.memo(function PressParachuteGoal({
   position,
   unlocked,
   celebrating,
@@ -1772,9 +1823,9 @@ function PressParachuteGoal({
       />
     </group>
   );
-}
+});
 
-function PressSpeedboatGoal({
+const PressSpeedboatGoal = React.memo(function PressSpeedboatGoal({
   position,
   unlocked,
   celebrating,
@@ -1876,9 +1927,9 @@ function PressSpeedboatGoal({
       />
     </group>
   );
-}
+});
 
-function PressHelicopterGoal({
+const PressHelicopterGoal = React.memo(function PressHelicopterGoal({
   position,
   unlocked,
   celebrating,
@@ -2026,7 +2077,7 @@ function PressHelicopterGoal({
       />
     </group>
   );
-}
+});
 
 /**
  * High-Detail Vintage Sculpted Cast-Iron Press Scoop Postbox!
@@ -2035,7 +2086,7 @@ function PressHelicopterGoal({
  * white & gold enamel collection schedule plate, side brass collection door,
  * animated swinging side signal flag (flips upright when unlocked!), and crown glass lantern!
  */
-function ScoopMailbox({
+const ScoopMailbox = React.memo(function ScoopMailbox({
   position,
   unlocked,
   isPaused,
@@ -2258,11 +2309,11 @@ function ScoopMailbox({
       )}
     </group>
   );
-}
+});
 
 const moteDummy = new THREE.Object3D();
 
-function PressSnowcatGoal({
+const PressSnowcatGoal = React.memo(function PressSnowcatGoal({
   position,
   unlocked,
   celebrating,
@@ -2380,11 +2431,11 @@ function PressSnowcatGoal({
       />
     </group>
   );
-}
+});
 
 const snowDummy = new THREE.Object3D();
 
-function SnowfallParticles({
+const SnowfallParticles = React.memo(function SnowfallParticles({
   arenaHalfSize,
   isPaused,
 }: {
@@ -2429,9 +2480,9 @@ function SnowfallParticles({
       <meshBasicMaterial color="#e0f2fe" transparent opacity={0.85} />
     </instancedMesh>
   );
-}
+});
 
-function PressBalloonGoal({
+const PressBalloonGoal = React.memo(function PressBalloonGoal({
   position,
   unlocked,
   celebrating,
@@ -2544,11 +2595,11 @@ function PressBalloonGoal({
       />
     </group>
   );
-}
+});
 
 const sakuraDummy = new THREE.Object3D();
 
-function SakuraSteamParticles({
+const SakuraSteamParticles = React.memo(function SakuraSteamParticles({
   arenaHalfSize,
   isPaused,
 }: {
@@ -2597,9 +2648,9 @@ function SakuraSteamParticles({
       <meshBasicMaterial color="#fbcfe8" transparent opacity={0.62} />
     </instancedMesh>
   );
-}
+});
 
-function PressShuttleGoal({
+const PressShuttleGoal = React.memo(function PressShuttleGoal({
   position,
   unlocked,
   celebrating,
@@ -2714,11 +2765,11 @@ function PressShuttleGoal({
       />
     </group>
   );
-}
+});
 
 const starDummy = new THREE.Object3D();
 
-function StarfieldSpaceDome({
+const StarfieldSpaceDome = React.memo(function StarfieldSpaceDome({
   arenaHalfSize,
   isPaused,
 }: {
@@ -2783,14 +2834,14 @@ function StarfieldSpaceDome({
       </instancedMesh>
     </group>
   );
-}
+});
 
 /**
  * High-Detail Industrial Motorized Conveyor Belt!
  * Features: steel side-frame rails with caution-chevron bumper trim, spinning steel end
  * drum rollers, moving ribbed rubber belt slats, bolted corner bumpers, and glowing LED direction arrows!
  */
-function ConveyorBeltVisual({
+const ConveyorBeltVisual = React.memo(function ConveyorBeltVisual({
   x,
   z,
   w,
@@ -2975,9 +3026,9 @@ function ConveyorBeltVisual({
       </group>
     </group>
   );
-}
+});
 
-function BouncePadVisual({
+const BouncePadVisual = React.memo(function BouncePadVisual({
   x,
   z,
   radius,
@@ -3016,9 +3067,9 @@ function BouncePadVisual({
       </mesh>
     </group>
   );
-}
+});
 
-function SeasonalFestivalOverlay({
+const SeasonalFestivalOverlay = React.memo(function SeasonalFestivalOverlay({
   season,
   arenaHalfSize,
   isPaused,
@@ -3121,9 +3172,9 @@ function SeasonalFestivalOverlay({
       ))}
     </group>
   );
-}
+});
 
-function GrandPianoProp({
+const GrandPianoProp = React.memo(function GrandPianoProp({
   position,
   nearPiano,
   showWorldLabels,
@@ -3186,9 +3237,9 @@ function GrandPianoProp({
       )}
     </group>
   );
-}
+});
 
-function PressSubmarineGoal({
+const PressSubmarineGoal = React.memo(function PressSubmarineGoal({
   position,
   unlocked,
   celebrating,
@@ -3266,9 +3317,9 @@ function PressSubmarineGoal({
       />
     </group>
   );
-}
+});
 
-function PressCannonGoal({
+const PressCannonGoal = React.memo(function PressCannonGoal({
   position,
   unlocked,
   celebrating,
@@ -3330,9 +3381,9 @@ function PressCannonGoal({
       />
     </group>
   );
-}
+});
 
-function UnderwaterFishSwarm({
+const UnderwaterFishSwarm = React.memo(function UnderwaterFishSwarm({
   arenaHalfSize,
   isPaused,
 }: {
@@ -3375,9 +3426,9 @@ function UnderwaterFishSwarm({
       <meshBasicMaterial color="#67e8f9" transparent opacity={0.8} />
     </instancedMesh>
   );
-}
+});
 
-function PressNinjaKiteGoal({
+const PressNinjaKiteGoal = React.memo(function PressNinjaKiteGoal({
   position,
   unlocked,
   celebrating,
@@ -3454,9 +3505,9 @@ function PressNinjaKiteGoal({
       />
     </group>
   );
-}
+});
 
-function PressJungleLiftGoal({
+const PressJungleLiftGoal = React.memo(function PressJungleLiftGoal({
   position,
   unlocked,
   celebrating,
@@ -3536,9 +3587,9 @@ function PressJungleLiftGoal({
       />
     </group>
   );
-}
+});
 
-function PressLunarRoverGoal({
+const PressLunarRoverGoal = React.memo(function PressLunarRoverGoal({
   position,
   unlocked,
   celebrating,
@@ -3627,9 +3678,9 @@ function PressLunarRoverGoal({
       />
     </group>
   );
-}
+});
 
-function AmbientMotes({
+const AmbientMotes = React.memo(function AmbientMotes({
   arenaHalfSize,
   isPaused,
 }: {
@@ -3672,7 +3723,7 @@ function AmbientMotes({
       <meshBasicMaterial color="#fde68a" transparent opacity={0.55} />
     </instancedMesh>
   );
-}
+});
 
 export const PrisonEnvironment = React.memo(function PrisonEnvironment({
   stage,
@@ -3910,26 +3961,8 @@ export const PrisonEnvironment = React.memo(function PrisonEnvironment({
         </mesh>
       </RigidBody>
 
-      {/* Architectural Structural Pilasters along North, West & East perimeter walls */}
-      {pilasterOffsets.map((pOff, idx) => (
-        <group key={`pil_${idx}`}>
-          {/* North pilaster */}
-          <mesh position={[pOff, wallHeight * 0.5, -half + 0.12]} castShadow>
-            <boxGeometry args={[0.68, wallHeight, 0.36]} />
-            <meshStandardMaterial color="#334155" roughness={0.78} metalness={0.22} />
-          </mesh>
-          {/* West pilaster */}
-          <mesh position={[-half + 0.12, wallHeight * 0.5, pOff]} castShadow>
-            <boxGeometry args={[0.36, wallHeight, 0.68]} />
-            <meshStandardMaterial color="#334155" roughness={0.78} metalness={0.22} />
-          </mesh>
-          {/* East pilaster */}
-          <mesh position={[half - 0.12, wallHeight * 0.5, pOff]} castShadow>
-            <boxGeometry args={[0.36, wallHeight, 0.68]} />
-            <meshStandardMaterial color="#334155" roughness={0.78} metalness={0.22} />
-          </mesh>
-        </group>
-      ))}
+      {/* Architectural Structural Pilasters along North, West & East perimeter walls (1 instanced draw call) */}
+      <PerimeterPilasters half={half} wallHeight={wallHeight} offsets={pilasterOffsets} />
 
       {/* Corner security watch-towers with tiered plinth, PBR masonry & beacon crown */}
       {[

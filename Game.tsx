@@ -192,6 +192,7 @@ import type {
   FloatingPopupItem,
   GadgetMode,
   Lang,
+  LaserGateSpec,
   LetterType,
   LightingTintId,
   MvpSummary,
@@ -206,14 +207,21 @@ import type {
   ScoopTone,
   SeasonTheme,
   ShakeLevel,
+  StageAnimalSpec,
+  StageGimmickSpec,
   UpgradeLevels,
   WeatherPreset,
 } from './types';
 import {isBodyAlive, tempVec3, toVec3} from './utils';
 import {GameState, gameAudio} from './utils/helper';
 
+const EMPTY_GIMMICKS: StageGimmickSpec[] = [];
+const EMPTY_ANIMALS: StageAnimalSpec[] = [];
+const EMPTY_LASERS: LaserGateSpec[] = [];
+const EMPTY_CAPTURED_PHOTOS: CapturedTabloidPhoto[] = [];
+
 export interface SceneProps {
-  gameState: GameState;
+  gameLevel: number;
   setGameState: React.Dispatch<React.SetStateAction<GameState>>;
   inputRef: MutableRefObject<InputSnapshot>;
   touchRef: MutableRefObject<TouchState>;
@@ -296,6 +304,7 @@ export interface SceneProps {
   poseRequestRef: MutableRefObject<number>;
   telemetryRef?: MutableRefObject<FrameTelemetry>;
   mapSnapshotRef?: MutableRefObject<DungeonMapSnapshot | null>;
+  mapOpenRef?: MutableRefObject<boolean>;
   showVisionRays?: boolean;
   gymCrowdSize?: number;
   gymRefillRequestRef?: MutableRefObject<number>;
@@ -362,9 +371,9 @@ const TINT_BG_MAP: Record<LightingTintId, string> = {
   emerald_matrix: '#062619',
 };
 
-function Scene(props: SceneProps) {
+const Scene = React.memo(function Scene(props: SceneProps) {
   const {
-    gameState,
+    gameLevel,
     setGameState,
     inputRef,
     touchRef,
@@ -424,7 +433,7 @@ function Scene(props: SceneProps) {
     shutterRequestRef,
     filmRemainingRef,
     filmUnlimited = false,
-    capturedPhotos = [],
+    capturedPhotos = EMPTY_CAPTURED_PHOTOS,
     onConsumeFilm,
     onRefillFilm,
     onViewfinderEval,
@@ -439,6 +448,7 @@ function Scene(props: SceneProps) {
     poseRequestRef,
     telemetryRef,
     mapSnapshotRef,
+    mapOpenRef,
     showVisionRays = false,
     gymCrowdSize = 4,
     gymRefillRequestRef,
@@ -497,7 +507,7 @@ function Scene(props: SceneProps) {
     () =>
       resolveActiveStage({
         playMode,
-        level: gameState.level || 1,
+        level: gameLevel || 1,
         infiniteFloor,
         activePuzzleId,
         mirrorMode,
@@ -505,7 +515,7 @@ function Scene(props: SceneProps) {
       }),
     [
       activePuzzleId,
-      gameState.level,
+      gameLevel,
       gymCrowdSize,
       infiniteFloor,
       mirrorMode,
@@ -706,7 +716,10 @@ function Scene(props: SceneProps) {
       craftedBonus: craftedBonusRef.current,
       balancedLoadout,
       graffitiCollectedInitially,
-      initialAlignment: typeof gameState.alignment === 'number' ? gameState.alignment : 0,
+      initialAlignment:
+        typeof gameStateRef.current.alignment === 'number'
+          ? gameStateRef.current.alignment
+          : 0,
       lang,
     }),
   );
@@ -2506,7 +2519,7 @@ function Scene(props: SceneProps) {
         });
       }
 
-      if (mapSnapshotRef) {
+      if (mapSnapshotRef && (!mapSnapshotRef.current || mapOpenRef?.current)) {
         mapSnapshotRef.current = {
           stage,
           dungeonArch,
@@ -2561,6 +2574,13 @@ function Scene(props: SceneProps) {
   const spawnPosition = useMemo<[number, number, number]>(
     () => [stage.spawnPos[0], 0.01, stage.spawnPos[1]],
     [stage.spawnPos],
+  );
+  const effectiveAccessoryLoadout = useMemo(
+    () =>
+      disguiseRankVisual > 0
+        ? {...accessoryLoadout, head: 'none' as const}
+        : accessoryLoadout,
+    [accessoryLoadout, disguiseRankVisual],
   );
 
   const activeBg = nightmareMode
@@ -2628,7 +2648,7 @@ function Scene(props: SceneProps) {
       />
 
       <StageGimmicksLayer
-        gimmicks={stage.gimmicks ?? []}
+        gimmicks={stage.gimmicks ?? EMPTY_GIMMICKS}
         graffitiPos={stage.graffitiPos}
         graffitiCollected={graffitiVisual}
         cameras={stage.cameras}
@@ -2650,7 +2670,7 @@ function Scene(props: SceneProps) {
       />
 
       <StageAnimalsLayer
-        animals={stage.animals ?? []}
+        animals={stage.animals ?? EMPTY_ANIMALS}
         lang={lang}
         isPaused={isPaused}
         showLabels={showWorldLabels}
@@ -3021,16 +3041,13 @@ function Scene(props: SceneProps) {
                     ? '#0f172a'
                     : playerBasePants
               }
+              isPaused={isPaused}
             />
           )}
           <group ref={playerAccessoryRigRef} visible={cameraPreset !== 'first_person'}>
           {!inBoxVisual && (
             <PlayerAccessories3D
-              loadout={
-                disguiseRankVisual > 0
-                  ? {...accessoryLoadout, head: 'none'}
-                  : accessoryLoadout
-              }
+              loadout={effectiveAccessoryLoadout}
               fallbackSingle={accessory}
             />
           )}
@@ -3200,6 +3217,7 @@ function Scene(props: SceneProps) {
             usingTouch={usingTouch}
             isTargetable={targetNpcId === spec.id}
             isBlackout={isBlackoutVisual || nightmareMode}
+            isPaused={isPaused}
             gazeTargetRef={playerGazePosRef}
             registerRefs={registerNpcRefs}
           />
@@ -3230,6 +3248,7 @@ function Scene(props: SceneProps) {
             showWorldLabels={
               showWorldLabels && (dMood !== 'patrol' || nearDogLabelId === spec.id)
             }
+            isPaused={isPaused}
             registerRefs={registerDogRefs}
           />
         );
@@ -3280,7 +3299,7 @@ function Scene(props: SceneProps) {
       {paperPlanesVisual.map((pl) => (
         <PaperPlaneMesh key={pl.id} plane={pl} registerPlaneRef={registerPlaneRef} />
       ))}
-      {(stage.lasers ?? []).map((las) => (
+      {(stage.lasers ?? EMPTY_LASERS).map((las) => (
         <LaserGateVisual
           key={las.id}
           spec={las}
@@ -3318,7 +3337,7 @@ function Scene(props: SceneProps) {
       />
     </group>
   );
-}
+});
 
 function canCreateWebGLContext(): boolean {
   if (typeof document === 'undefined') return true;
@@ -3386,7 +3405,7 @@ const INITIAL_CAMERA = {
   ] as [number, number, number],
 };
 
-export function Game(
+export const Game = React.memo(function Game(
   props: Omit<
     SceneProps,
     'inputRef' | 'onBlackoutVisualChange' | 'onFeverVisualChange' | 'usingTouch' | 'balancedLoadout'
@@ -3400,6 +3419,7 @@ export function Game(
   },
 ) {
   const {
+    exitChat: _exitChat,
     externalInputRef,
     lowGraphicsMode,
     ecoMode,
@@ -3692,4 +3712,4 @@ export function Game(
       )}
     </div>
   );
-}
+});

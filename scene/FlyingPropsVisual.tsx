@@ -142,7 +142,7 @@ function SingleFlyingProp({
   );
 }
 
-export function FlyingPropsLayer({
+export const FlyingPropsLayer = React.memo(function FlyingPropsLayer({
   propsList,
   registerRef,
 }: {
@@ -157,4 +157,4 @@ export function FlyingPropsLayer({
       ))}
     </group>
   );
-}
+});

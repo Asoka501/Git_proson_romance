@@ -9,7 +9,7 @@ import type {
 } from '../engine/photoScoring';
 import type {Lang} from '../types';
 
-export function PhotoViewfinderOverlay({
+export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay({
   evalRes,
   zoom,
   lang,
@@ -237,9 +237,9 @@ export function PhotoViewfinderOverlay({
       </div>
     </div>
   );
-}
+});
 
-export function CapturedPhotoGalleryModal({
+export const CapturedPhotoGalleryModal = React.memo(function CapturedPhotoGalleryModal({
   photos,
   lang,
   onClose,
@@ -322,14 +322,14 @@ export function CapturedPhotoGalleryModal({
       </div>
     </div>
   );
-}
+});
 
 /**
  * Stage Clear / Victory Embedded Live 3D Captured Photo Contact Sheet!
  * Displays every real 3D photo snapped with [P] during the cleared night, highlighting
  * the highest-scoring shot as the Front-Page Cover with 1-click PNG download!
  */
-export function StagePhotoContactSheet({
+export const StagePhotoContactSheet = React.memo(function StagePhotoContactSheet({
   photos,
   lang,
   isDarkPaper = false,
@@ -429,4 +429,4 @@ export function StagePhotoContactSheet({
       )}
     </div>
   );
-}
+});

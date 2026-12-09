@@ -335,7 +335,7 @@ function SingleAccessoryMesh({id}: {id: AccessoryId}) {
 }
 
 /** Renders up to 4 simultaneous accessory slots (Head, Face, Back, Buddy) cleanly! */
-export function PlayerAccessories3D({
+export const PlayerAccessories3D = React.memo(function PlayerAccessories3D({
   loadout,
   fallbackSingle,
 }: {
@@ -360,4 +360,4 @@ export function PlayerAccessories3D({
       ))}
     </group>
   );
-}
+});

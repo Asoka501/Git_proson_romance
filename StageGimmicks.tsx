@@ -18,7 +18,7 @@ import {
 } from './engine/propAssets';
 import type {Lang, SecurityCameraSpec, StageGimmickSpec} from './types';
 
-function SingleGimmickMesh({
+const SingleGimmickMesh = React.memo(function SingleGimmickMesh({
   spec,
   lang,
   isPaused,
@@ -1813,7 +1813,7 @@ function SingleGimmickMesh({
       )}
     </group>
   );
-}
+});
 
 let _pressChopperTexCache: THREE.CanvasTexture | null = null;
 function getPressChopperLiveryTexture(): THREE.CanvasTexture | null {
@@ -1857,7 +1857,7 @@ function getPressChopperLiveryTexture(): THREE.CanvasTexture | null {
  * - Space/Lunar: Sleek Orbital Press Recon Shuttle with delta wings & glowing cyan ion thrusters
  * - Gold Pyramid / Airship / Clocktower: Gilded Steampunk Press Airship with striped envelope & twin gondolas
  */
-function PerimeterBackgroundVehicle({
+const PerimeterBackgroundVehicle = React.memo(function PerimeterBackgroundVehicle({
   halfSize,
   floorType,
   isPaused,
@@ -2208,9 +2208,9 @@ function PerimeterBackgroundVehicle({
       </mesh>
     </group>
   );
-}
+});
 
-export function StageGimmicksLayer({
+export const StageGimmicksLayer = React.memo(function StageGimmicksLayer({
   gimmicks,
   graffitiPos,
   graffitiCollected,
@@ -2313,9 +2313,9 @@ export function StageGimmicksLayer({
       )}
     </group>
   );
-}
+});
 
-function GraffitiArtMuralProp({
+const GraffitiArtMuralProp = React.memo(function GraffitiArtMuralProp({
   position,
   showLabel,
   usingTouch,
@@ -2394,4 +2394,4 @@ function GraffitiArtMuralProp({
       )}
     </group>
   );
-}
+});

@@ -6,7 +6,7 @@
  * Orientation: Strictly authored facing -Z. Floor Alignment: Feet/paws/hooves at Y = 0.
  */
 import {useFrame} from '@react-three/fiber';
-import {forwardRef, useEffect, useMemo, useRef} from 'react';
+import React, {forwardRef, useEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import {
   createQuadrupedSkeleton,
@@ -45,6 +45,7 @@ export interface ProceduralAnimalProps {
   position?: [number, number, number];
   rotation?: [number, number, number];
   castShadow?: boolean;
+  isPaused?: boolean;
 }
 
 interface AnimalAddonGeoBank {
@@ -220,23 +221,23 @@ export function useSkinnedQuadruped(params: {
   useEffect(() => {
     const {mesh, mats} = skinned;
     mesh.castShadow = castShadow;
-    mats[QMAT_COAT].map = coatTex ?? null;
-    mats[QMAT_COAT].color.set(coatTex ? '#ffffff' : coatColor);
-    mats[QMAT_COAT].needsUpdate = true;
+    const prevCoatHasMap = Boolean(mats[QMAT_COAT].map);
+    const nextCoatMap = coatTex ?? null;
+    mats[QMAT_COAT].map = nextCoatMap;
+    mats[QMAT_COAT].color.set(nextCoatMap ? '#ffffff' : coatColor);
+    if (prevCoatHasMap !== Boolean(nextCoatMap)) {
+      mats[QMAT_COAT].needsUpdate = true;
+    }
 
-    mats[QMAT_SOCK].map = null;
     mats[QMAT_SOCK].color.set(sockColor);
-    mats[QMAT_SOCK].needsUpdate = true;
-
-    mats[QMAT_PAW].map = null;
     mats[QMAT_PAW].color.set(pawColor);
-    mats[QMAT_PAW].needsUpdate = true;
   }, [castShadow, coatColor, coatTex, pawColor, skinned, sockColor]);
 
   return skinned;
 }
 
-export const AnimalCharacter = forwardRef<THREE.Group, ProceduralAnimalProps>(
+export const AnimalCharacter = React.memo(
+  forwardRef<THREE.Group, ProceduralAnimalProps>(
   function AnimalCharacter(
     {
       type = 'dog',
@@ -246,6 +247,7 @@ export const AnimalCharacter = forwardRef<THREE.Group, ProceduralAnimalProps>(
       position = DEFAULT_POSITION,
       rotation = DEFAULT_ROTATION,
       castShadow = true,
+      isPaused = false,
     }: ProceduralAnimalProps,
     ref,
   ) {
@@ -321,8 +323,15 @@ export const AnimalCharacter = forwardRef<THREE.Group, ProceduralAnimalProps>(
     const backLeftLeg = useRef<THREE.Group>(null);
     const backRightLeg = useRef<THREE.Group>(null);
     const blinkSeedRef = useRef(Math.random() * 4.0);
+    const hasTickedRef = useRef(false);
+
+    useEffect(() => {
+      hasTickedRef.current = false;
+    }, [type, state]);
 
     useFrame(({clock}) => {
+      if (isPaused && hasTickedRef.current) return;
+      hasTickedRef.current = true;
       const t = clock.getElapsedTime();
       const speed = state === 'run' ? 14.5 : state === 'walk' ? 8.8 : 2.6;
       const intensity = state === 'idle' ? 0 : state === 'run' ? 0.52 : 0.32;
@@ -899,7 +908,7 @@ export const AnimalCharacter = forwardRef<THREE.Group, ProceduralAnimalProps>(
       </group>
     );
   },
-);
+));
 
 function ChickenLeg({castShadow}: {castShadow: boolean}) {
   return (
