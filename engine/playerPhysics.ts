@@ -308,6 +308,7 @@ export function stepPlayerPhysics(params: {
   dungeonArch?: StageDungeonArch;
   dungeonRt?: DungeonArchRuntime;
   npcs?: RuntimeNpc[];
+  smokeClouds?: Array<{x: number; z: number; timer: number}>;
   cameraOrbitYaw?: number;
   dirty?: import('./simTypes').VisualDirtyFlags;
   onArchDirty?: () => void;
@@ -333,6 +334,7 @@ export function stepPlayerPhysics(params: {
     dungeonArch,
     dungeonRt,
     npcs = [],
+    smokeClouds = [],
     cameraOrbitYaw,
     dirty,
     onArchDirty,
@@ -374,6 +376,8 @@ export function stepPlayerPhysics(params: {
   const onStairForSlide = Boolean(
     dungeonArch && isPointOnStairRamp(s.px, s.pz, s.py, dungeonArch),
   );
+  // v10.0 Idea #4: Parkour Vault -> Landing Instant Slide 2-Chain Turbo Boost (+80pt!)
+  const isParkourChainSlide = s.vaultLandWindowTimer > 0;
   if (
     sneakJustPressed &&
     !s.isHiding &&
@@ -383,42 +387,60 @@ export function stepPlayerPhysics(params: {
     s.springHopTimer <= 0 &&
     s.slideTimer <= 0 &&
     s.slideCooldown <= 0 &&
-    curSpdPre > 4.6
+    (curSpdPre > 4.6 || isParkourChainSlide)
   ) {
-    const dirM = Math.max(0.001, curSpdPre);
-    const stairBoost = onStairForSlide ? 1.56 : 1.42;
-    const sSpd = Math.min(12.8, curSpdPre * stairBoost);
-    s.slideTimer = onStairForSlide ? 0.52 : 0.38;
+    const useDirX = curSpdPre > 0.4 ? s.vx / curSpdPre : -Math.sin(s.rotY);
+    const useDirZ = curSpdPre > 0.4 ? s.vz / curSpdPre : -Math.cos(s.rotY);
+    const baseChainSpd = Math.max(curSpdPre, isParkourChainSlide ? 7.6 : 4.6);
+    const stairBoost = isParkourChainSlide ? 1.62 : onStairForSlide ? 1.56 : 1.42;
+    const sSpd = Math.min(13.4, baseChainSpd * stairBoost);
+    s.slideTimer = isParkourChainSlide ? 0.5 : onStairForSlide ? 0.52 : 0.38;
+    s.fromCrawlSlide = false;
     s.slideCooldown = 1.05;
-    s.slideVx = (s.vx / dirM) * sSpd;
-    s.slideVz = (s.vz / dirM) * sSpd;
-    s.invulnTimer = Math.max(s.invulnTimer, 0.36);
+    s.slideVx = useDirX * sSpd;
+    s.slideVz = useDirZ * sSpd;
+    s.invulnTimer = Math.max(s.invulnTimer, 0.4);
     gameAudio.playSlideScreech();
-    sink.onHapticPulse(16);
+    if (isParkourChainSlide) {
+      s.vaultLandWindowTimer = 0;
+      gameAudio.playPowerupChime();
+      sink.awardScoop(
+        80,
+        '【⚡連続パルクール・スライド加速 +80pt!!】飛び越え着地からゼロ硬直で超速スライドへ連携!!',
+        '[⚡PARKOUR CHAIN SLIDE +80pt!!] Chained vault landing directly into turbo slide!!',
+        'justice',
+        {countsCombo: false, popupPos: [s.px, s.py + 2.05, s.pz], popupSuffix: '⚡連続パルクール+80!'},
+      );
+    } else {
+      sink.spawnPopup(
+        s.px,
+        s.py + 1.9,
+        s.pz,
+        onStairForSlide
+          ? isEn
+            ? '⚡ STAIR RAIL SLIDE!!'
+            : '⚡ 階段スライディング降下!!'
+          : isEn
+            ? '👟 POWER SLIDE!!'
+            : '👟 低空スライディング!!',
+        onStairForSlide
+          ? 'text-amber-100 bg-indigo-950 border-amber-300'
+          : 'text-sky-100 bg-slate-900 border-sky-300',
+      );
+    }
+    sink.onHapticPulse(isParkourChainSlide ? [18, 10, 22] : 16);
     sink.spawnBurst(
       s.px,
       s.py + 0.18,
       s.pz,
-      onStairForSlide ? '#facc15' : '#e2e8f0',
-      onStairForSlide ? 16 : 12,
-    );
-    sink.spawnPopup(
-      s.px,
-      s.py + 1.9,
-      s.pz,
-      onStairForSlide
-        ? isEn
-          ? '⚡ STAIR RAIL SLIDE!!'
-          : '⚡ 階段スライディング降下!!'
-        : isEn
-          ? '👟 POWER SLIDE!!'
-          : '👟 低空スライディング!!',
-      onStairForSlide
-        ? 'text-amber-100 bg-indigo-950 border-amber-300'
-        : 'text-sky-100 bg-slate-900 border-sky-300',
+      isParkourChainSlide || onStairForSlide ? '#facc15' : '#e2e8f0',
+      isParkourChainSlide || onStairForSlide ? 18 : 12,
     );
   }
   const isSliding = s.slideTimer > 0;
+  if (!isSliding && s.fromCrawlSlide) {
+    s.fromCrawlSlide = false;
+  }
   if (isSliding) {
     s.slideTimer = Math.max(0, s.slideTimer - dt);
     // v9.3 Idea #4: High-speed Stair Ramp Descent Slide Sparks & Momentum!
@@ -519,16 +541,27 @@ export function stepPlayerPhysics(params: {
             '"WHOA!! SWEPT RIGHT OFF MY FEET BY A POWER SLIDE 👟💥"',
             'bg-sky-100 text-slate-950 border-sky-500',
           );
+          // v9.9 Idea #4: Under-Table Ninja Pop-Out Slide Leg Sweep Upgrade (+220pt!!)
+          const isCrawlPopOut = s.fromCrawlSlide;
+          if (isCrawlPopOut) {
+            s.fromCrawlSlide = false;
+            gameAudio.playGoldenShotFanfare();
+            sink.spawnBurst(g.x, 1.0, g.z, '#fde047', 16);
+          }
           sink.awardScoop(
-            180,
-            `【👟スライディング足払いKO!!】低空スライディングで${g.spec.name}の足元をすくい帽子ごと大転倒!!`,
-            `[👟POWER SLIDE SWEEP KO!!] Tripped ${g.spec.nameEn} off their feet & sent their cap flying!!`,
+            isCrawlPopOut ? 220 : 180,
+            isCrawlPopOut
+              ? `【🥷机下飛び出し足払い +220pt!!】テーブル下からの電光石火スライドで${g.spec.name}を華麗に転倒KO!!`
+              : `【👟スライディング足払いKO!!】低空スライディングで${g.spec.name}の足元をすくい帽子ごと大転倒!!`,
+            isCrawlPopOut
+              ? `[🥷UNDER-TABLE POP-OUT SWEEP +220pt!!] Slid straight from under the table to trip ${g.spec.nameEn}!!`
+              : `[👟POWER SLIDE SWEEP KO!!] Tripped ${g.spec.nameEn} off their feet & sent their cap flying!!`,
             'ambush',
             {
               alignmentDelta: -10,
               majorFlash: true,
               popupPos: [g.x, 2.4, g.z],
-              popupSuffix: '👟足払いKO!',
+              popupSuffix: isCrawlPopOut ? '🥷机下足払い+220!' : '👟足払いKO!',
             },
           );
           sink.checkStageMissionComplete();
@@ -547,6 +580,18 @@ export function stepPlayerPhysics(params: {
   if (inCrawlCover && !wasInCrawl && !isSliding) {
     // Tactile soft duck puff when smoothly dropping down to crawl under a table/duct!
     sink.spawnBurst(s.px, 0.22, s.pz, '#94a3b8', 5);
+    if (lowCoverKind === 'crawl_duct') {
+      gameAudio.playDuctEcho();
+      s.ductEchoTimer = 0.65;
+    }
+  }
+  // v9.8 Idea #8: Hollow metallic air-duct resonance while crawling inside a ventilation duct!
+  if (lowCoverKind === 'crawl_duct' && rawMag > 0.15) {
+    s.ductEchoTimer -= dt;
+    if (s.ductEchoTimer <= 0) {
+      s.ductEchoTimer = 0.62;
+      gameAudio.playDuctEcho();
+    }
   }
 
   if (s.skidTimer > 0) s.skidTimer = Math.max(0, s.skidTimer - dt);
@@ -630,7 +675,7 @@ export function stepPlayerPhysics(params: {
         true,
       );
       pVisual.visible = true;
-      gameAudio.playCrispClick();
+      gameAudio.playLockerLatch(false);
       sink.spawnBurst(s.hideReturnX, 1.0, s.hideReturnZ, '#38bdf8', 8);
 
       if (
@@ -715,7 +760,8 @@ export function stepPlayerPhysics(params: {
       (isOnIce && s.comedyDisguise !== 'astronaut'
         ? FEEL_TUNING.iceSpeedMult
         : 1.0) *
-      (s.speedBoostTimer > 0 ? 1.24 : 1.0);
+      (s.speedBoostTimer > 0 ? 1.24 : 1.0) *
+      (s.smokeDashTimer > 0 ? 1.25 : 1.0);
     const sneakBonus = 1 + upgrades.sneak_shoes * 0.12;
     const onStairNow =
       dungeonArch && isPointOnStairRamp(s.px, s.pz, s.py, dungeonArch);
@@ -802,6 +848,30 @@ export function stepPlayerPhysics(params: {
     }
 
     const curSpeed = Math.hypot(s.vx, s.vz);
+
+    // v9.7 Idea #6: CO2 / Rose Smoke-Screen Dash/Slide Speed Boost (+25% speed for 3.0s!)
+    if (
+      smokeClouds.length > 0 &&
+      (isSliding || curSpeed > baseSpeed * 0.65) &&
+      smokeClouds.some((sm) => Math.hypot(sm.x - s.px, sm.z - s.pz) < 3.4)
+    ) {
+      const freshSmokeDash = s.smokeDashTimer < 0.8;
+      s.smokeDashTimer = 3.0;
+      if (freshSmokeDash) {
+        gameAudio.playDodgeWhoosh();
+        sink.spawnBurst(s.px, s.py + 0.9, s.pz, '#f8fafc', 16);
+        sink.spawnPopup(
+          s.px,
+          s.py + 2.15,
+          s.pz,
+          isEn ? '💨 SMOKE DASH BOOST +25%!!' : '💨 白煙ダッシュ加速 +25%!!',
+          'text-cyan-100 bg-slate-900 border-cyan-300',
+        );
+      }
+    }
+    if (s.smokeDashTimer > 0 && curSpeed > 1.2 && Math.random() < 0.55) {
+      sink.spawnBurst(s.px, s.py + 0.45, s.pz, '#e2e8f0', 2);
+    }
     isMakingFootstepNoise =
       !isSneaking &&
       !s.inCardboardBox &&
@@ -887,6 +957,10 @@ export function stepPlayerPhysics(params: {
       curSpeed >= FEEL_TUNING.wallHugMaxSpeed
     ) {
       wallCover.active = false;
+    }
+    // v9.7 Idea #3: Wall-Hug Cover primes the 3.5s Quick Corner-Ambush KO Window!
+    if (wallCover.active) {
+      s.wallCornerAmbushTimer = Math.max(s.wallCornerAmbushTimer, 3.5);
     }
 
     let turnVel = 0;
@@ -1168,6 +1242,10 @@ export function stepPlayerPhysics(params: {
     if (s.springHopTimer > 0) {
       const wasStartingHop = s.springHopTimer >= 0.46;
       s.springHopTimer = Math.max(0, s.springHopTimer - dt);
+      if (s.springHopTimer <= 0) {
+        // v10.0 Idea #4: Open 0.85s Zero-Lag Landing Window for Parkour Chain Slide!
+        s.vaultLandWindowTimer = 0.85;
+      }
       if (wasStartingHop && s.vy < 8.5) {
         s.vy = 10.8;
       }
@@ -1268,6 +1346,8 @@ export function stepPlayerPhysics(params: {
           dungeonRt.openDoorIds.add(dr.id);
           rebuildClosedArchBlockers(dungeonArch, dungeonRt);
           onArchDirty?.();
+          // v9.6 Idea #7: Open 4.5s Door-Bash -> Surprise Doorway Love Confession Combo Window!
+          s.doorBashTimer = 4.5;
           s.shakeTimer = Math.max(s.shakeTimer, 0.28);
           s.cameraTrauma = Math.max(s.cameraTrauma, 0.6);
           gameAudio.playDoorBash();

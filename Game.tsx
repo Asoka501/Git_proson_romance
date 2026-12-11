@@ -318,6 +318,9 @@ export interface SceneProps {
   selfieMode?: boolean;
   selfiePose?: SelfiePoseId;
   onGoldenLensSecChange?: (sec: number) => void;
+  onPhotoStreakChange?: (streak: number) => void;
+  onRomancePhotoFlash?: () => void;
+  dojoResetRequestRef?: MutableRefObject<number>;
   cctvCamIndex?: number;
   fakeAlarmRequestRef?: MutableRefObject<number>;
   onViewfinderZoomChange?: (nextZoom: number) => void;
@@ -499,6 +502,9 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     selfieMode = false,
     selfiePose = 'peace',
     onGoldenLensSecChange,
+    onPhotoStreakChange,
+    onRomancePhotoFlash,
+    dojoResetRequestRef,
     cctvCamIndex = -1,
     fakeAlarmRequestRef,
     shutterRequestRef,
@@ -597,6 +603,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
   const lastBreathSteadyRef = useRef(false);
   const lastCastDoneRef = useRef(-1);
   const lastGoldenLensSecRef = useRef(0);
+  const lastBlackoutFlickerRef = useRef(false);
   // v8.8 Idea #9: Dynamic Time-of-Day Deadline Shift (Midnight -> Pre-Dawn Crimson -> Golden Magic Hour!)
   const [dawnPhase, setDawnPhase] = useState<'midnight' | 'predawn' | 'magichour'>('midnight');
   const initialStageTimerRef = useRef<number>(90);
@@ -2048,6 +2055,51 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       activeTelemetry.fps = activeTelemetry.fps * 0.88 + (1 / realDt) * 0.12;
     }
 
+    // v9.9 Idea #9: Tutorial Dojo 1-Tap Reset Practice Targets (guards, extinguishers, bells!)
+    if (dojoResetRequestRef && dojoResetRequestRef.current > 0) {
+      dojoResetRequestRef.current = 0;
+      for (let i = 0; i < npcsRef.current.length; i++) {
+        const n = npcsRef.current[i];
+        n.mood = 'patrol';
+        n.moodTimer = 0;
+        n.detectGauge = 0;
+        n.koHp = n.maxKoHp;
+        n.partnerId = null;
+        n.hatDetached = false;
+        n.hiddenInLocker = false;
+        n.photoCooldown = 0;
+        n.turnLookTimer = 0;
+        n.x = n.spec.waypoints[0][0];
+        n.z = n.spec.waypoints[0][1];
+        n.y = 0;
+        n.waypointIdx = 0;
+        if (n.groupRef) {
+          n.groupRef.visible = true;
+          n.groupRef.position.set(n.x, 0, n.z);
+        }
+        spawnBurst(n.x, 1.4, n.z, '#38bdf8', 12);
+      }
+      for (let i = 0; i < s.extinguishers.length; i++) {
+        s.extinguishers[i].popped = false;
+      }
+      for (let i = 0; i < s.alarmBells.length; i++) {
+        s.alarmBells[i].cooldown = 0;
+        s.alarmBells[i].ringTimer = 0;
+      }
+      s.photographedNpcIds.length = 0;
+      dirty.moodsDirty = true;
+      setExtinguishersVisual(s.extinguishers.map((ex) => ({...ex})));
+      setAlarmBellsVisual(s.alarmBells.map((bl) => ({...bl})));
+      gameAudio.playPowerupChime();
+      spawnPopup(
+        s.px,
+        s.py + 2.3,
+        s.pz,
+        isEn ? '🔄 DOJO TARGETS RESET!' : '🔄 練習ターゲット全員復帰！',
+        'text-sky-100 bg-sky-950 border-sky-300',
+      );
+    }
+
     // Action Gym one-tap gadget refill hook
     if (gymRefillRequestRef && gymRefillRequestRef.current > 0) {
       gymRefillRequestRef.current = 0;
@@ -2579,6 +2631,19 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       sink,
     });
 
+    // v9.9 Idea #6: Blackout Breaker Last-2.5s Electrical Recovery Light Flicker Warning!
+    if (s.blackoutTimer > 0 && s.blackoutTimer <= 2.5) {
+      const flickerLit = Math.sin(elapsedTime * 26) > 0.25;
+      if (flickerLit !== lastBlackoutFlickerRef.current) {
+        lastBlackoutFlickerRef.current = flickerLit;
+        onBlackoutVisualChange(!flickerLit);
+        if (flickerLit) gameAudio.playScoreTick(0.45);
+      }
+    } else if (lastBlackoutFlickerRef.current) {
+      lastBlackoutFlickerRef.current = false;
+      onBlackoutVisualChange(s.blackoutTimer > 0);
+    }
+
     // --- STAGE 3: Player Physics, Passive Gimmicks & Roaming Animals ---
     const tPhys0 = performance.now();
     const steamNow = Math.floor(elapsedTime / 4.5) % 2 === 0;
@@ -2590,6 +2655,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       dungeonArch,
       dungeonRt: dungeonRtRef.current,
       npcs: npcsRef.current,
+      smokeClouds: poolsRef.current.smokeClouds,
       dirty,
       onArchDirty: syncArchVisual,
       body,
@@ -3372,9 +3438,45 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             onBurstProgressChange?.(0);
             const edNum = photoEditionCountRef.current++;
             const stageTitle = isEn ? stage.nameEn : stage.name;
+            // v9.6 Idea #1: Full Multiplier Parity for 3-Shot Comic Burst (Golden Lens ×1.35 + Filter + Hypno + Selfie!)
+            const isGoldenBurst = s.goldenLensTimer > 0;
+            const burstShotText = `${bestEv.headlineJa} ${bestEv.breakdownTagsJa.join(' ')}`;
+            const isBurstRom = /密会|三角|メロメロ|そよ風|宴会/.test(burstShotText);
+            const isBurstChaos = /KO|乱闘|バナナ|帽子|驚愕|同時/.test(burstShotText);
+            const hasDirector = bestEv.subjects.some((sub) => {
+              const targetN = npcsRef.current.find((n) => n.spec.id === sub.id);
+              return (
+                targetN &&
+                (targetN.spec.role === 'director' ||
+                  targetN.spec.role === 'inspector_boss')
+              );
+            });
+            const burstFilterMult =
+              cameraLensFilter === 'shojo' && isBurstRom
+                ? 1.22
+                : cameraLensFilter === 'noir' && (isBurstChaos || hasDirector)
+                  ? 1.18
+                  : 1.0;
+            // v9.8 Idea #1: Paparazzi Zone Consecutive A/S/S+ Photo Streak (×1.25 at >=2!)
+            const burstGoodRank =
+              bestEv.rank === 'A' || bestEv.rank === 'S' || bestEv.rank === 'S+';
+            s.photoStreakCount = burstGoodRank ? s.photoStreakCount + 1 : 0;
+            onPhotoStreakChange?.(s.photoStreakCount);
+            const burstZoneMult = s.photoStreakCount >= 2 ? 1.25 : 1.0;
+            const burstGoldenMult = isGoldenBurst ? 1.35 : 1.0;
+            const burstScore = Math.round(
+              (bestEv.totalScore + 150) *
+                burstGoldenMult *
+                burstFilterMult *
+                burstZoneMult,
+            );
+            const finalBestEv: ViewfinderEvalResult =
+              burstGoldenMult * burstFilterMult * burstZoneMult > 1.01
+                ? {...bestEv, totalScore: burstScore}
+                : bestEv;
             const dataUrl = compose3PanelMangaScoop({
               frames,
-              bestEval: bestEv,
+              bestEval: finalBestEv,
               stageName: stageTitle,
               editionNum: edNum,
               lang: langNow,
@@ -3384,16 +3486,21 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             const subjectCount = bestEv.subjects.filter(
               (sub) => !sub.id.startsWith('prop_'),
             ).length;
-            const hasDirector = bestEv.subjects.some((sub) => {
-              const targetN = npcsRef.current.find((n) => n.spec.id === sub.id);
-              return (
-                targetN &&
-                (targetN.spec.role === 'director' ||
-                  targetN.spec.role === 'inspector_boss')
-              );
-            });
             const stripTags = [
               isEn ? '📖 3-PANEL COMIC STRIP' : '📖 朝刊3コマ劇画',
+              ...(s.photoStreakCount >= 2
+                ? [
+                    isEn
+                      ? `📸 ZONE ×${s.photoStreakCount} (×1.25)`
+                      : `📸 パパラッチゾーン×${s.photoStreakCount} (×1.25)`,
+                  ]
+                : []),
+              ...(isGoldenBurst
+                ? [isEn ? '🌟 GOLDEN LENS ×1.35' : '🌟 黄金レンズ ×1.35']
+                : []),
+              ...(selfieMode
+                ? [isEn ? '🤳 SELFIE COMIC' : '🤳 自撮り3コマ']
+                : []),
               ...(isEn ? bestEv.breakdownTagsEn : bestEv.breakdownTagsJa),
             ];
             const photo: CapturedTabloidPhoto = {
@@ -3403,12 +3510,14 @@ const Scene = React.memo(function Scene(props: SceneProps) {
                 ? `[3-PANEL COMIC] ${bestEv.headlineEn}`
                 : `【3コマ劇画】${bestEv.headlineJa}`,
               rank: bestEv.rank,
-              score: bestEv.totalScore + 150,
+              score: burstScore,
               stageName: stageTitle,
               timestamp: new Date().toLocaleTimeString(),
               tags: stripTags,
               rarity: bestEv.bestRarity,
               faceAngle: bestEv.bestFaceAngle,
+              isMiracle: bestEv.isMiracle,
+              primarySubjectName: bestEv.primarySubjectName,
               scoreBreakdown: stripTags.slice(0, 3),
               vantage2F,
               subjectCount,
@@ -3416,17 +3525,56 @@ const Scene = React.memo(function Scene(props: SceneProps) {
               is3PanelComic: true,
             };
             onPhotoCaptured?.(photo);
+            if (isBurstRom) onRomancePhotoFlash?.();
+            if (s.photoStreakCount >= 2) {
+              gameAudio.playPhotoStreakChime(s.photoStreakCount);
+            }
             s.boardPhotoCount += 1;
             s.boardFreshTimer = 28.0;
             checkRivalRaceBeat(bestEv);
-            const vantageMult = s.py > 1.35 ? 1.25 : 1.0;
-            const awardPts = Math.round((bestEv.totalScore * 0.55 + 150) * vantageMult);
+            const vantageMult =
+              (s.py > 1.35 ? 1.25 : 1.0) *
+              (roguePerks.includes('hypno_lens') ? 1.65 : 1.0);
+            const awardPts = Math.round(burstScore * 0.62 * vantageMult);
             gameAudio.playFilmWind();
-            if (
+            if (bestEv.isMiracle) {
+              // v10.0 Idea #7: Dedicated Grand Drum Fanfare + Press Crowd Flash for 👑 MIRACLE S+!
+              gameAudio.playMiracleFanfare();
+            } else if (
               bestEv.rank === 'S+' ||
+              isGoldenBurst ||
+              bestEv.doubleFaceLock ||
               (bestEv.bestRarity === 'UR' && bestEv.bestFaceAngle === 'front')
             ) {
               gameAudio.playGoldenShotFanfare();
+            }
+            // v9.6 Idea #1: Boss Weakpoint Front-Face Flash Stagger works on 3-Shot Burst too!
+            for (const sub of bestEv.subjects) {
+              if (sub.faceAngle !== 'front') continue;
+              const bossN = npcsRef.current.find((n) => n.spec.id === sub.id);
+              if (
+                bossN &&
+                bossN.mood !== 'stunned' &&
+                !bossN.hiddenInLocker &&
+                (bossN.spec.role === 'director' || bossN.spec.role === 'inspector_boss')
+              ) {
+                bossN.mood = 'stunned';
+                bossN.moodTimer = Math.max(bossN.moodTimer, 3.0);
+                bossN.detectGauge = 0;
+                bossN.reactionKind = 'hat_shock';
+                bossN.reactionDuration = 1.45;
+                bossN.reactionTimer = 1.45;
+                dirty.moodsDirty = true;
+                spawnBurst(bossN.x, bossN.y + 1.9, bossN.z, '#facc15', 22);
+                sink.awardScoop(
+                  300,
+                  `【👑ボス弱点3連写特写 +300pt!!】${bossN.spec.name}を連続フラッシュで強制ひるみ!!`,
+                  `[👑BOSS 3-SHOT FLASH +300pt!!] Staggered ${bossN.spec.nameEn} with a comic burst!!`,
+                  'goal',
+                  {majorFlash: true, popupSuffix: '👑3連弱点+300!'},
+                );
+                break;
+              }
             }
             for (const sub of bestEv.subjects) {
               if (!sub.id.startsWith('prop_') && !s.photographedNpcIds.includes(sub.id)) {
@@ -3448,6 +3596,41 @@ const Scene = React.memo(function Scene(props: SceneProps) {
                   spawnBurst(targetN.x, targetN.y + 1.75, targetN.z, '#fef08a', 6);
                 }
               }
+            }
+            const castTotalB = npcsRef.current.filter(
+              (n) => n.spec.role !== 'clean_bot',
+            ).length;
+            onCastPhotoProgressChange?.(s.photographedNpcIds.length, castTotalB);
+            // Also evaluate Photo Bingo Missions on 3-Shot Comic Burst!
+            const markBurstMission = (
+              id: 'romance' | 'stealth_vantage' | 'chaos_action',
+              cond: boolean,
+            ) => {
+              if (!cond) return;
+              const mm = s.photoMissions.find((x) => x.id === id);
+              if (mm && !mm.done) {
+                mm.done = true;
+                s.stageScoop += 150;
+                setGameState((prev) => ({...prev, score: prev.score + 150}));
+              }
+            };
+            markBurstMission('romance', isBurstRom);
+            markBurstMission(
+              'stealth_vantage',
+              bestEv.subjects.length > 0 &&
+                (moveRes.effectiveSneaking || moveRes.inCrawlCover || s.py > 1.35),
+            );
+            markBurstMission('chaos_action', isBurstChaos || subjectCount >= 2);
+            if (!s.photoBingoBonusAwarded && s.photoMissions.every((x) => x.done)) {
+              s.photoBingoBonusAwarded = true;
+              gameAudio.playVictoryFanfare();
+              sink.awardScoop(
+                400,
+                '【📸完全制覇!! 今夜の激写ビンゴ全3問クリア +400pt!!】',
+                '[📸PHOTO BINGO SWEEP!! All 3 Tonight’s Photo Missions Cleared +400pt!!]',
+                'goal',
+                {majorFlash: true, popupSuffix: '📸BINGO+400!'},
+              );
             }
             s.bestShotCount += 1;
             sink.onCareerDelta({totalBestShots: 1});
@@ -3491,16 +3674,26 @@ const Scene = React.memo(function Scene(props: SceneProps) {
               'text-red-100 bg-red-950 border-red-400',
             );
           } else {
-            // v9.1 Idea #9 Last-Film ×1.15 + v9.5 Idea #7 Golden Lens Fever ×1.35!
+            // v9.1 Idea #9 Last-Film ×1.15 + v9.5 Idea #7 Golden Lens ×1.35 + v9.8 Idea #1 Photo Zone ×1.25!
+            const isGoodRank =
+              evalRes.rank === 'A' || evalRes.rank === 'S' || evalRes.rank === 'S+';
+            s.photoStreakCount = isGoodRank ? s.photoStreakCount + 1 : 0;
+            onPhotoStreakChange?.(s.photoStreakCount);
+            const isPhotoZone = s.photoStreakCount >= 2;
             const isLastFilmShot =
               !filmUnlimited && Boolean(filmRemainingRef && filmRemainingRef.current === 1);
             const isGoldenLens = s.goldenLensTimer > 0;
             const totalShotMult =
-              (isLastFilmShot ? 1.15 : 1.0) * (isGoldenLens ? 1.35 : 1.0);
+              (isLastFilmShot ? 1.15 : 1.0) *
+              (isGoldenLens ? 1.35 : 1.0) *
+              (isPhotoZone ? 1.25 : 1.0);
             if (!filmUnlimited) onConsumeFilm?.();
             gameAudio.playCameraShutter();
             gameAudio.playFilmWind();
-            if (
+            if (evalRes.isMiracle) {
+              // v10.0 Idea #7: Dedicated Grand Drum Fanfare + Press Crowd Flash for 👑 MIRACLE S+!
+              gameAudio.playMiracleFanfare();
+            } else if (
               evalRes.rank === 'S+' ||
               evalRes.doubleFaceLock ||
               isGoldenLens ||
@@ -3544,6 +3737,13 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             const baseTags = isEn
               ? [...evalRes.breakdownTagsEn]
               : [...evalRes.breakdownTagsJa];
+            if (isPhotoZone) {
+              baseTags.unshift(
+                isEn
+                  ? `📸 PHOTO ZONE ×${s.photoStreakCount} (×1.25)`
+                  : `📸 パパラッチゾーン×${s.photoStreakCount} (×1.25)`,
+              );
+            }
             if (isGoldenLens) {
               baseTags.unshift(isEn ? '🌟 GOLDEN LENS ×1.35' : '🌟 黄金レンズ ×1.35');
             }
@@ -3593,12 +3793,24 @@ const Scene = React.memo(function Scene(props: SceneProps) {
               tags: baseTags,
               rarity: evalRes.bestRarity,
               faceAngle: evalRes.bestFaceAngle,
+              isMiracle: evalRes.isMiracle,
+              primarySubjectName: evalRes.primarySubjectName,
               scoreBreakdown: breakdownLines,
               vantage2F,
               subjectCount,
               hasDirector,
             };
             onPhotoCaptured?.(photo);
+            if (
+              /密会|三角|メロメロ|そよ風|宴会|RENDEZVOUS|TRIANGLE|CHARMED/.test(
+                `${evalRes.headlineJa} ${evalRes.breakdownTagsJa.join(' ')}`,
+              )
+            ) {
+              onRomancePhotoFlash?.();
+            }
+            if (s.photoStreakCount >= 2) {
+              gameAudio.playPhotoStreakChime(s.photoStreakCount);
+            }
             // P1 World Loop: Immediately pin the new shot on the in-world 3D Bulletin Board & draw curious NPCs!
             s.boardPhotoCount += 1;
             s.boardFreshTimer = 28.0;

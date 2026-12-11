@@ -1418,6 +1418,167 @@ class GameAudio {
     this.noiseBurst(b, b.now, {dur: 0.02, gain: 0.035, from: 2600, to: 1200});
   }
 
+  /** v9.6 Idea #8: Subtle Stage-Theme Regional Ambient Accent (Bamboo Clack / Space Pulse / Library Page) */
+  playRegionalAmbientAccent(floorType: string) {
+    const b = this.begin();
+    if (!b) return;
+    const pan = (Math.random() - 0.5) * 1.4;
+    if (floorType === 'ninja_mansion' || floorType === 'sakura_spa') {
+      // Hollow wooden shishi-odoshi bamboo clack ("カコーン")
+      this.blip(b, b.now, {
+        type: 'triangle',
+        freq: 460,
+        freqTo: 310,
+        dur: 0.09,
+        gain: 0.065,
+        pan,
+      });
+      this.blip(b, b.now + 0.02, {
+        type: 'sine',
+        freq: 920,
+        freqTo: 640,
+        dur: 0.06,
+        gain: 0.035,
+        pan,
+      });
+    } else if (floorType === 'space_station' || floorType === 'lunar_base') {
+      // Soft atmospheric starship sonar shimmer
+      this.blip(b, b.now, {
+        type: 'sine',
+        freq: 620,
+        freqTo: 840,
+        dur: 0.28,
+        gain: 0.045,
+        pan,
+      });
+    } else if (floorType === 'grand_library') {
+      // Soft whispered book page turn rustle
+      this.noiseBurst(b, b.now, {dur: 0.14, gain: 0.045, from: 3200, to: 1400});
+    } else if (floorType === 'clock_tower') {
+      // Distant pendulum gear chime
+      this.blip(b, b.now, {
+        type: 'sine',
+        freq: 523.25,
+        dur: 0.34,
+        gain: 0.04,
+        pan,
+      });
+    }
+  }
+
+  /** v9.7 Idea #8: Final-5m Postbox Approach Snare Drumroll + Crowd Cheer Anticipation SE! */
+  playEscapeDrumroll() {
+    const b = this.begin();
+    if (!b) return;
+    // Accelerating snare taps building excitement toward the green postbox!
+    const hits = [0, 0.09, 0.17, 0.24, 0.3, 0.35, 0.4, 0.44];
+    hits.forEach((off, idx) => {
+      this.noiseBurst(b, b.now + off, {
+        dur: 0.045,
+        gain: 0.06 + idx * 0.012,
+        from: 2200 + idx * 180,
+        to: 900,
+      });
+    });
+    // Rising brass/crowd swell chord
+    this.blip(b, b.now + 0.38, {
+      type: 'triangle',
+      freq: 523.25,
+      freqTo: 783.99,
+      dur: 0.32,
+      gain: 0.085,
+    });
+  }
+
+  /** v9.8 Idea #8: Metallic Steel Locker Door Latch Open/Close ("ガチャッ!") SE */
+  playLockerLatch(closing = true) {
+    const b = this.begin();
+    if (!b) return;
+    this.blip(b, b.now, {
+      type: 'triangle',
+      freq: closing ? 260 : 390,
+      freqTo: closing ? 110 : 540,
+      dur: 0.08,
+      gain: 0.14,
+    });
+    this.noiseBurst(b, b.now + 0.02, {
+      dur: 0.06,
+      gain: 0.1,
+      from: closing ? 1800 : 2600,
+      to: 700,
+    });
+  }
+
+  /** v9.8 Idea #8: Hollow Metallic Ventilation Duct Crawling Echo SE */
+  playDuctEcho() {
+    const b = this.begin();
+    if (!b) return;
+    const v = this.vary(0.08);
+    this.blip(b, b.now, {
+      type: 'sine',
+      freq: 195 * v,
+      freqTo: 130 * v,
+      dur: 0.14,
+      gain: 0.045,
+    });
+    this.noiseBurst(b, b.now, {dur: 0.09, gain: 0.028, from: 950, to: 380});
+  }
+
+  /** v9.8 Idea #4: Dropped Floor Prop Metallic Kick Clatter ("カランッ!") SE */
+  playPropClatter() {
+    const b = this.begin();
+    if (!b) return;
+    const v = this.vary(0.1);
+    this.blip(b, b.now, {type: 'triangle', freq: 1120 * v, freqTo: 680 * v, dur: 0.055, gain: 0.095});
+    this.blip(b, b.now + 0.055, {type: 'sine', freq: 1480 * v, freqTo: 920 * v, dur: 0.05, gain: 0.065});
+    this.noiseBurst(b, b.now, {dur: 0.05, gain: 0.06, from: 3200, to: 1100});
+  }
+
+  /** v9.9 Idea #7: Paparazzi Zone Photo Streak Rising-Pitch Shimmer Harmony SE! */
+  playPhotoStreakChime(streak: number) {
+    const b = this.begin();
+    if (!b) return;
+    const semitones = Math.min(8, Math.max(0, streak - 2) * 2);
+    const ratio = Math.pow(2, semitones / 12);
+    const notes = [659.25 * ratio, 830.61 * ratio, 987.77 * ratio, 1318.51 * ratio];
+    notes.forEach((f, idx) => {
+      this.blip(b, b.now + 0.05 + idx * 0.042, {
+        type: 'sine',
+        freq: f,
+        freqTo: f * 1.015,
+        dur: idx === 3 ? 0.24 : 0.1,
+        gain: 0.095,
+      });
+    });
+  }
+
+  /** v10.0 Idea #7: Dedicated Grand Drum Fanfare + Press Crowd Flash Celebration SE for 👑 MIRACLE S+! */
+  playMiracleFanfare() {
+    const b = this.begin();
+    if (!b) return;
+    // Rapid celebratory snare roll
+    [0, 0.055, 0.11, 0.165].forEach((off, idx) => {
+      this.noiseBurst(b, b.now + off, {
+        dur: 0.04,
+        gain: 0.08 + idx * 0.015,
+        from: 2400,
+        to: 900,
+      });
+    });
+    // Glorious C-Major-9 triumphant brass/bell arpeggio + flash sparkles
+    const notes = [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98];
+    notes.forEach((f, idx) => {
+      this.blip(b, b.now + 0.19 + idx * 0.06, {
+        type: idx % 2 === 0 ? 'triangle' : 'sine',
+        freq: f,
+        freqTo: f * 1.01,
+        dur: idx === notes.length - 1 ? 0.42 : 0.16,
+        gain: 0.12,
+      });
+    });
+    this.noiseBurst(b, b.now + 0.26, {dur: 0.55, gain: 0.1, from: 2100, to: 1200});
+  }
+
   /** Commercial Polish #2: Dramatic "CLOSE CALL!" Slow-Mo Bass Drop + Shimmer */
   playCloseCallSlowMo() {
     const b = this.begin();

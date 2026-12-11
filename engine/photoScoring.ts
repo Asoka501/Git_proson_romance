@@ -79,6 +79,11 @@ export interface ViewfinderEvalResult {
   postboxEdgeBonus: number;
   /** v9.5 Idea #2: Unphotographed Cast Direction Edge Radar ('left' | 'right' | 'both' | 'none') */
   newSubjectHintDir: 'left' | 'right' | 'both' | 'none';
+  /** v9.9 Idea #1: 👑 MIRACLE S+ Promotion when >=3 elite conditions stack on one frame! */
+  isMiracle: boolean;
+  /** v10.0 Idea #1: Remaining Unphotographed High-Rarity Targets on This Floor */
+  remainingUrCount: number;
+  remainingSsrCount: number;
   bestRarity: PhotoRarityTier;
   bestFaceAngle: FaceAngleKind;
   breakdownTagsJa: string[];
@@ -102,6 +107,10 @@ export interface CapturedTabloidPhoto {
   favorite?: boolean;
   /** v9.3 Idea #9: Pinned as Title Screen Polaroid Showcase Frame */
   pinnedTitle?: boolean;
+  /** v9.9 Idea #1: 👑 MIRACLE S+ Gold Showcase Flag */
+  isMiracle?: boolean;
+  /** v9.9 Idea #8: Primary Star Subject Name for Step 2 MVP Highlight */
+  primarySubjectName?: string;
   rarity?: PhotoRarityTier;
   faceAngle?: FaceAngleKind;
   vantage2F?: boolean;
@@ -384,6 +393,48 @@ export function computeChiefEditorReview(params: {
   return {stars, starText, comment};
 }
 
+/**
+ * v9.9 Idea #5 — Dynamic Reiwa Trending Hashtag Generator (3 tailored tags for Broadsheet & PNG!)
+ */
+export function generateTabloidHashtags(params: {
+  photos: CapturedTabloidPhoto[];
+  zeroAlerts: boolean;
+  coupleCount: number;
+  ambushCount: number;
+  lang: Lang;
+}): string[] {
+  const {photos, zeroAlerts, coupleCount, ambushCount, lang} = params;
+  const isEn = lang === 'en';
+  const joined = photos.map((p) => `${p.headline} ${(p.tags ?? []).join(' ')}`).join(' ');
+  const tags: string[] = [];
+  if (photos.some((p) => p.isMiracle)) {
+    tags.push(isEn ? '#MiracleShot' : '#奇跡の1枚');
+  }
+  if (/所長|VIP|DIRECTOR|INSPECTOR/i.test(joined)) {
+    tags.push(isEn ? '#DirectorIn4K' : '#所長4K激写');
+  }
+  if (coupleCount > 0 || /密会|三角|恋|RENDEZVOUS|TRIANGLE/i.test(joined)) {
+    tags.push(isEn ? '#CellblockRomance' : '#禁断の密会');
+  }
+  if (/自撮り|セルフィー|SELFIE/i.test(joined)) {
+    tags.push(isEn ? '#PrisonSelfie' : '#監獄セルフィー');
+  }
+  if (zeroAlerts) {
+    tags.push(isEn ? '#PhantomGhost' : '#完全無発見ゴースト');
+  }
+  if (ambushCount >= 2 || /KO|乱闘|足払い|WIPEOUT/i.test(joined)) {
+    tags.push(isEn ? '#GuardBowling' : '#看守ボウリング');
+  }
+  const fallbacks = isEn
+    ? ['#PrisonRomance', '#FrontPageExtra', '#MidnightScoop']
+    : ['#プリズンロマンス', '#朝刊一面独占', '#真夜中の特ダネ'];
+  for (const fb of fallbacks) {
+    if (tags.length >= 3) break;
+    if (!tags.includes(fb)) tags.push(fb);
+  }
+  return tags.slice(0, 3);
+}
+
 // Pre-allocated zero-GC projection scratch vectors
 const projHead = new THREE.Vector3();
 const projFeet = new THREE.Vector3();
@@ -581,6 +632,16 @@ export function evaluateViewfinderFrame(params: {
   const subjects: ViewfinderSubjectBox[] = [];
   let newCastLeft = false;
   let newCastRight = false;
+  let remainingUrCount = 0;
+  let remainingSsrCount = 0;
+  for (let i = 0; i < npcs.length; i++) {
+    const n = npcs[i];
+    if (n.hiddenInLocker || n.spec.role === 'clean_bot') continue;
+    if (photographedIds.includes(n.spec.id)) continue;
+    const rr = classifyCharacterRarity(n.spec.role).rarity;
+    if (rr === 'UR') remainingUrCount++;
+    else if (rr === 'SSR') remainingSsrCount++;
+  }
   let bestSubject: ViewfinderSubjectBox | null = null;
   let bestScoreRank = -1;
   let totalMomentBonus = 0;
@@ -814,8 +875,18 @@ export function evaluateViewfinderFrame(params: {
   const peepholeBonus = playerInPeephole && npcCount > 0 ? 100 : 0;
   // v9.2 Idea #1: Hold-Breath Sharp Focus Bonus (+80pt!)
   const breathFocusBonus = playerSteadyBreath && npcCount > 0 ? 80 : 0;
-  // v9.4 Idea #1: Prison Selfie 2-Shot with Background Chaos (+180pt!)
-  const selfieBonus = selfieMode && npcCount > 0 ? 180 : 0;
+  // v9.4 Idea #1 + v10.0 Idea #3: Prison Selfie (+180pt) OR Chaos/Triangle Center Selfie (+260pt!!)
+  const isChaosCenterSelfie =
+    selfieMode &&
+    npcCount > 0 &&
+    (totalMomentBonus >= 300 ||
+      npcSubjects.some(
+        (sub) =>
+          /密会|三角|修羅場|大乱闘|TRIANGLE|RENDEZVOUS|BRAWL/.test(
+            `${sub.momentTagJa} ${sub.momentTagEn}`,
+          ),
+      ));
+  const selfieBonus = !selfieMode || npcCount === 0 ? 0 : isChaosCenterSelfie ? 260 : 180;
   // v9.4 Idea #2: Last-Second Postbox Edge Scoop Bonus (+150pt!)
   const postboxEdgeBonus = nearUnlockedPostbox && npcCount > 0 ? 150 : 0;
   const momentBonus = totalMomentBonus + airbornePropBonus;
@@ -841,8 +912,24 @@ export function evaluateViewfinderFrame(params: {
             groupBonus,
         );
 
+  // v9.9 Idea #1: 👑 MIRACLE S+ Promotion when >=3 elite photography conditions stack!
+  const eliteCondCount =
+    (bestFaceAngle === 'front' ? 1 : 0) +
+    (bestRarity === 'UR' || bestRarity === 'SSR' ? 1 : 0) +
+    (momentBonus >= 260 ? 1 : 0) +
+    (selfieBonus > 0 ||
+    airborneShotBonus > 0 ||
+    smokeShotBonus > 0 ||
+    peepholeBonus > 0 ||
+    lowAngleBonus > 0 ||
+    postboxEdgeBonus > 0 ||
+    doubleFaceLock
+      ? 1
+      : 0);
+  const isMiracle = subjects.length > 0 && eliteCondCount >= 3 && rawTotal >= 720;
+
   const rank: PhotoGrade =
-    rawTotal >= 860
+    isMiracle || rawTotal >= 860
       ? 'S+'
       : rawTotal >= 640
         ? 'S'
@@ -854,6 +941,10 @@ export function evaluateViewfinderFrame(params: {
 
   const breakdownTagsJa: string[] = [];
   const breakdownTagsEn: string[] = [];
+  if (isMiracle) {
+    breakdownTagsJa.push('👑 MIRACLE S+ 奇跡の1枚!!');
+    breakdownTagsEn.push('👑 MIRACLE S+ SHOT!!');
+  }
   if (bestSubject) {
     if (bestRarity === 'UR') {
       breakdownTagsJa.push(`👑 UR特級VIP +${bestRarityBonus}`);
@@ -904,8 +995,16 @@ export function evaluateViewfinderFrame(params: {
       breakdownTagsEn.push(`🌫️ SMOKE SNIPE +${smokeShotBonus}`);
     }
     if (selfieBonus > 0) {
-      breakdownTagsJa.push(`🤳 監獄セルフィー激写 +${selfieBonus}`);
-      breakdownTagsEn.push(`🤳 PRISON SELFIE +${selfieBonus}`);
+      breakdownTagsJa.push(
+        isChaosCenterSelfie
+          ? `🤳💘 修羅場センター自撮り +${selfieBonus}`
+          : `🤳 監獄セルフィー激写 +${selfieBonus}`,
+      );
+      breakdownTagsEn.push(
+        isChaosCenterSelfie
+          ? `🤳💘 CHAOS CENTER SELFIE +${selfieBonus}`
+          : `🤳 PRISON SELFIE +${selfieBonus}`,
+      );
     }
     if (postboxEdgeBonus > 0) {
       breakdownTagsJa.push(`📮 脱出直前ラストスクープ +${postboxEdgeBonus}`);
@@ -980,6 +1079,9 @@ export function evaluateViewfinderFrame(params: {
           : newCastRight
             ? 'right'
             : 'none',
+    isMiracle,
+    remainingUrCount,
+    remainingSsrCount,
     bestRarity,
     bestFaceAngle,
     breakdownTagsJa,
@@ -1401,6 +1503,7 @@ export function downloadFullBroadsheetPng(params: {
   photoTone?: PhotoToneId;
   sticker?: PaperStickerId;
   editorReview?: string;
+  hashtags?: string[];
   issueVol?: number;
   issueDate?: string;
   lang: Lang;
@@ -1423,6 +1526,7 @@ export function downloadFullBroadsheetPng(params: {
     photoTone = 'original',
     sticker = 'none',
     editorReview,
+    hashtags,
     issueVol,
     issueDate,
     lang,
@@ -1615,12 +1719,18 @@ export function downloadFullBroadsheetPng(params: {
       if (line2) ctx.fillText(line2, rx + 12, cy + 74);
     });
 
-    // v9.4 Idea #5: Chief Editor 5-Star Verdict Strip at bottom of PNG Broadsheet!
+    // v9.4 Idea #5 + v9.9 Idea #5: Chief Editor 5-Star Verdict + Trending Hashtags at bottom of PNG Broadsheet!
     if (editorReview) {
-      ctx.fillStyle = isDarkPaper ? '#fde047' : '#9f1239';
+      ctx.fillStyle = useDark ? '#fde047' : '#9f1239';
       ctx.font = 'bold 14px sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(editorReview.slice(0, 76), 38, H - 30);
+      ctx.fillText(editorReview.slice(0, 62), 38, H - 30);
+    }
+    if (hashtags && hashtags.length > 0) {
+      ctx.fillStyle = useDark ? '#38bdf8' : '#0284c7';
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(hashtags.slice(0, 3).join('  '), W - 38, H - 30);
     }
 
     // Editorial Red Ink Stamp (+ v9.1 Idea #5 Custom Photo Sticker!)

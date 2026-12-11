@@ -417,9 +417,10 @@ export function TapButton({
   );
 }
 
-/** Tactile direct-callback pad button (used for X Camera Quick-Launch & Skill Pills so canvas drag never steals taps!) */
+/** Tactile direct-callback pad button (supports optional onLongPress for [X] Camera -> Instant 3-Shot Burst!) */
 function DirectPadButton({
   onTrigger,
+  onLongPress,
   disabled = false,
   opacityClass = 'opacity-65',
   className = '',
@@ -428,6 +429,7 @@ function DirectPadButton({
   children,
 }: {
   onTrigger: () => void;
+  onLongPress?: () => void;
   disabled?: boolean;
   opacityClass?: string;
   className?: string;
@@ -435,8 +437,25 @@ function DirectPadButton({
   ariaLabel?: string;
   children?: React.ReactNode;
 }) {
-  const unpress = (e: React.PointerEvent<HTMLButtonElement>) =>
+  const lpTimerRef = useRef<number>(0);
+  const lpFiredRef = useRef<boolean>(false);
+  const clearLp = () => {
+    if (lpTimerRef.current) {
+      window.clearTimeout(lpTimerRef.current);
+      lpTimerRef.current = 0;
+    }
+  };
+  useEffect(() => () => clearLp(), []);
+
+  const release = (e: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
     showPressed(e.currentTarget, false);
+    if (!onLongPress) return;
+    const hadPending = lpTimerRef.current !== 0;
+    clearLp();
+    if (!cancelled && hadPending && !lpFiredRef.current && !disabled) {
+      onTrigger();
+    }
+  };
   return (
     <button
       type="button"
@@ -454,11 +473,21 @@ function DirectPadButton({
           } catch {}
         }
         showPressed(e.currentTarget, true);
-        onTrigger();
+        if (onLongPress) {
+          lpFiredRef.current = false;
+          clearLp();
+          lpTimerRef.current = window.setTimeout(() => {
+            lpTimerRef.current = 0;
+            lpFiredRef.current = true;
+            onLongPress();
+          }, 420);
+        } else {
+          onTrigger();
+        }
       }}
-      onPointerUp={unpress}
-      onPointerCancel={unpress}
-      onLostPointerCapture={unpress}>
+      onPointerUp={(e) => release(e, false)}
+      onPointerCancel={(e) => release(e, true)}
+      onLostPointerCapture={(e) => release(e, true)}>
       {children}
     </button>
   );
@@ -717,6 +746,7 @@ export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(pro
   cameraPreset?: CameraPreset;
   shoulderSide?: 1 | -1;
   onOpenCamera?: () => void;
+  onOpenCameraBurst?: () => void;
   onTriggerFlash?: () => void;
   onTriggerRoll?: () => void;
   onTriggerWhistle?: () => void;
@@ -748,6 +778,7 @@ export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(pro
     cameraPreset = 'shoulder',
     shoulderSide = 1,
     onOpenCamera,
+    onOpenCameraBurst,
     onTriggerFlash,
     onTriggerRoll,
     onTriggerWhistle,
@@ -980,11 +1011,12 @@ export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(pro
             className={`absolute inset-2 rounded-full border border-white/15 bg-slate-950/25 ${opacityCls}`}
           />
 
-          {/* [X] TOP — Instant 📸 3D Optical Camera Launcher! */}
+          {/* [X] TOP — Tap: 📸 3D Camera Viewfinder • Long-Press (0.42s): Instant 📖 3-Shot Comic Burst! */}
           <DirectPadButton
             opacityClass={opacityCls}
             onTrigger={() => onOpenCamera?.()}
-            ariaLabel={isEn ? 'X: 3D Camera Viewfinder' : 'X: 3Dカメラ撮影'}
+            onLongPress={onOpenCameraBurst}
+            ariaLabel={isEn ? 'X: 3D Camera (Hold: 3-Shot Burst)' : 'X: 3Dカメラ（長押し3連写）'}
             style={{
               width: `${btnPx}px`,
               height: `${btnPx}px`,

@@ -3967,7 +3967,27 @@ export function saveTabloidIssue(
     id: Date.now() + Math.floor(Math.random() * 1000),
     issueNumber: nextNum,
   };
-  const updated = [entry, ...existing].slice(0, 6);
+  // Keep pinned Hall-of-Fame issues safely preserved while trimming oldest unpinned entries!
+  const combined = [entry, ...existing];
+  const pinned = combined.filter((e) => e.pinned);
+  const unpinned = combined.filter((e) => !e.pinned);
+  const maxTotal = Math.max(8, pinned.length + 4);
+  const updated = [...pinned, ...unpinned]
+    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.issueNumber - a.issueNumber)
+    .slice(0, maxTotal);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(TABLOID_SHELF_KEY, JSON.stringify(updated));
+    }
+  } catch {}
+  return updated;
+}
+
+export function togglePinTabloidIssue(issueId: number): TabloidIssue[] {
+  const existing = loadTabloidShelf();
+  const updated = existing.map((e) =>
+    e.id === issueId ? {...e, pinned: !e.pinned} : e,
+  );
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(TABLOID_SHELF_KEY, JSON.stringify(updated));

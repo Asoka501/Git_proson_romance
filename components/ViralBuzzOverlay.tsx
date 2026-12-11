@@ -255,6 +255,7 @@ export const InstantPolaroidFlyIn = React.memo(function InstantPolaroidFlyIn({
     rank: string;
     score: number;
     rarity?: string;
+    isMiracle?: boolean;
     scoreBreakdown?: string[];
     bestCompareText?: string;
   };
@@ -276,7 +277,11 @@ export const InstantPolaroidFlyIn = React.memo(function InstantPolaroidFlyIn({
       `}</style>
       <div
         style={{animation: 'prPolaroidFly 2.9s cubic-bezier(0.22, 1, 0.36, 1) forwards'}}
-        className="w-44 sm:w-52 bg-[#fdfaf3] text-stone-950 p-2 pb-2.5 rounded-sm border-2 border-stone-900 shadow-[0_18px_48px_rgba(0,0,0,0.72)]">
+        className={`w-44 sm:w-52 p-2 pb-2.5 rounded-sm border-2 shadow-[0_18px_48px_rgba(0,0,0,0.72)] ${
+          photo.isMiracle
+            ? 'bg-gradient-to-b from-amber-100 via-yellow-50 to-rose-50 text-stone-950 border-amber-400 ring-2 ring-amber-300 shadow-[0_0_32px_rgba(250,204,21,0.85)]'
+            : 'bg-[#fdfaf3] text-stone-950 border-stone-900'
+        }`}>
         <div className="relative w-full aspect-[4/3] bg-stone-950 overflow-hidden border border-stone-800">
           <img
             src={photo.dataUrl}
@@ -288,8 +293,13 @@ export const InstantPolaroidFlyIn = React.memo(function InstantPolaroidFlyIn({
               {photo.rarity}
             </span>
           )}
-          <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-rose-600 text-amber-200 border border-white text-[10px] font-black shadow -rotate-6">
-            {photo.rank}
+          <span
+            className={`absolute top-1 right-1 px-1.5 py-0.5 rounded border border-white text-[10px] font-black shadow -rotate-6 ${
+              photo.isMiracle
+                ? 'bg-gradient-to-r from-amber-300 via-yellow-300 to-rose-500 text-stone-950'
+                : 'bg-rose-600 text-amber-200'
+            }`}>
+            {photo.isMiracle ? '👑MIRACLE S+' : photo.rank}
           </span>
         </div>
         <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px] font-black">

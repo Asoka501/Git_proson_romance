@@ -331,6 +331,7 @@ function StudioStageScene({
   includePanda,
   studioProp,
   pose,
+  exprOverride,
   lightTheme,
   locationBg,
   customBgColor,
@@ -352,6 +353,7 @@ function StudioStageScene({
   includePanda: boolean;
   studioProp: StudioPropId;
   pose: StudioPose;
+  exprOverride: 'auto' | 'happy' | 'charmed' | 'alert';
   lightTheme: StudioLightTheme;
   locationBg: StudioLocation;
   customBgColor: string;
@@ -469,13 +471,15 @@ function StudioStageScene({
         : '#38bdf8';
 
   const studioExpression: CharacterExpression =
-    emotionStamp === 'heart'
-      ? 'charmed'
-      : emotionStamp === 'shock'
-        ? 'alert'
-        : emotionStamp === 'sparkles' || pose === 'dance' || pose === 'salute'
-          ? 'happy'
-          : 'normal';
+    exprOverride !== 'auto'
+      ? exprOverride
+      : emotionStamp === 'heart'
+        ? 'charmed'
+        : emotionStamp === 'shock'
+          ? 'alert'
+          : emotionStamp === 'sparkles' || pose === 'dance' || pose === 'salute'
+            ? 'happy'
+            : 'normal';
 
   const coColors =
     coStar === 'director'
@@ -947,6 +951,24 @@ function StudioRenderBridge({
   return null;
 }
 
+const STUDIO_LOCATION_SET = new Set<StudioLocation>([
+  'cellblock',
+  'courtyard',
+  'helipad',
+  'airship',
+  'museum',
+  'ice_castle',
+  'undersea_dome',
+  'circus_tent',
+  'ninja_mansion',
+  'sky_jungle',
+  'clock_tower',
+  'gold_pyramid',
+  'sweets_factory',
+  'grand_library',
+  'lunar_base',
+]);
+
 export function PhotoStudioModal({
   lang,
   initialOutfit,
@@ -955,6 +977,7 @@ export function PhotoStudioModal({
   initialLoadout,
   unlockedAccessories,
   unlockedCount,
+  defaultLocation,
   onClose,
 }: {
   lang: Lang;
@@ -964,6 +987,7 @@ export function PhotoStudioModal({
   initialLoadout: AccessoryLoadout;
   unlockedAccessories: AccessoryId[];
   unlockedCount: number;
+  defaultLocation?: string;
   onClose: () => void;
 }) {
   const [outfit, setOutfit] = useState<PlayerOutfitId>(initialOutfit);
@@ -989,8 +1013,13 @@ export function PhotoStudioModal({
       : '【緊急特報】真夜中の監獄ロマンス完全激写!!',
   );
   const [pose, setPose] = useState<StudioPose>('action');
+  const [exprOverride, setExprOverride] = useState<'auto' | 'happy' | 'charmed' | 'alert'>('auto');
   const [lightTheme, setLightTheme] = useState<StudioLightTheme>('romance');
-  const [locationBg, setLocationBg] = useState<StudioLocation>('cellblock');
+  const [locationBg, setLocationBg] = useState<StudioLocation>(() =>
+    defaultLocation && STUDIO_LOCATION_SET.has(defaultLocation as StudioLocation)
+      ? (defaultLocation as StudioLocation)
+      : 'cellblock',
+  );
   const [customBgColor, setCustomBgColor] = useState<string>('');
   const [emotionStamp, setEmotionStamp] =
     useState<StudioEmotionStamp>('heart');
@@ -1106,39 +1135,143 @@ export function PhotoStudioModal({
     } catch {}
   };
 
+  // v9.8 Idea #9: 1-Tap Curated Pro Gravure Scene Gacha ("🎲 おまかせ撮影セット")
   const randomizeGodFrame = () => {
-    gameAudio.playPowerupChime();
-    const coPool: CoStarId[] = ['director', 'guard', 'boss_inmate', 'informant', 'k9'];
-    const posePool: StudioPose[] = ['action', 'jump', 'dance', 'salute', 'run'];
-    const propPool: StudioPropId[] = ['piano', 'cake', 'sofa', 'red_carpet', 'spotlight_arch'];
-    const locPool: StudioLocation[] = [
-      'cellblock',
-      'courtyard',
-      'helipad',
-      'airship',
-      'museum',
-      'ice_castle',
-      'undersea_dome',
-      'circus_tent',
-      'ninja_mansion',
-      'sky_jungle',
-      'clock_tower',
-      'gold_pyramid',
-      'sweets_factory',
-      'grand_library',
-      'lunar_base',
+    gameAudio.playGoldenShotFanfare();
+    const curatedSets: Array<{
+      coStar: CoStarId;
+      thirdStar: CoStarId | 'none';
+      pose: StudioPose;
+      expr: 'auto' | 'happy' | 'charmed' | 'alert';
+      prop: StudioPropId;
+      loc: StudioLocation;
+      light: StudioLightTheme;
+      frame: StudioFrame;
+      filter: StudioFilter;
+      particles: StudioParticleMode;
+      stamp: StudioNewsStamp;
+      emotion: StudioEmotionStamp;
+      zoom: StudioZoomPreset;
+      pitch: StudioPitch;
+      bLeftJa: string;
+      bRightJa: string;
+      headJa: string;
+      bLeftEn: string;
+      bRightEn: string;
+      headEn: string;
+    }> = [
+      {
+        coStar: 'director',
+        thirdStar: 'k9',
+        pose: 'salute',
+        expr: 'charmed',
+        prop: 'red_carpet',
+        loc: 'museum',
+        light: 'romance',
+        frame: 'newspaper',
+        filter: 'none',
+        particles: 'hearts',
+        stamp: 'romance',
+        emotion: 'heart',
+        zoom: 'close',
+        pitch: 'low',
+        bLeftJa: '所長と秘密のレッドカーペット♡',
+        bRightJa: 'ちょっ…フラッシュ眩しいわっ😳',
+        headJa: '【独占熱愛】美人所長と怪盗の禁断2ショット!!',
+        bLeftEn: 'Secret Red Carpet Date ♡',
+        bRightEn: 'Hey—turn off that flash!! 😳',
+        headEn: 'EXCLUSIVE: DIRECTOR CAUGHT ON RED CARPET!!',
+      },
+      {
+        coStar: 'boss_inmate',
+        thirdStar: 'guard',
+        pose: 'dance',
+        expr: 'happy',
+        prop: 'cake',
+        loc: 'sweets_factory',
+        light: 'gold',
+        frame: 'cheki',
+        filter: 'neon_pop',
+        particles: 'stars',
+        stamp: 'god',
+        emotion: 'sparkles',
+        zoom: 'normal',
+        pitch: 'eye',
+        bLeftJa: '今夜の特大プリンは俺らのモン🍮',
+        bRightJa: 'ガハハ!! 最高の記念チェキだな🔥',
+        headJa: '【伝説の神回】番長と深夜のスイーツ大宴会!!',
+        bLeftEn: 'Midnight Sweets Party!! 🍮',
+        bRightEn: 'HAHA!! Best Cheki Ever!! 🔥',
+        headEn: 'GOD TIER: MIDNIGHT SWEETS BANQUET!!',
+      },
+      {
+        coStar: 'guard',
+        thirdStar: 'informant',
+        pose: 'jump',
+        expr: 'alert',
+        prop: 'spotlight_arch',
+        loc: 'ninja_mansion',
+        light: 'noir',
+        frame: 'wanted',
+        filter: 'sepia',
+        particles: 'sakura',
+        stamp: 'secret',
+        emotion: 'shock',
+        zoom: 'normal',
+        pitch: 'low',
+        bLeftJa: '桜吹雪の華麗なる大脱出🥷🌸',
+        bRightJa: '待てコラァ!! 撮ってないで止まれ💦',
+        headJa: '【極秘特写】忍者屋敷で看守を翻弄する影!!',
+        bLeftEn: 'Sakura Ninja Escape!! 🥷🌸',
+        bRightEn: 'STOP POSING AND FREEZE!! 💦',
+        headEn: 'TOP SECRET: NINJA MANSION ESCAPE!!',
+      },
+      {
+        coStar: 'informant',
+        thirdStar: 'director',
+        pose: 'action',
+        expr: 'happy',
+        prop: 'piano',
+        loc: 'lunar_base',
+        light: 'gold',
+        frame: 'newspaper',
+        filter: 'pastel',
+        particles: 'stars',
+        stamp: 'extra',
+        emotion: 'sparkles',
+        zoom: 'wide',
+        pitch: 'high',
+        bLeftJa: '月面基地から世紀の大スクープ🌕📸',
+        bRightJa: '宇宙一の特ダネいただきました🕶️✨',
+        headJa: '【宇宙号外!!】月面プリズン一面完全独占!!',
+        bLeftEn: 'Lunar Base Front-Page Scoop 🌕📸',
+        bRightEn: 'Greatest scoop in the galaxy 🕶️✨',
+        headEn: 'COSMIC EXTRA: LUNAR PRISON FRONT PAGE!!',
+      },
     ];
-    const partPool: StudioParticleMode[] = ['hearts', 'snow', 'sakura', 'stars'];
-    const stampPool: StudioNewsStamp[] = ['extra', 'secret', 'romance', 'god'];
-    const emPool: StudioEmotionStamp[] = ['heart', 'shock', 'sparkles'];
-    setCoStar(coPool[Math.floor(Math.random() * coPool.length)]);
-    setStudioProp(propPool[Math.floor(Math.random() * propPool.length)]);
-    setPose(posePool[Math.floor(Math.random() * posePool.length)]);
-    setLocationBg(locPool[Math.floor(Math.random() * locPool.length)]);
-    setParticleMode(partPool[Math.floor(Math.random() * partPool.length)]);
-    setNewsStamp(stampPool[Math.floor(Math.random() * stampPool.length)]);
-    setEmotionStamp(emPool[Math.floor(Math.random() * emPool.length)]);
-    setTurnAngle((Math.floor(Math.random() * 5) - 2) * (Math.PI / 8));
+    const pick = curatedSets[Math.floor(Math.random() * curatedSets.length)];
+    setCoStar(pick.coStar);
+    setThirdStar(pick.thirdStar);
+    setPose(pick.pose);
+    setExprOverride(pick.expr);
+    setStudioProp(pick.prop);
+    setLocationBg(pick.loc);
+    setLightTheme(pick.light);
+    setFrame(pick.frame);
+    setFilterMode(pick.filter);
+    setParticleMode(pick.particles);
+    setNewsStamp(pick.stamp);
+    setEmotionStamp(pick.emotion);
+    setZoomPreset(pick.zoom);
+    setCamPitch(pick.pitch);
+    setCustomBgColor('');
+    setBubbleText(lang === 'en' ? pick.bLeftEn : pick.bLeftJa);
+    setCoBubbleText(lang === 'en' ? pick.bRightEn : pick.bRightJa);
+    setCoverHeadline(lang === 'en' ? pick.headEn : pick.headJa);
+    setTurnAngle((Math.floor(Math.random() * 3) - 1) * (Math.PI / 10));
+    flashPresetMsg(
+      lang === 'en' ? '✨ Pro Gravure Set Applied!' : '✨ おまかせグラビア演出セット完了!',
+    );
   };
 
   const triggerSelfTimerSnap = () => {
@@ -1385,8 +1518,8 @@ export function PhotoStudioModal({
             <button
               type="button"
               onClick={randomizeGodFrame}
-              className="min-h-[34px] px-3 py-1 rounded-xl bg-gradient-to-r from-fuchsia-600 to-pink-500 hover:brightness-110 border border-pink-200 text-white text-xs font-black shadow">
-              🎲 {lang === 'en' ? 'Random' : 'おまかせ'}
+              className="min-h-[34px] px-3 py-1 rounded-xl bg-gradient-to-r from-fuchsia-600 via-pink-500 to-amber-400 hover:brightness-110 border border-amber-200 text-stone-950 text-xs font-black shadow">
+              🎲 {lang === 'en' ? 'Surprise Set' : 'おまかせ撮影セット'}
             </button>
             <button
               type="button"
@@ -1430,6 +1563,7 @@ export function PhotoStudioModal({
                       includePanda={includePanda}
                       studioProp={studioProp}
                       pose={pose}
+                      exprOverride={exprOverride}
                       lightTheme={lightTheme}
                       locationBg={locationBg}
                       customBgColor={customBgColor}
@@ -1729,6 +1863,32 @@ export function PhotoStudioModal({
                         className="min-h-[30px] rounded-lg bg-slate-800 border border-amber-400/60 text-amber-200 text-[10px] font-black truncate px-1">
                         +3:{thirdStarLabel}
                       </button>
+                    </div>
+                    {/* v9.6 Idea #5: Direct Facial Expression Selector (Auto / Smile / Wink-Blush / Shock!) */}
+                    <div className="grid grid-cols-4 gap-1 pt-0.5">
+                      {(
+                        [
+                          ['auto', lang === 'en' ? '😐 Auto' : '😐 自動表情'],
+                          ['happy', lang === 'en' ? '😎 Smile' : '😎 キメ顔'],
+                          ['charmed', lang === 'en' ? '😉 Blush' : '😉 照れ♡'],
+                          ['alert', lang === 'en' ? '😱 Shock' : '😱 驚愕顔'],
+                        ] as const
+                      ).map(([exId, exLbl]) => (
+                        <button
+                          key={exId}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setExprOverride(exId);
+                          }}
+                          className={`min-h-[28px] rounded-lg border text-[9px] font-black truncate ${
+                            exprOverride === exId
+                              ? 'bg-pink-400 text-stone-950 border-white'
+                              : 'bg-slate-900 text-slate-300 border-slate-700'
+                          }`}>
+                          {exLbl}
+                        </button>
+                      ))}
                     </div>
                     <div className="grid grid-cols-4 gap-1 pt-0.5">
                       {(

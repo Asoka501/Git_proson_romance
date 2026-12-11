@@ -485,6 +485,7 @@ export const LivePlayingOverlays = React.memo(function LivePlayingOverlays(props
   onOpenPhotoGallery: () => void;
   onToggleMap: () => void;
   onOpenCameraViewfinder: () => void;
+  onOpenCameraBurst?: () => void;
 }) {
   const stats = useHudStats();
   const prevGoldenRef = useRef(false);
@@ -966,7 +967,7 @@ export const LivePlayingOverlays = React.memo(function LivePlayingOverlays(props
           </div>
         )}
 
-      {/* v8.6 Idea #3: Tonight's 3-Line Camera Scoop Bingo Mini-Checklist (top-right, zero overlap!) */}
+      {/* v8.6 Idea #3 + v9.6 Idea #2: Tonight's 3-Line Camera Scoop Bingo Mini-Checklist with Remaining-1 Pulse! */}
       {!props.hideHud &&
         !props.simpleHud &&
         !props.viewfinderActive &&
@@ -974,32 +975,58 @@ export const LivePlayingOverlays = React.memo(function LivePlayingOverlays(props
         !props.isGameMenuOpen &&
         !props.showTouchControls &&
         props.playMode !== 'dojo' &&
-        stats.photoMissions.length > 0 && (
-          <div className="absolute top-3 right-3 z-15 pointer-events-none select-none [@media(max-height:500px)]:hidden">
-            <div className="px-2.5 py-1.5 rounded-xl bg-[#0d1021]/78 backdrop-blur-sm border border-amber-400/50 shadow-lg space-y-0.5 max-w-[210px]">
-              <div className="flex items-center justify-between gap-2 text-[9px] font-black text-amber-300 tracking-wider">
-                <span>
-                  📸 {props.lang === 'en' ? 'TONIGHT’S PHOTO BINGO' : '今夜の激写ミッション'}
-                </span>
-                <span>
-                  {stats.photoMissions.filter((m) => m.done).length}/3
-                </span>
-              </div>
-              {stats.photoMissions.map((m) => (
-                <div
-                  key={m.id}
-                  className={`text-[9px] font-bold truncate flex items-center gap-1 ${
-                    m.done ? 'text-emerald-300 line-through opacity-80' : 'text-slate-100'
-                  }`}>
-                  <span>{m.done ? '✅' : '☐'}</span>
-                  <span className="truncate">
-                    {props.lang === 'en' ? m.labelEn : m.labelJa}
+        stats.photoMissions.length > 0 && (() => {
+          const doneCnt = stats.photoMissions.filter((m) => m.done).length;
+          const almostBingo = doneCnt === 2;
+          const allBingo = doneCnt >= 3;
+          return (
+            <div className="absolute top-3 right-3 z-15 pointer-events-none select-none [@media(max-height:500px)]:hidden">
+              <div
+                className={`px-2.5 py-1.5 rounded-xl backdrop-blur-sm border shadow-lg space-y-0.5 max-w-[222px] transition-all ${
+                  allBingo
+                    ? 'bg-emerald-950/88 border-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.55)]'
+                    : almostBingo
+                      ? 'bg-rose-950/88 border-amber-300 shadow-[0_0_16px_rgba(251,191,36,0.6)]'
+                      : 'bg-[#0d1021]/78 border-amber-400/50'
+                }`}>
+                <div className="flex items-center justify-between gap-2 text-[9px] font-black tracking-wider">
+                  <span className={allBingo ? 'text-emerald-300' : 'text-amber-300'}>
+                    {allBingo
+                      ? props.lang === 'en'
+                        ? '🏆 PHOTO BINGO SWEPT!!'
+                        : '🏆 激写ビンゴ完全制覇!!'
+                      : almostBingo
+                        ? props.lang === 'en'
+                          ? '🔥 1 LEFT FOR +400pt!!'
+                          : '🔥 あと1問で+400pt!!'
+                        : props.lang === 'en'
+                          ? '📸 TONIGHT’S PHOTO BINGO'
+                          : '📸 今夜の激写ミッション'}
+                  </span>
+                  <span className={allBingo ? 'text-emerald-200' : 'text-amber-200'}>
+                    {doneCnt}/3
                   </span>
                 </div>
-              ))}
+                {stats.photoMissions.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`text-[9px] font-bold truncate flex items-center gap-1 ${
+                      m.done
+                        ? 'text-emerald-300 line-through opacity-80'
+                        : almostBingo
+                          ? 'text-amber-200 font-black animate-pulse'
+                          : 'text-slate-100'
+                    }`}>
+                    <span>{m.done ? '✅' : almostBingo ? '👉' : '☐'}</span>
+                    <span className="truncate">
+                      {props.lang === 'en' ? m.labelEn : m.labelJa}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
       {/* Semi-Transparent Top-Left Mini-Map (Tap/Click to open full [M] Dungeon Blueprint Map!) */}
       {props.showRadar &&
@@ -1264,6 +1291,7 @@ export const LivePlayingOverlays = React.memo(function LivePlayingOverlays(props
               cameraPreset={props.cameraPreset}
               shoulderSide={props.shoulderSide}
               onOpenCamera={props.onOpenCameraViewfinder}
+              onOpenCameraBurst={props.onOpenCameraBurst}
               onTriggerFlash={props.onFlash}
               onTriggerRoll={props.onRoll}
               onTriggerWhistle={props.onWhistle}

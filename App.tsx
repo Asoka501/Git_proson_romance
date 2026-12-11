@@ -86,6 +86,7 @@ import {
   computeChiefEditorReview,
   downloadFullBroadsheetPng,
   generateNetizenBuzzReplies,
+  generateTabloidHashtags,
   type BroadsheetLayoutId,
   type CameraLensFilter,
   type CapturedTabloidPhoto,
@@ -319,6 +320,7 @@ import {
   saveStageRecord,
   saveStarterDisguise,
   saveTabloidIssue,
+  togglePinTabloidIssue,
   saveTargetGuideMode,
   saveTouchButtonSize,
   saveUnlockedAccessories,
@@ -509,6 +511,20 @@ export default function App() {
   const [viewfinderEval, setViewfinderEval] =
     useState<ViewfinderEvalResult | null>(null);
   const [viewfinderFlash, setViewfinderFlash] = useState<boolean>(false);
+  const [romancePhotoFlash, setRomancePhotoFlash] = useState<boolean>(false);
+  const romanceFlashTimerRef = useRef<number>(0);
+  const dojoResetRequestRef = useRef(0);
+  const triggerRomancePhotoFlash = useCallback(() => {
+    setRomancePhotoFlash(true);
+    if (romanceFlashTimerRef.current) window.clearTimeout(romanceFlashTimerRef.current);
+    romanceFlashTimerRef.current = window.setTimeout(
+      () => setRomancePhotoFlash(false),
+      440,
+    );
+  }, []);
+  const handleResetDojoTargets = useCallback(() => {
+    dojoResetRequestRef.current += 1;
+  }, []);
   const FILM_MAX_PER_NIGHT = 5;
   const [filmRemaining, setFilmRemaining] = useState<number>(FILM_MAX_PER_NIGHT);
   const filmRemainingRef = useRef<number>(FILM_MAX_PER_NIGHT);
@@ -729,7 +745,9 @@ export default function App() {
   const [selfiePose, setSelfiePose] = useState<SelfiePoseId>('peace');
   const [selfTimerSec, setSelfTimerSec] = useState<number>(0);
   const [goldenLensSec, setGoldenLensSec] = useState<number>(0);
+  const [photoStreak, setPhotoStreak] = useState<number>(0);
   const [sRankStreak, setSRankStreak] = useState<number>(0);
+  const [bestSRankStreak, setBestSRankStreak] = useState<number>(0);
   const lastZoomClickRef = useRef<number>(1.35);
   const [nightUnlocks, setNightUnlocks] = useState<Array<{icon: string; label: string}>>([]);
   const [castPhotoProgress, setCastPhotoProgress] = useState<{
@@ -744,6 +762,7 @@ export default function App() {
   }, []);
   const [selectedLeadPhoto, setSelectedLeadPhoto] =
     useState<CapturedTabloidPhoto | null>(null);
+  const [currentIssueId, setCurrentIssueId] = useState<number | null>(null);
   const [lastClearReward, setLastClearReward] = useState<{
     rank: string;
     bankEarned: number;
@@ -1808,7 +1827,11 @@ export default function App() {
       if (zeroAlerts) unlockAchievement('ghost_clear');
       if (rank === 'S' || rank === 'SS' || rank === 'SSS') {
         unlockAchievement('s_rank_star');
-        setSRankStreak((st) => st + 1);
+        setSRankStreak((st) => {
+          const nxt = st + 1;
+          setBestSRankStreak((b) => Math.max(b, nxt));
+          return nxt;
+        });
       } else {
         setSRankStreak(0);
       }
@@ -2567,6 +2590,7 @@ export default function App() {
       setSelfieMode(false);
       setSelfTimerSec(0);
       setGoldenLensSec(0);
+      setPhotoStreak(0);
       setNightUnlocks([]);
       setCctvCamIndex(-1);
       setIsPhotoGalleryOpen(false);
@@ -3286,6 +3310,8 @@ export default function App() {
           stageName: stageDisplayName,
         });
         setTabloidShelf(updatedShelf);
+        const newest = [...updatedShelf].sort((a, b) => b.issueNumber - a.issueNumber)[0];
+        setCurrentIssueId(newest?.id ?? null);
         if (gameState.score > 0) {
           const updatedHof = recordHallOfFame({
             score: gameState.score,
@@ -3665,6 +3691,17 @@ export default function App() {
     viewfinderZoomRef.current = 1.35;
     setViewfinderActive(true);
   }, []);
+  // v9.7 Idea #10: Mobile [X] Long-Press Shortcut -> Open 3D Camera & Immediately Fire 3-Shot Comic Burst!
+  const handleOpenCameraBurst = useCallback(() => {
+    gameAudio.playLevelUpStinger();
+    setIsMapOpen(false);
+    setViewfinderZoom(1.35);
+    viewfinderZoomRef.current = 1.35;
+    setViewfinderActive(true);
+    window.setTimeout(() => {
+      triggerBurstShutter();
+    }, 120);
+  }, [triggerBurstShutter]);
   const handleOpenPhotoGallery = useCallback(() => {
     gameAudio.playCrispClick();
     setIsPhotoGalleryOpen(true);
@@ -3896,6 +3933,9 @@ export default function App() {
           selfieMode={selfieMode}
           selfiePose={selfiePose}
           onGoldenLensSecChange={setGoldenLensSec}
+          onPhotoStreakChange={setPhotoStreak}
+          onRomancePhotoFlash={triggerRomancePhotoFlash}
+          dojoResetRequestRef={dojoResetRequestRef}
           cctvCamIndex={cctvCamIndex}
           fakeAlarmRequestRef={fakeAlarmRequestRef}
           onViewfinderZoomChange={handleViewfinderZoomChange}
@@ -4045,6 +4085,7 @@ export default function App() {
           onOpenPhotoGallery={handleOpenPhotoGallery}
           onToggleMap={toggleDungeonMap}
           onOpenCameraViewfinder={handleOpenCameraViewfinder}
+          onOpenCameraBurst={handleOpenCameraBurst}
         />
 
         {/* Newly Unlocked Achievement Trophy Toast (only standalone outside Playing; stacked inside Playing!) */}
@@ -4105,6 +4146,7 @@ export default function App() {
                   return next;
                 });
               }}
+              onResetTargets={handleResetDojoTargets}
               onOpenCamera={handleOpenCameraViewfinder}
               onExitDojo={quitToMenu}
             />
@@ -4304,11 +4346,13 @@ export default function App() {
               zoom={viewfinderZoom}
               lang={lang}
               shutterFlash={viewfinderFlash}
+              romanceFlash={romancePhotoFlash}
               photoCount={capturedPhotos.length}
               filmRemaining={filmRemaining}
               filmMax={FILM_MAX_PER_NIGHT}
               filmUnlimited={filmUnlimited}
               latestPhoto={latestCapturedPhoto}
+              stagePhotos={stagePhotos}
               burstProgress={burstProgress}
               bulletTimePct={bulletTimePct}
               lensFilter={cameraLensFilter}
@@ -4321,6 +4365,7 @@ export default function App() {
               selfTimerSec={selfTimerSec}
               onStartSelfTimer={startViewfinderSelfTimer}
               goldenLensSec={goldenLensSec}
+              photoStreak={photoStreak}
               cornerPeekActive={cornerPeekActive}
               peepholeActive={peepholeActive}
               breathSteady={breathSteady}
@@ -4379,7 +4424,7 @@ export default function App() {
             {/* Top Editorial Masthead Strip */}
             <div className="w-full flex items-center justify-between gap-2 border-b border-amber-400/35 pb-1.5">
               <span className="px-2 py-0.5 rounded bg-gradient-to-r from-rose-600 to-amber-500 text-stone-950 text-[10px] font-black tracking-widest shadow">
-                {lang === 'en' ? 'DOPAMINE EDITION' : '令和バズ特報'} • v9.5
+                {lang === 'en' ? 'MILLENNIUM EDITION' : '令和バズ完全版'} • v10.0
               </span>
               <div className="flex items-center gap-1.5 text-[10px] font-black">
                 <span className="text-amber-300">
@@ -4628,6 +4673,68 @@ export default function App() {
                 </button>
               </div>
             )}
+
+            {/* v9.6 Idea #9 + v9.7 Idea #7: Newspaper Empire Grade & Next-Rank Progress Bar! */}
+            {(() => {
+              const lifetimeCopies = Math.round(careerStats.totalScoopPts * 420);
+              const tiers = [
+                {min: 0, next: 400000, icon: '🗞️', ja: '町の瓦版', en: 'Street Pamphlet'},
+                {min: 400000, next: 2000000, icon: '📰', ja: '深夜タブロイド', en: 'Midnight Tabloid'},
+                {min: 2000000, next: 8000000, icon: '🏆', ja: '全国紙一面', en: 'National Daily'},
+                {min: 8000000, next: 8000000, icon: '👑', ja: '世界報道王', en: 'Global Media King'},
+              ];
+              const tier =
+                [...tiers].reverse().find((tr) => lifetimeCopies >= tr.min) ??
+                tiers[0];
+              const pct =
+                tier.next > tier.min
+                  ? Math.min(
+                      100,
+                      Math.round(
+                        ((lifetimeCopies - tier.min) / (tier.next - tier.min)) * 100,
+                      ),
+                    )
+                  : 100;
+              return (
+                <div className="w-full px-2.5 py-1.5 rounded-xl bg-slate-950/82 border border-amber-400/50 space-y-1 text-[10px] font-black [@media(max-height:480px)]:hidden">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-amber-300 truncate">
+                      {tier.icon} {lang === 'en' ? tier.en : tier.ja}
+                    </span>
+                    <div className="flex items-center gap-1.5 font-mono shrink-0">
+                      <span className="text-amber-100">
+                        {lifetimeCopies.toLocaleString()}
+                        {lang === 'en' ? '' : '部'}
+                      </span>
+                      {bestSRankStreak > 0 && (
+                        <span className="px-1.5 py-0.2 rounded bg-rose-600/90 text-amber-200">
+                          🔥S×{bestSRankStreak}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-amber-400 via-pink-400 to-rose-500 transition-[width] duration-300"
+                      style={{width: `${Math.max(4, pct)}%`}}
+                    />
+                  </div>
+                  {/* v10.0 Idea #8: Milestone Lifetime Trophy 1-Row Strip */}
+                  <div className="flex items-center justify-between gap-1.5 pt-0.5 border-t border-slate-800/90 text-[9px] font-mono text-slate-300">
+                    <span>
+                      📸 {lang === 'en' ? 'SHOTS' : '総激写'}{' '}
+                      {Math.max(careerStats.totalBestShots, capturedPhotos.length)}
+                    </span>
+                    <span className="text-amber-300">
+                      👑 MIRACLE {capturedPhotos.filter((p) => p.isMiracle).length}
+                    </span>
+                    <span className="text-emerald-300">
+                      🌍 {nightsClearedCount}/{TOTAL_LEVELS}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* v9.3 Idea #9: Pinned Best Scoop Polaroid Showcase Frame on Title Sidebar! */}
             {(() => {
@@ -6289,12 +6396,37 @@ export default function App() {
                     {tabloidShelf.map((iss) => (
                       <div
                         key={iss.id}
-                        className="bg-[#f6eedc] text-stone-900 border-2 border-stone-900 rounded-xl p-2 flex flex-col gap-1.5 shadow">
-                        <div className="flex items-center justify-between text-[10px] font-black border-b border-stone-800/40 pb-0.5">
-                          <span>
+                        className={`rounded-xl p-2 flex flex-col gap-1.5 shadow ${
+                          iss.pinned
+                            ? 'bg-gradient-to-b from-amber-100 via-[#fdf6e3] to-rose-50 text-stone-950 border-2 border-amber-400 ring-2 ring-amber-300/80'
+                            : 'bg-[#f6eedc] text-stone-900 border-2 border-stone-900'
+                        }`}>
+                        <div className="flex items-center justify-between gap-1 text-[10px] font-black border-b border-stone-800/40 pb-0.5">
+                          <span className="truncate">
+                            {iss.pinned ? '⭐ ' : ''}
                             {t.issuePrefix(iss.issueNumber)} • {iss.stageName}
                           </span>
-                          <span className="text-rose-700">{iss.score}pt</span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-rose-700">{iss.score}pt</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                gameAudio.playConfirmSelect();
+                                setTabloidShelf(togglePinTabloidIssue(iss.id));
+                              }}
+                              title={
+                                lang === 'en'
+                                  ? 'Pin as Hall-of-Fame Issue'
+                                  : '永久保存版ピン切替'
+                              }
+                              className={`px-1 py-0.2 rounded text-[9px] font-black border ${
+                                iss.pinned
+                                  ? 'bg-amber-400 text-stone-950 border-stone-900'
+                                  : 'bg-white/70 text-stone-700 border-stone-400'
+                              }`}>
+                              {iss.pinned ? '★' : '☆'}
+                            </button>
+                          </div>
                         </div>
                         <div
                           className="text-xs font-black truncate"
@@ -6956,6 +7088,13 @@ export default function App() {
             selectedLeadPhoto ? [selectedLeadPhoto] : activePhotos,
             lang,
           );
+          const trendHashtags = generateTabloidHashtags({
+            photos: selectedLeadPhoto ? [selectedLeadPhoto] : activePhotos,
+            zeroAlerts: lastClearReward.zeroAlerts,
+            coupleCount: isVic ? (gameState.coupleTotal ?? 0) : hudSnap.coupleCount,
+            ambushCount: isVic ? (gameState.ambushTotal ?? 0) : hudSnap.ambushCount,
+            lang,
+          });
           const editorReview = computeChiefEditorReview({
             score: gameState.score,
             targetScoop: currentStage.targetScoop,
@@ -7077,12 +7216,41 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Giant Unmistakable Front-Page Headline */}
-                <h1
-                  className="text-xl sm:text-3xl [@media(max-height:450px)]:text-lg font-black leading-tight tracking-tight text-center"
-                  style={{fontFamily: THEME.headlineFont}}>
-                  {paperHeadline}
-                </h1>
+                {/* Giant Unmistakable Front-Page Headline + v9.6 Idea #4 1-Tap Comedy Headline Gacha! */}
+                <div className="w-full flex items-center justify-center gap-2">
+                  <h1
+                    className="text-xl sm:text-3xl [@media(max-height:450px)]:text-lg font-black leading-tight tracking-tight text-center"
+                    style={{fontFamily: THEME.headlineFont}}>
+                    {paperHeadline}
+                  </h1>
+                  <button
+                    type="button"
+                    title={lang === 'en' ? 'Spin Random Comedy Headline!' : '爆笑見出しをランダム変更!'}
+                    onClick={() => {
+                      gameAudio.playPageFlip();
+                      const pool =
+                        lang === 'en'
+                          ? [
+                              `SHOCKING!! Midnight Romance & Chaos Rock ${stageDisplayName}!!`,
+                              `EXPOSED IN 4K!! Guards Swear "We Were Only Testing The Cameras"!!`,
+                              `FRONT PAGE EXTRA!! Phantom Photographer Outsmarts Entire Shift!!`,
+                              `BREAKING LOVE ALERT!! Secret Cellblock Rendezvous Breaks The Internet!!`,
+                              `PULITZER LOCK?! Unbelievable Scoop Snapped Right Under The Boss's Nose!!`,
+                            ]
+                          : [
+                              `【衝撃スクープ】真夜中の${stageDisplayName}で禁断の恋と大乱闘が同時勃発!!`,
+                              `【4K完全激写】看守ら「カメラテストだと思っていた」と涙目の弁明!!`,
+                              `【緊急号外!!】怪盗パパラッチ、厳戒態勢の監獄を華麗に翻弄し一面独占!!`,
+                              `【令和最大バズ】秘密の密会＆三角修羅場がSNSトレンド世界1位を席巻!!`,
+                              `【特ダネ伝説】所長の鼻先で激写成功!! 朝刊200万部即完売の異常事態!!`,
+                            ];
+                      const nextIdx = (pool.indexOf(gachaHeadline) + 1) % pool.length;
+                      setGachaHeadline(pool[nextIdx]);
+                    }}
+                    className="shrink-0 px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 border border-stone-900 text-[10px] font-black shadow active:scale-95">
+                    🎲 {lang === 'en' ? 'Spin' : '見出し'}
+                  </button>
+                </div>
                 {lastRecordDeltaSec !== null && (
                   <div className="self-center px-3 py-0.5 rounded-full bg-emerald-700 text-amber-200 text-xs font-black animate-bounce">
                     {t.newRecordBadge(lastRecordDeltaSec)}
@@ -7118,15 +7286,98 @@ export default function App() {
                   </Suspense>
                 )}
 
-                {/* v9.4 Idea #5: Chief Editor 5-Star Verdict & 1-Line Review Box! */}
+                {/* v9.4 Idea #5 + v9.7 Idea #4: Chief Editor 5-Star Verdict + Rival Newspaper Market Share Victory Strip! */}
                 <div
-                  className={`w-full rounded-xl border px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-black ${paperSubBoxCls}`}>
-                  <span className="text-amber-500 tracking-widest text-sm shrink-0">
-                    {editorReview.starText}
-                  </span>
-                  <span className="flex-1 min-w-[180px] text-[11px] font-extrabold leading-snug">
-                    {editorReview.comment}
-                  </span>
+                  className={`w-full rounded-xl border px-3 py-1.5 space-y-1 text-xs font-black ${paperSubBoxCls}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-amber-500 tracking-widest text-sm shrink-0">
+                      {editorReview.starText}
+                    </span>
+                    <span className="flex-1 min-w-[180px] text-[11px] font-extrabold leading-snug">
+                      {editorReview.comment}
+                    </span>
+                  </div>
+                  {(() => {
+                    const ratio = gameState.score / Math.max(100, currentStage.targetScoop);
+                    const sharePct = Math.min(96, Math.max(61, Math.round(58 + ratio * 22)));
+                    const marginK = Math.max(4, Math.round((paperCopies * (sharePct - 50)) / 50000));
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-current/15 text-[10px]">
+                        <span className="text-rose-600 font-black">
+                          ⚔️{' '}
+                          {lang === 'en'
+                            ? `CRUSHED RIVAL PRESS BY +${marginK}0K COPIES!!`
+                            : `ライバル紙を +${marginK}万部差で圧倒勝利!!`}
+                        </span>
+                        <span className="px-2 py-0.2 rounded-full bg-rose-600 text-white font-mono text-[9px] shrink-0">
+                          📊 {lang === 'en' ? `MARKET SHARE ${sharePct}%` : `今夜の市場シェア ${sharePct}% 独占!!`}
+                        </span>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* v9.9 Idea #5: Dynamic Reiwa Trending Hashtag 3-Chip Strip! */}
+                <div className="w-full flex flex-wrap items-center justify-center gap-1.5">
+                  {trendHashtags.map((ht, hi) => (
+                    <span
+                      key={hi}
+                      className="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/60 text-sky-600 dark:text-sky-300 text-[10px] font-mono font-black">
+                      {ht}
+                    </span>
+                  ))}
+                </div>
+
+                {/* v9.8 Idea #2: Warm Newsroom Crew Chat Reaction Bubbles (Junior Haru + Informant + Mascot Cat Mike!) */}
+                <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px]">
+                  <div
+                    className={`px-2.5 py-1.5 rounded-xl border flex items-start gap-2 ${paperSubBoxCls}`}>
+                    <span className="text-base leading-none shrink-0 mt-0.5">📸</span>
+                    <div className="min-w-0">
+                      <div className="font-black text-rose-600 text-[9px]">
+                        {lang === 'en' ? 'Junior Reporter Haru' : '後輩記者ハル'}
+                      </div>
+                      <div className="font-bold leading-snug">
+                        {leadPhoto && (leadPhoto.rank === 'S+' || leadPhoto.rank === 'S')
+                          ? lang === 'en'
+                            ? '"Senpai!! This front-page shot is INSANE!! Printing extra copies right now!! ✨"'
+                            : '「先輩すごいです!! 今日の写真ヤバすぎます!! 輪転機フル稼働しますね📸✨」'
+                          : activePhotos.length > 0
+                            ? lang === 'en'
+                              ? '"Awesome live photos, Senpai! Next night let’s nail an S+ front-face shot!"'
+                              : '「ナイス生激写です先輩！次の夜は正面顔ロックでS+狙っちゃいましょう！」'
+                            : lang === 'en'
+                              ? '"What a wild night, Senpai! Try snapping [P] next time for my favorite column!"'
+                              : '「すごい特ダネですね先輩！次は[P]カメラ生激写もぜひ撮ってきてください！」'}
+                      </div>
+                    </div>
+                  </div>
+                  <div
+                    className={`px-2.5 py-1.5 rounded-xl border flex items-start gap-2 ${paperSubBoxCls}`}>
+                    <span className="text-base leading-none shrink-0 mt-0.5">
+                      {lastClearReward.zeroAlerts ? '🕶️' : '🐱'}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-black text-amber-600 text-[9px]">
+                        {lastClearReward.zeroAlerts
+                          ? lang === 'en'
+                            ? 'Cellblock Informant'
+                            : '情報屋の兄貴'
+                          : lang === 'en'
+                            ? 'Mascot Cat Mike'
+                            : '看板猫ミケ'}
+                      </div>
+                      <div className="font-bold leading-snug">
+                        {lastClearReward.zeroAlerts
+                          ? lang === 'en'
+                            ? '"Not a single guard spotted you?! Pure ghost legend, pal! 👻"'
+                            : '「一度も見つからずに一面独占とは…あんた本物の怪盗だぜ🕶️✨」'
+                          : lang === 'en'
+                            ? '"Meow~ ♪ The whole cellblock is buzzing about your front page! 🐾"'
+                            : '「ニャ〜ン♪ 独房のみんなが今日の朝刊で大盛り上がりだニャ🐾🗞️」'}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 {/* 1-Click Share & Full Front-Page PNG Export Bar + Step-2 Transition CTA! */}
@@ -7155,6 +7406,7 @@ export default function App() {
                         photoTone,
                         sticker: photoSticker,
                         editorReview: `${editorReview.starText}  ${editorReview.comment}`,
+                        hashtags: trendHashtags,
                         issueVol,
                         issueDate,
                         lang,
@@ -7179,6 +7431,47 @@ export default function App() {
                     <span>📤</span>
                     <span>{lang === 'en' ? 'Share Scoop' : '結果をシェア'}</span>
                   </button>
+                  {/* v10.0 Idea #2: 1-Tap Permanent Hall-of-Fame Scrapbook Pin! */}
+                  {currentIssueId !== null && (() => {
+                    const isPinnedIssue = Boolean(
+                      tabloidShelf.find((e) => e.id === currentIssueId)?.pinned,
+                    );
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playConfirmSelect();
+                          const nextShelf = togglePinTabloidIssue(currentIssueId);
+                          setTabloidShelf(nextShelf);
+                          showToast(
+                            !isPinnedIssue
+                              ? lang === 'en'
+                                ? '⭐ Pinned to Hall-of-Fame Scrapbook!'
+                                : '⭐ この号外を永久保存版スクラップに殿堂入りさせました！'
+                              : lang === 'en'
+                                ? 'Removed Scrapbook Pin'
+                                : '永久保存ピンを解除しました',
+                            2400,
+                          );
+                        }}
+                        className={`min-h-[46px] px-3 py-2 rounded-xl border-2 font-black text-xs sm:text-sm flex items-center justify-center gap-1 shadow-lg transition-all ${
+                          isPinnedIssue
+                            ? 'bg-amber-400 text-stone-950 border-stone-950'
+                            : 'bg-slate-900 hover:bg-slate-800 text-amber-200 border-amber-400/70'
+                        }`}>
+                        <span>{isPinnedIssue ? '⭐' : '☆'}</span>
+                        <span>
+                          {isPinnedIssue
+                            ? lang === 'en'
+                              ? 'Saved Edition'
+                              : '永久保存済'
+                            : lang === 'en'
+                              ? 'Keep Issue'
+                              : '永久保存版'}
+                        </span>
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     autoFocus
@@ -7425,24 +7718,106 @@ export default function App() {
                     currentStage.npcs.filter((n) => n.role !== 'clean_bot').length;
                   return (
                     <div className="w-full space-y-1.5">
-                      {/* v9.1 Idea #10: Concise 1-Row Paparazzi Photography Highlight Summary */}
-                      <div className="w-full px-3 py-1.5 rounded-xl bg-slate-900/90 border border-pink-400/50 flex flex-wrap items-center justify-between gap-2 text-[11px] font-black">
-                        <span className="text-pink-200">
-                          📸 {lang === 'en' ? 'TONIGHT’S PAPARAZZI REPORT:' : '今夜の撮影ハイライト:'}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-2 font-mono">
-                          <span className="text-amber-300">
-                            {lang === 'en' ? 'TOP' : '最高'}:{' '}
-                            {bestShot ? `${bestShot.rank} (${bestShot.score}pt)` : '—'}
-                          </span>
-                          <span className="text-sky-300">
-                            👥 {castPhotoProgress.done}/{castTot}
-                          </span>
-                          <span className="text-emerald-300">
-                            🏅 {medals.length}
-                          </span>
-                        </div>
-                      </div>
+                      {/* v9.1 Idea #10 + v9.8 Idea #7: Paparazzi Highlight Summary + Film Efficiency Rating! */}
+                      {(() => {
+                        const avgPhoto =
+                          stagePhotos.length > 0
+                            ? Math.round(
+                                stagePhotos.reduce((acc, p) => acc + p.score, 0) /
+                                  stagePhotos.length,
+                              )
+                            : 0;
+                        const effTitle =
+                          avgPhoto >= 750
+                            ? lang === 'en'
+                              ? 'Film Wizard!'
+                              : 'フィルムの魔術師!'
+                            : avgPhoto >= 500
+                              ? lang === 'en'
+                                ? 'Ace Lens!'
+                                : '敏腕カメラマン!'
+                              : lang === 'en'
+                                ? 'Sharp Eye'
+                                : '特派員センス◎';
+                        return (
+                          <div className="w-full px-3 py-1.5 rounded-xl bg-slate-900/90 border border-pink-400/50 flex flex-wrap items-center justify-between gap-2 text-[11px] font-black">
+                            <span className="text-pink-200">
+                              📸 {lang === 'en' ? 'TONIGHT’S PAPARAZZI REPORT:' : '今夜の撮影ハイライト:'}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2 font-mono">
+                              <span className="text-amber-300">
+                                {lang === 'en' ? 'TOP' : '最高'}:{' '}
+                                {bestShot ? `${bestShot.rank} (${bestShot.score}pt)` : '—'}
+                              </span>
+                              {avgPhoto > 0 && (
+                                <span className="px-1.5 py-0.2 rounded bg-amber-400/20 border border-amber-300/60 text-amber-200 text-[10px]">
+                                  🎞️ {lang === 'en' ? `AVG ${avgPhoto}/shot` : `平均${avgPhoto}pt/枚`} • {effTitle}
+                                </span>
+                              )}
+                              <span className="text-sky-300">
+                                👥 {castPhotoProgress.done}/{castTot}
+                              </span>
+                              <span className="text-emerald-300">
+                                🏅 {medals.length}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                      {/* v9.9 Idea #8 + v10.0 Idea #6: MVP Spotlight + Best-Shot Mini-Cheki & 1-Click 3D Studio Launch! */}
+                      {(() => {
+                        const mvpName =
+                          bestShot?.primarySubjectName ||
+                          (mvpSummary
+                            ? lang === 'en'
+                              ? mvpSummary.nameEn
+                              : mvpSummary.nameJa
+                            : '');
+                        if (!mvpName && !bestShot) return null;
+                        return (
+                          <div className="w-full px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500/20 via-pink-500/20 to-indigo-500/20 border border-amber-300/60 flex flex-wrap items-center justify-between gap-2 text-[10px] font-black">
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              {bestShot && (
+                                <img
+                                  src={bestShot.dataUrl}
+                                  alt={bestShot.headline}
+                                  className="w-12 h-9 rounded object-cover border border-amber-300 shrink-0 shadow"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                {mvpName && (
+                                  <div className="text-amber-200 truncate">
+                                    🌟{' '}
+                                    {lang === 'en'
+                                      ? `MVP SUBJECT: ${mvpName}`
+                                      : `今夜のMVP：${mvpName}`}
+                                  </div>
+                                )}
+                                {bestShot && (
+                                  <div className="text-[9px] text-slate-200 truncate">
+                                    {bestShot.isMiracle
+                                      ? '👑 MIRACLE S+ '
+                                      : `[${bestShot.rank}] `}
+                                    {bestShot.headline}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                gameAudio.playCrispClick();
+                                setIsStudioOpen(true);
+                              }}
+                              className="shrink-0 px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-stone-950 border border-white text-[10px] font-black shadow">
+                              📷{' '}
+                              {lang === 'en'
+                                ? 'Recreate in 3D Studio'
+                                : '3Dスタジオで記念再現'}
+                            </button>
+                          </div>
+                        );
+                      })()}
                       {medals.length > 0 && (
                         <div className="w-full flex flex-wrap items-center gap-1.5">
                           <span className="text-[10px] font-black text-amber-300 mr-0.5">
@@ -8152,6 +8527,7 @@ export default function App() {
             initialLoadout={accessoryLoadout}
             unlockedAccessories={unlockedAccessories}
             unlockedCount={albumCount}
+            defaultLocation={currentStage.floorType}
             onClose={() => setIsStudioOpen(false)}
           />
         </Suspense>

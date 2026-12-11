@@ -4,6 +4,7 @@
  */
 import React, {useEffect, useRef, useState} from 'react';
 import {
+  downloadFullBroadsheetPng,
   generateDynamicTabloidEdition,
   generateNetizenBuzzReplies,
   type CameraLensFilter,
@@ -21,16 +22,20 @@ import {
 import type {Lang} from '../types';
 import {gameAudio} from '../utils/helper';
 
+let mobileViewfinderGestureTipShown = false;
+
 export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay({
   evalRes,
   zoom,
   lang,
   shutterFlash,
+  romanceFlash = false,
   photoCount,
   filmRemaining,
   filmMax,
   filmUnlimited,
   latestPhoto,
+  stagePhotos = [],
   burstProgress = 0,
   bulletTimePct = 100,
   lensFilter = 'standard',
@@ -43,6 +48,7 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
   selfTimerSec = 0,
   onStartSelfTimer,
   goldenLensSec = 0,
+  photoStreak = 0,
   cornerPeekActive = false,
   peepholeActive = false,
   breathSteady = false,
@@ -65,11 +71,13 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
   zoom: number;
   lang: Lang;
   shutterFlash: boolean;
+  romanceFlash?: boolean;
   photoCount: number;
   filmRemaining: number;
   filmMax: number;
   filmUnlimited: boolean;
   latestPhoto: CapturedTabloidPhoto | null;
+  stagePhotos?: CapturedTabloidPhoto[];
   burstProgress?: number;
   bulletTimePct?: number;
   lensFilter?: CameraLensFilter;
@@ -82,6 +90,7 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
   selfTimerSec?: number;
   onStartSelfTimer?: () => void;
   goldenLensSec?: number;
+  photoStreak?: number;
   cornerPeekActive?: boolean;
   peepholeActive?: boolean;
   breathSteady?: boolean;
@@ -111,10 +120,12 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
       : evalRes.breakdownTagsJa
     : [];
   const grade = evalRes?.rank ?? 'C';
+  const isMiracleLive = Boolean(evalRes?.isMiracle);
   const score = evalRes?.totalScore ?? 0;
 
-  const gradeCls =
-    grade === 'S+'
+  const gradeCls = isMiracleLive
+    ? 'bg-gradient-to-r from-amber-300 via-yellow-200 to-rose-400 text-stone-950 border-white animate-pulse shadow-[0_0_18px_rgba(250,204,21,0.95)]'
+    : grade === 'S+'
       ? 'bg-gradient-to-r from-rose-600 via-fuchsia-600 to-amber-500 text-white border-amber-200 animate-pulse'
       : grade === 'S'
         ? 'bg-amber-400 text-stone-950 border-white'
@@ -173,11 +184,51 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
     return () => window.clearTimeout(id);
   }, [shutterFlash]);
 
+  // v9.6 Idea #10: First-Time-Only Mobile Viewfinder Gesture Micro-Hint (3.4s non-blocking!)
+  const [showMobileGestureTip, setShowMobileGestureTip] = useState<boolean>(() => {
+    if (usingTouch && !mobileViewfinderGestureTipShown) {
+      mobileViewfinderGestureTipShown = true;
+      return true;
+    }
+    return false;
+  });
+  useEffect(() => {
+    if (!showMobileGestureTip) return;
+    const id = window.setTimeout(() => setShowMobileGestureTip(false), 3400);
+    return () => window.clearTimeout(id);
+  }, [showMobileGestureTip]);
+
   // v8.7 Idea #10: Touch 1-Finger Vertical Swipe Optical Zoom + v9.5 Idea #10 Quick Double-Tap Shutter!
   const swipeZoomStartYRef = useRef<number | null>(null);
   const swipeZoomBaseRef = useRef<number>(zoom);
   const swipeMovedRef = useRef<boolean>(false);
   const lastCenterTapMsRef = useRef<number>(0);
+  // v9.9 Idea #10: Mobile Circular Shutter Long-Press (0.42s) -> Instant 3-Second Self-Timer!
+  const shutterLpTimerRef = useRef<number>(0);
+  const shutterLpFiredRef = useRef<boolean>(false);
+  useEffect(
+    () => () => {
+      if (shutterLpTimerRef.current) window.clearTimeout(shutterLpTimerRef.current);
+    },
+    [],
+  );
+
+  // v9.8 Idea #10: Auto-fading Vertical Optical Zoom Scale Bar on Mobile!
+  const [showZoomGauge, setShowZoomGauge] = useState(false);
+  const zoomGaugeTimerRef = useRef<number>(0);
+  const prevZoomRef = useRef<number>(zoom);
+  useEffect(() => {
+    if (!usingTouch) return;
+    if (Math.abs(zoom - prevZoomRef.current) > 0.02) {
+      prevZoomRef.current = zoom;
+      setShowZoomGauge(true);
+      if (zoomGaugeTimerRef.current) window.clearTimeout(zoomGaugeTimerRef.current);
+      zoomGaugeTimerRef.current = window.setTimeout(() => setShowZoomGauge(false), 1300);
+    }
+    return () => {
+      if (zoomGaugeTimerRef.current) window.clearTimeout(zoomGaugeTimerRef.current);
+    };
+  }, [usingTouch, zoom]);
   const newHintDir = evalRes?.newSubjectHintDir ?? 'none';
   const selfiePoseLabel =
     selfiePose === 'salute'
@@ -263,6 +314,21 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
         )
       )}
 
+      {/* v9.9 Idea #3: Romance Scoop Pink Heart-Frame Shutter Celebration Flash! */}
+      {romanceFlash && (
+        <div
+          className="absolute inset-0 z-30 pointer-events-none flex items-center justify-center"
+          style={{
+            background:
+              'radial-gradient(circle at center, rgba(244,114,182,0) 42%, rgba(244,114,182,0.48) 100%)',
+          }}>
+          <div className="absolute inset-6 sm:inset-10 rounded-3xl border-4 border-pink-300/90 shadow-[0_0_40px_rgba(244,114,182,0.9)] animate-ping" />
+          <div className="text-4xl sm:text-5xl animate-bounce drop-shadow-[0_0_20px_rgba(244,114,182,0.95)]">
+            💘✨📸✨💘
+          </div>
+        </div>
+      )}
+
       {/* Optical SLR Ground-Glass Rule-of-Thirds Frame (+ v9.5 Idea #7 Golden Lens Fever Rim!) */}
       <div
         className={`absolute inset-5 sm:inset-9 rounded-lg transition-all ${
@@ -308,6 +374,33 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
             </span>
           )}
         </div>
+
+        {/* v9.7 Idea #1: Tonight's Captured Contact-Strip Mini History (up to 5 shots, bottom-left!) */}
+        {!usingTouch && stagePhotos.length > 0 && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={onOpenGallery}
+            title={isEn ? 'Click to view full archive' : 'クリックで撮影ギャラリーを開く'}
+            className="hidden sm:flex items-center gap-1 absolute bottom-10 left-3 px-1.5 py-1 rounded-lg bg-slate-950/82 border border-amber-400/60 shadow-xl pointer-events-auto cursor-pointer hover:border-amber-300">
+            <span className="text-[9px] font-mono font-black text-amber-300 px-0.5">
+              🎞️{stagePhotos.length}
+            </span>
+            {stagePhotos.slice(0, 5).map((sp) => (
+              <div
+                key={sp.id}
+                className="relative w-10 h-7 rounded overflow-hidden border border-stone-500">
+                <img
+                  src={sp.dataUrl}
+                  alt={sp.headline}
+                  className="w-full h-full object-cover block"
+                />
+                <span className="absolute bottom-0 right-0 px-0.5 bg-stone-950/85 text-amber-300 text-[7px] font-black leading-tight">
+                  {sp.rank}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Bottom-Left Optical Exposure & Focal-Length Readout */}
         <div className="hidden sm:flex items-center gap-2.5 absolute bottom-2.5 left-3 px-2.5 py-0.5 rounded bg-slate-950/70 border border-white/15 font-mono text-[10px] font-bold text-emerald-300">
@@ -426,7 +519,7 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
           </span>
           <span
             className={`px-2 py-0.5 rounded-md border text-xs font-black ${gradeCls}`}>
-            {grade}
+            {isMiracleLive ? '👑 MIRACLE S+' : grade}
           </span>
           <span className="text-xs font-mono font-black text-amber-300">
             {score > 0 ? `+${score}pt` : isEn ? 'AIM AT SUBJECT' : '被写体を捉えろ'}
@@ -475,6 +568,23 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
               👥 {castPhotographedCount}/{castTotalCount}
             </span>
           )}
+          {/* v10.0 Idea #1: Remaining Unphotographed High-Rarity UR / SSR VIP Hunter Pill */}
+          {evalRes && (evalRes.remainingUrCount > 0 || evalRes.remainingSsrCount > 0) && (
+            <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-300/80 bg-amber-950/90 text-amber-200 text-[10px] font-mono font-black">
+              {evalRes.remainingUrCount > 0 && (
+                <span>
+                  👑UR{isEn ? ':' : '残'}
+                  {evalRes.remainingUrCount}
+                </span>
+              )}
+              {evalRes.remainingSsrCount > 0 && (
+                <span>
+                  💎SSR{isEn ? ':' : '残'}
+                  {evalRes.remainingSsrCount}
+                </span>
+              )}
+            </span>
+          )}
           {/* v9.0 Idea #7: Quick Wall-Corner Peek Active Badge */}
           {cornerPeekActive && (
             <span className="px-2 py-0.5 rounded-md border border-sky-300 bg-sky-950/90 text-sky-200 text-[10px] font-black animate-pulse">
@@ -497,6 +607,12 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
           {goldenLensSec > 0 && (
             <span className="px-2 py-0.5 rounded-md border border-white bg-gradient-to-r from-amber-300 via-yellow-300 to-orange-400 text-stone-950 text-[10px] font-mono font-black animate-pulse shadow-[0_0_16px_rgba(250,204,21,0.95)]">
               🌟 {isEn ? `GOLDEN ×1.35 (${goldenLensSec}s)` : `黄金レンズ ×1.35 (${goldenLensSec}秒)`}
+            </span>
+          )}
+          {/* v9.8 Idea #1: Paparazzi Zone Photo Streak Pill (A/S/S+ ×2+ => ×1.25 Score!) */}
+          {photoStreak >= 2 && (
+            <span className="px-2 py-0.5 rounded-md border border-amber-200 bg-gradient-to-r from-rose-600 via-pink-500 to-amber-400 text-white text-[10px] font-mono font-black animate-pulse shadow">
+              📸 {isEn ? `ZONE ×${photoStreak} (×1.25)` : `パパラッチゾーン×${photoStreak} (×1.25)`}
             </span>
           )}
           {/* v8.5 Idea #1: Bullet-Time 0.28x Slow-Mo Camera Aim Energy Pill */}
@@ -576,6 +692,29 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
         </div>
       </div>
 
+      {/* v9.8 Idea #10: Sleek Right-Edge Mobile Vertical Optical Zoom Gauge (1.0x ━━●━━ 3.2x) */}
+      {usingTouch && showZoomGauge && (() => {
+        const zPct = Math.max(0, Math.min(100, ((zoom - 1.0) / 2.2) * 100));
+        return (
+          <div className="absolute right-3 top-1/2 -translate-y-1/2 z-35 pointer-events-none flex flex-col items-center gap-1 px-1.5 py-2 rounded-full bg-slate-950/82 border border-amber-400/70 shadow-xl">
+            <span className="text-[8px] font-mono font-black text-amber-300">3.2x</span>
+            <div className="relative w-1.5 h-24 rounded-full bg-slate-700 overflow-visible">
+              <div
+                className="absolute bottom-0 inset-x-0 rounded-full bg-gradient-to-t from-cyan-400 to-amber-300"
+                style={{height: `${zPct}%`}}
+              />
+              <div
+                className="absolute left-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white border-2 border-amber-400 shadow"
+                style={{bottom: `calc(${zPct}% - 6px)`}}
+              />
+            </div>
+            <span className="text-[8px] font-mono font-black text-cyan-200">
+              {zoom.toFixed(1)}x
+            </span>
+          </div>
+        );
+      })()}
+
       {/* v9.5 Idea #2: Unphotographed Cast Direction Edge Radar (✨NEW ◀ / ▶ ✨NEW)! */}
       {(newHintDir === 'left' || newHintDir === 'both') && (
         <div className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-30 pointer-events-none">
@@ -629,6 +768,18 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
             swipeZoomStartYRef.current = null;
           }}
         />
+      )}
+
+      {/* v9.6 Idea #10: First-Time Mobile Viewfinder Gesture Micro-Hint (auto-fades in 3.4s!) */}
+      {showMobileGestureTip && usingTouch && (
+        <div className="absolute top-28 left-1/2 -translate-x-1/2 z-40 pointer-events-none">
+          <div className="px-3.5 py-1 rounded-full bg-slate-950/90 border border-cyan-300 text-cyan-100 text-[10px] font-black shadow-xl whitespace-nowrap">
+            👆{' '}
+            {isEn
+              ? 'Swipe up/down to Zoom • Double-Tap center to Snap!'
+              : '縦スワイプ望遠ズーム • 中央ダブルタップ即撮影！'}
+          </div>
+        </div>
       )}
 
       {/* v9.1 Idea #3: Golden Heart Couple Double Front-Face Lock Banner! */}
@@ -738,8 +889,8 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
                   {burstProgress > 0
                     ? `🎞️${burstProgress}/3`
                     : isEn
-                      ? '📖3x'
-                      : '📖3連写'}
+                      ? '📖3x+150'
+                      : '📖3連写+150'}
                 </button>
               )}
               {onCycleLensFilter && (
@@ -847,14 +998,59 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
                 <span>{isEn ? 'Steady' : '息止め'}</span>
               </HoldButton>
 
-              {/* Iconic Circular Camera Shutter Button (+ v8.9 Idea #10 Golden Face-Lock Pulse!) */}
+              {/* Iconic Circular Camera Shutter Button (Tap: Snap • v9.9 Long-Press 0.42s: 3s Self-Timer!) */}
               <button
                 type="button"
                 disabled={outOfFilm}
-                aria-label={isEn ? 'Snap Photo' : 'シャッター撮影'}
+                aria-label={
+                  isEn
+                    ? 'Snap Photo (Hold for 3s Timer)'
+                    : 'シャッター撮影（長押しで3秒タイマー）'
+                }
                 onPointerDown={(e) => {
                   e.stopPropagation();
-                  if (!outOfFilm) onShutter();
+                  if (outOfFilm) return;
+                  if (e.currentTarget.isConnected) {
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {}
+                  }
+                  shutterLpFiredRef.current = false;
+                  if (shutterLpTimerRef.current) {
+                    window.clearTimeout(shutterLpTimerRef.current);
+                  }
+                  if (onStartSelfTimer && selfTimerSec <= 0) {
+                    shutterLpTimerRef.current = window.setTimeout(() => {
+                      shutterLpTimerRef.current = 0;
+                      shutterLpFiredRef.current = true;
+                      onStartSelfTimer();
+                    }, 420);
+                  } else {
+                    onShutter();
+                  }
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  const hadPending = shutterLpTimerRef.current !== 0;
+                  if (shutterLpTimerRef.current) {
+                    window.clearTimeout(shutterLpTimerRef.current);
+                    shutterLpTimerRef.current = 0;
+                  }
+                  if (hadPending && !shutterLpFiredRef.current && !outOfFilm) {
+                    onShutter();
+                  }
+                }}
+                onPointerCancel={() => {
+                  if (shutterLpTimerRef.current) {
+                    window.clearTimeout(shutterLpTimerRef.current);
+                    shutterLpTimerRef.current = 0;
+                  }
+                }}
+                onLostPointerCapture={() => {
+                  if (shutterLpTimerRef.current) {
+                    window.clearTimeout(shutterLpTimerRef.current);
+                    shutterLpTimerRef.current = 0;
+                  }
                 }}
                 className={`relative w-[78px] h-[78px] rounded-full p-1.5 border-4 transition-transform active:scale-90 flex items-center justify-center ${
                   outOfFilm
@@ -883,6 +1079,12 @@ export const PhotoViewfinderOverlay = React.memo(function PhotoViewfinderOverlay
                     {filmUnlimited ? '∞' : `${filmRemaining}/${filmMax}`}
                   </span>
                 </span>
+                {/* v10.0 Idea #10: Subtle Mobile Long-Press Timer Micro-Hint */}
+                {!outOfFilm && onStartSelfTimer && (
+                  <span className="absolute -bottom-4 left-1/2 -translate-x-1/2 px-1.5 rounded bg-slate-950/85 text-amber-200 text-[8px] font-black whitespace-nowrap pointer-events-none">
+                    {isEn ? 'HOLD ⏱️3s' : '長押し⏱️3s'}
+                  </span>
+                )}
               </button>
 
               <button
@@ -1162,6 +1364,39 @@ export const CapturedPhotoGalleryModal = React.memo(function CapturedPhotoGaller
                 }`}>
                 🏆 {isEn ? 'Top Rank' : '高ランク順'}
               </button>
+              {/* v9.7 Idea #9: 1-Click Top-2 Dual-Spread Special Broadsheet PNG Export! */}
+              {visiblePhotos.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playConfirmSelect();
+                    const p1 = visiblePhotos[0];
+                    const p2 = visiblePhotos[1];
+                    const combinedScore = p1.score + p2.score;
+                    downloadFullBroadsheetPng({
+                      paperTitle: isEn
+                        ? 'PRISON ROMANCE SPECIAL COLLAB'
+                        : 'プリズンロマンス 2枚見開き特大号',
+                      headline: p1.headline,
+                      subhead: `${p1.stageName} × ${p2.stageName}`,
+                      stageName: p1.stageName,
+                      score: combinedScore,
+                      copies: Math.max(24000, combinedScore * 520),
+                      styleTitle: isEn
+                        ? '📸 DUAL COVER SHOWDOWN'
+                        : '📸 伝説の2枚見開き表紙対決',
+                      leadPhotoUrl: p1.dataUrl,
+                      secondPhotoUrl: p2.dataUrl,
+                      collageMode: 'dual',
+                      replies: generateNetizenBuzzReplies([p1, p2], lang),
+                      layout: 'tabloid',
+                      lang,
+                    });
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-amber-300 bg-gradient-to-r from-amber-400 to-pink-400 text-stone-950 shadow hover:brightness-110">
+                  📰 {isEn ? '2-Spread PNG' : '2枚見開きPNG'}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -1182,7 +1417,11 @@ export const CapturedPhotoGalleryModal = React.memo(function CapturedPhotoGaller
               <div
                 key={p.id}
                 className={`rounded-xl bg-slate-950/90 border overflow-hidden shadow-lg flex flex-col ${
-                  p.favorite ? 'border-amber-400 ring-1 ring-amber-300/60' : 'border-slate-700'
+                  p.isMiracle
+                    ? 'border-amber-300 ring-2 ring-amber-300/80 shadow-[0_0_20px_rgba(250,204,21,0.45)]'
+                    : p.favorite
+                      ? 'border-amber-400 ring-1 ring-amber-300/60'
+                      : 'border-slate-700'
                 }`}>
                 <img
                   src={p.dataUrl}
@@ -1200,6 +1439,11 @@ export const CapturedPhotoGalleryModal = React.memo(function CapturedPhotoGaller
                       {p.rarity && p.rarity !== 'N' && (
                         <span className="px-1 py-0.2 rounded bg-amber-400 text-stone-950 text-[9px] shrink-0">
                           {p.rarity}
+                        </span>
+                      )}
+                      {p.isMiracle && (
+                        <span className="px-1 py-0.2 rounded bg-gradient-to-r from-amber-300 to-rose-400 text-stone-950 text-[9px] shrink-0">
+                          👑MIRACLE
                         </span>
                       )}
                       <span className="truncate">
@@ -1423,8 +1667,13 @@ export const StagePhotoContactSheet = React.memo(function StagePhotoContactSheet
         </div>
       </div>
 
-      {/* LARGE Hero Front-Page Lead Photo (Single Hero OR v9.3 Idea #2 Dual 2-Photo Spread!) */}
-      <div className="relative w-full rounded-lg overflow-hidden border-2 border-stone-800 bg-stone-950">
+      {/* LARGE Hero Front-Page Lead Photo (Single Hero OR v9.3 Idea #2 Dual 2-Photo Spread! + v9.9 Miracle Gold Rim!) */}
+      <div
+        className={`relative w-full rounded-lg overflow-hidden border-2 bg-stone-950 ${
+          shownShot.isMiracle
+            ? 'border-amber-300 ring-2 ring-amber-300/80 shadow-[0_0_24px_rgba(250,204,21,0.65)]'
+            : 'border-stone-800'
+        }`}>
         {collageMode === 'dual' && sorted.length >= 2 ? (
           <div className="grid grid-cols-2 gap-1 bg-stone-950">
             {[shownShot, sorted[(shownIdx + 1) % sorted.length]].map((dp, dIdx) => (
@@ -1469,8 +1718,15 @@ export const StagePhotoContactSheet = React.memo(function StagePhotoContactSheet
             className="w-full max-h-[240px] object-cover block transition-[filter] duration-150"
           />
         )}
-        <div className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded bg-rose-600/95 text-white text-[10px] font-black border border-amber-300 shadow">
-          #{shownIdx + 1} • {shownShot.rank} • +{shownShot.score}pt
+        <div
+          className={`absolute top-1.5 left-1.5 px-2 py-0.5 rounded text-[10px] font-black border shadow ${
+            shownShot.isMiracle
+              ? 'bg-gradient-to-r from-amber-300 via-yellow-200 to-rose-400 text-stone-950 border-white'
+              : 'bg-rose-600/95 text-white border-amber-300'
+          }`}>
+          {shownShot.isMiracle
+            ? `👑 MIRACLE S+ • +${shownShot.score}pt`
+            : `#${shownIdx + 1} • ${shownShot.rank} • +${shownShot.score}pt`}
         </div>
         {/* v9.1 Idea #5: Live Editorial Photo Sticker Overlay! */}
         {photoSticker !== 'none' && (

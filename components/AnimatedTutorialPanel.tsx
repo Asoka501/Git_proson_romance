@@ -17,6 +17,7 @@ export interface AnimatedTutorialPanelProps {
   bestPhotoScore?: number;
   showSandboxTools: boolean;
   onToggleSandboxTools: () => void;
+  onResetTargets?: () => void;
   onOpenCamera: () => void;
   onExitDojo: () => void;
 }
@@ -27,12 +28,14 @@ export const AnimatedTutorialPanel = React.memo(function AnimatedTutorialPanel({
   bestPhotoScore = 0,
   showSandboxTools,
   onToggleSandboxTools,
+  onResetTargets,
   onOpenCamera,
   onExitDojo,
 }: AnimatedTutorialPanelProps) {
   const isEn = lang === 'en';
   const stats = useHudStats();
   const [collapsed, setCollapsed] = useState(false);
+  const [showComboCatalog, setShowComboCatalog] = useState(false);
 
   // Track cumulative completion of each hands-on drill during this Dojo session!
   const [doneSteps, setDoneSteps] = useState({
@@ -202,7 +205,49 @@ export const AnimatedTutorialPanel = React.memo(function AnimatedTutorialPanel({
 
         {!collapsed && (
           <div className="p-2.5 space-y-2">
-            {/* Animated Visual Technique Stage */}
+            {/* v9.7 Idea #5: 1-Tap Signature Combo Technique Catalog View */}
+            {showComboCatalog ? (
+              <div className="rounded-xl bg-slate-950/95 border border-pink-400/70 p-2 space-y-1 text-[10px]">
+                <div className="flex items-center justify-between font-black text-pink-300">
+                  <span>
+                    📖 {isEn ? 'SIGNATURE COMBO CATALOG' : '全コンボ技カタログ'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      gameAudio.playCrispClick();
+                      setShowComboCatalog(false);
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 text-[9px]">
+                    ✕
+                  </button>
+                </div>
+                {(isEn
+                  ? [
+                      '🕵️ Under-Table [B] Knock → [Space] Ankle Trip (+310pt)',
+                      '🚪 [V] Door Bash → [E] Doorway Confession (+130pt)',
+                      '🥷 Wall Hug / [B] Knock → Back KO Corner Ambush (+140pt)',
+                      '🔔 Bell Lure → 🧯 CO2 / 💌 Matchmaking (+250pt)',
+                      '📸 [P] → [Q] Say Cheese → 👁️ Face Lock S+ (+310pt)',
+                      '💨 Sprint/Slide through Smoke → +25% Speed Boost!',
+                    ]
+                  : [
+                      '🕵️ 机下[B]コンコン → [Space]足払い罠 (+310pt)',
+                      '🚪 [V]扉蹴破り → [E]ドア越し電撃告白 (+130pt)',
+                      '🥷 壁張り付き/コンコン → コーナー奇襲KO (+140pt)',
+                      '🔔 非常ベル → 🧯CO2煙幕 / 💌お見合い連鎖 (+250pt)',
+                      '📸 [P]カメラ → [Q]ハイチーズ → 👁️正面顔S+ (+310pt)',
+                      '💨 煙幕をスライディング抜け → 白煙加速+25%！',
+                    ]
+                ).map((line, i) => (
+                  <div
+                    key={i}
+                    className="px-1.5 py-0.5 rounded bg-slate-900/90 border border-slate-800 text-amber-100 font-bold leading-snug">
+                    {line}
+                  </div>
+                ))}
+              </div>
+            ) : (
             <div className="rounded-xl bg-slate-950/90 border border-amber-300/60 p-2 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black tracking-wider">
@@ -225,6 +270,7 @@ export const AnimatedTutorialPanel = React.memo(function AnimatedTutorialPanel({
                 {cur.desc}
               </p>
             </div>
+            )}
 
             {/* Compact 5-Drill Live Checklist */}
             <div className="grid grid-cols-2 gap-1 text-[9px] font-black">
@@ -274,13 +320,35 @@ export const AnimatedTutorialPanel = React.memo(function AnimatedTutorialPanel({
               </div>
             </div>
 
-            {/* Action Row: Open [P] Camera + Toggle Unified Sandbox Lab Tools + Exit */}
-            <div className="flex items-center gap-1.5 pt-0.5">
+            {/* Action Row: Open [P] Camera + 1-Tap Reset Targets + Combo Catalog + Lab + Exit */}
+            <div className="flex flex-wrap items-center gap-1 pt-0.5">
               <button
                 type="button"
                 onClick={onOpenCamera}
-                className="flex-1 min-h-[32px] px-2 py-1 rounded-lg bg-gradient-to-r from-rose-600 to-amber-400 text-stone-950 text-[10px] font-black shadow">
-                📸 {isEn ? 'Try [P] Camera' : '[P]撮影を試す'}
+                className="flex-1 min-w-[92px] min-h-[32px] px-2 py-1 rounded-lg bg-gradient-to-r from-rose-600 to-amber-400 text-stone-950 text-[10px] font-black shadow">
+                📸 {isEn ? 'Try [P]' : '[P]撮影'}
+              </button>
+              {onResetTargets && (
+                <button
+                  type="button"
+                  title={isEn ? 'Reset all guards & props to practice again' : '看守・消火器を即復帰して再練習'}
+                  onClick={onResetTargets}
+                  className="min-h-[32px] px-2 py-1 rounded-lg bg-sky-900/90 hover:bg-sky-800 border border-sky-400/70 text-sky-100 text-[10px] font-black">
+                  🔄 {isEn ? 'Reset' : '復帰'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setShowComboCatalog((v) => !v);
+                }}
+                className={`min-h-[32px] px-2 py-1 rounded-lg border text-[10px] font-black ${
+                  showComboCatalog
+                    ? 'bg-pink-400 text-stone-950 border-white'
+                    : 'bg-slate-800 hover:bg-slate-700 text-pink-200 border-pink-500/60'
+                }`}>
+                📖 {isEn ? 'Combos' : '技一覧'}
               </button>
               <button
                 type="button"
@@ -290,7 +358,7 @@ export const AnimatedTutorialPanel = React.memo(function AnimatedTutorialPanel({
                     ? 'bg-teal-400 text-stone-950 border-white'
                     : 'bg-slate-800 hover:bg-slate-700 text-teal-200 border-teal-500/60'
                 }`}>
-                🧪 {isEn ? 'Lab' : '検証ツール'} {showSandboxTools ? 'ON' : ''}
+                🧪 {showSandboxTools ? 'ON' : isEn ? 'Lab' : '検証'}
               </button>
               <button
                 type="button"

@@ -286,6 +286,8 @@ export function ringWallAlarmBell(params: {
   if (bell.cooldown > 0) return;
   bell.cooldown = 14.0;
   bell.ringTimer = 3.2;
+  s.bellRingTotal += 1;
+  const isRepeatPrank = s.bellRingTotal >= 2;
   s.envTrapSetupTimer = Math.max(s.envTrapSetupTimer, 12.0);
   gameAudio.playAlarmBellRing();
   sink.onHapticPulse([20, 14, 24]);
@@ -299,17 +301,24 @@ export function ringWallAlarmBell(params: {
       n.mood = 'lured';
       n.lureTargetX = bell.x + (Math.random() - 0.5) * 1.4;
       n.lureTargetZ = bell.z + (Math.random() - 0.5) * 1.4;
-      n.detectGauge = 0;
+      n.detectGauge = isRepeatPrank ? Math.max(n.detectGauge, 0.22) : 0;
       n.turnLookTimer = 3.2;
       dirty.moodsDirty = true;
       gathered++;
+      // v10.0 Idea #5: 2nd+ Alarm Bell ring triggers living-world annoyed guard prankster dialogue!
       sink.spawnDialogue(
         n.x,
         2.85,
         n.z,
-        '「ジリリッ🔔 非常ベルだ！全員ベル前へ急行せよ!!」',
-        '"RINGGG 🔔 EMERGENCY BELL! ALL GUARDS TO THE BELL!!"',
-        'bg-amber-100 text-stone-950 border-amber-500',
+        isRepeatPrank
+          ? '「おいまた非常ベルだぞ!! 絶対イタズラ犯がいるな💢🔔」'
+          : '「ジリリッ🔔 非常ベルだ！全員ベル前へ急行せよ!!」',
+        isRepeatPrank
+          ? '"AGAIN?! SOME PRANKSTER KEEPS RINGING THAT BELL!! 💢🔔"'
+          : '"RINGGG 🔔 EMERGENCY BELL! ALL GUARDS TO THE BELL!!"',
+        isRepeatPrank
+          ? 'bg-rose-100 text-rose-950 border-rose-500'
+          : 'bg-amber-100 text-stone-950 border-amber-500',
       );
     }
   }
@@ -560,7 +569,27 @@ export function executeQuickSkills(params: {
           })
         : undefined;
 
-    if (vaultTarget) {
+    if (s.inCrawlCover && !s.inCardboardBox) {
+      // v9.8 Idea #5 + v9.9 Idea #4: Under-Table Ninja Slide (primes +220pt Pop-Out Leg Sweep!)
+      s.slideTimer = 0.44;
+      s.fromCrawlSlide = true;
+      s.slideCooldown = 0.85;
+      s.rollCooldown = FEEL_TUNING.dodgeCooldownSec;
+      s.slideVx = vxN * 11.4;
+      s.slideVz = vzN * 11.4;
+      s.invulnTimer = Math.max(s.invulnTimer, 0.42);
+      s.actionAnimTimer = 0.38;
+      gameAudio.playSlideScreech();
+      sink.onHapticPulse([16, 10, 20]);
+      sink.spawnBurst(s.px, 0.16, s.pz, '#38bdf8', 12);
+      sink.spawnPopup(
+        s.px,
+        1.85,
+        s.pz,
+        isEn ? '🥷 UNDER-TABLE NINJA SLIDE!!' : '🥷 机下忍者スライド抜け!!',
+        'text-cyan-100 bg-indigo-950 border-cyan-300',
+      );
+    } else if (vaultTarget) {
       s.springHopTimer = 0.44;
       s.vaultLeapAwarded = false;
       s.vy = 9.4;
@@ -645,6 +674,12 @@ export function executeQuickSkills(params: {
     s.whistleCooldown = FEEL_TUNING.whistleCooldownSec;
     const isWallKnock = s.locomotion.wallHugBlend > 0.25 || s.inCrawlCover;
     if (isWallKnock) {
+      if (s.inCrawlCover) {
+        // v9.6 Idea #3: Under-table knock primes the Table-Knock -> Ankle-Trip Trap Combo!
+        s.tableKnockLureTimer = 8.5;
+      }
+      // v9.7 Idea #3: Wall-Knock also primes the 5.5s Corner-Ambush KO Window!
+      s.wallCornerAmbushTimer = Math.max(s.wallCornerAmbushTimer, 5.5);
       gameAudio.playFootstepStone();
       window.setTimeout(() => gameAudio.playFootstepStone(), 130);
       s.actionAnimTimer = 0.26;
@@ -1206,16 +1241,28 @@ export function executeAmbushOrWorldInteract(params: {
         '"YIKES!! SOMEONE’S UNDER THE TABLE!! MY ANKLE 🦶💥"',
         'bg-amber-100 text-stone-950 border-rose-500',
       );
+      // v9.6 Idea #3: Table-Knock Lure -> Under-Table Ankle Trip Perfect Trap Combo (+120pt extra!)
+      const isKnockTripCombo = s.tableKnockLureTimer > 0;
+      if (isKnockTripCombo) {
+        s.tableKnockLureTimer = 0;
+        gameAudio.playGoldenShotFanfare();
+        sink.spawnBurst(npc.x, 1.35, npc.z, '#38bdf8', 18);
+      }
+      const tripPts = isKnockTripCombo ? 310 : 190;
       sink.awardScoop(
-        190,
-        `【🕵️机下足元くすぐり転倒!!】テーブルの下から${npc.spec.name}の足元を引っかけて帽子ごと仰天転倒!! +190pt!!`,
-        `[🕵️UNDER-TABLE ANKLE TRIP!!] Tripped ${npc.spec.nameEn} right from under the table +190pt!!`,
+        tripPts,
+        isKnockTripCombo
+          ? `【🕵️完璧トラップ足払いコンボ!!】机コンコン陽動→机下足首キャッチで${npc.spec.name}を仰天転倒 +310pt!!`
+          : `【🕵️机下足元くすぐり転倒!!】テーブルの下から${npc.spec.name}の足元を引っかけて帽子ごと仰天転倒!! +190pt!!`,
+        isKnockTripCombo
+          ? `[🕵️PERFECT TABLE-KNOCK TRIP COMBO!!] Lured & tripped ${npc.spec.nameEn} from under the table +310pt!!`
+          : `[🕵️UNDER-TABLE ANKLE TRIP!!] Tripped ${npc.spec.nameEn} right from under the table +190pt!!`,
         'ambush',
         {
           alignmentDelta: -10,
           majorFlash: true,
           popupPos: [npc.x, 2.35, npc.z],
-          popupSuffix: '🦶机下転倒!',
+          popupSuffix: isKnockTripCombo ? '🕵️罠足払い+310!' : '🦶机下転倒!',
         },
       );
       sink.checkStageMissionComplete();
@@ -1504,6 +1551,22 @@ export function executeAmbushOrWorldInteract(params: {
       unlockedCard = 'justice_hero';
     }
     if (s.batonTimer > 0) pts += 40;
+    // v9.7 Idea #3: Quick Wall-Corner Ambush Takedown Bonus (+140pt & extra crisp hitstop!)
+    const isCornerAmbushKo = isStealthBack && s.wallCornerAmbushTimer > 0;
+    if (isCornerAmbushKo) {
+      s.wallCornerAmbushTimer = 0;
+      pts += 140;
+      s.hitstopTimer = Math.max(s.hitstopTimer, 0.082);
+      gameAudio.playGoldenShotFanfare();
+      sink.spawnBurst(npc.x, 1.85, npc.z, '#38bdf8', 18);
+      sink.spawnPopup(
+        npc.x,
+        2.75,
+        npc.z,
+        isEn ? '🥷 CORNER AMBUSH +140pt!!' : '🥷 コーナー奇襲KO +140pt!!',
+        'text-cyan-100 bg-indigo-950 border-cyan-300',
+      );
+    }
 
     let hJa =
       npc.spec.role === 'boss_inmate'
@@ -2210,7 +2273,7 @@ export function executeAmbushOrWorldInteract(params: {
     ]);
     body.setLinvel({x: 0, y: 0, z: 0}, true);
     pVisual.visible = false;
-    gameAudio.playCrispClick();
+    gameAudio.playLockerLatch(true);
     sink.spawnBurst(s.px, 1.0, s.pz, '#38bdf8', 10);
     s.lastHeadline = isEn
       ? '[HIDING] Inside locker! Guards are losing your trail…'
@@ -3388,7 +3451,24 @@ export function executeRomanceOrGadgetAction(params: {
       const isDestined =
         (a.spec.id === destinedPair.idA && b.spec.id === destinedPair.idB) ||
         (a.spec.id === destinedPair.idB && b.spec.id === destinedPair.idA);
-      if (isDestined) s.destinedPairDone = true;
+      if (isDestined) {
+        s.destinedPairDone = true;
+        // v9.6 Idea #6: Fated Pair Pink & Gold 3D Celebration Fireworks + Slow-Mo Photo Window!
+        s.slowMoTimer = Math.max(s.slowMoTimer, 2.2);
+        const fmx = (a.x + b.x) * 0.5;
+        const fmz = (a.z + b.z) * 0.5;
+        gameAudio.playVictoryFanfare();
+        sink.spawnBurst(fmx, 2.5, fmz, '#f472b6', 32);
+        sink.spawnBurst(fmx, 3.0, fmz, '#facc15', 26);
+        sink.spawnBurst(fmx, 2.2, fmz, '#fb7185', 22);
+        sink.onLiveWipe?.({
+          camLabel: isEn ? '🎆 FATED PAIR FIREWORKS!!' : '🎆 運命ペア成立・花火!!',
+          caption: isEn
+            ? `💘 ${a.spec.nameEn} × ${b.spec.nameEn}! Snap [P] NOW for historic photo!!`
+            : `💘 ${a.spec.name}×${b.spec.name}成立!! 今[P]で歴史的1枚を激写せよ!!`,
+          tone: 'gold',
+        });
+      }
       sink.onRelationEvent(
         npcDisplayName(a.spec, lang),
         npcDisplayName(b.spec, lang),
@@ -3437,12 +3517,15 @@ export function executeRomanceOrGadgetAction(params: {
   if (socialTarget) {
     const isLongSnipe = !prox.nearestNpc && Boolean(prox.snipeNpc);
     const isBounceSnipe = isLongSnipe && prox.snipeViaWallBounce && Boolean(prox.snipeBouncePos);
+    const snipeTargetName = npcDisplayName(socialTarget.spec, lang);
     if (isBounceSnipe && prox.snipeBouncePos) {
       const [bx, bz] = prox.snipeBouncePos;
       s.rotY = Math.atan2(bx - s.px, bz - s.pz) + Math.PI;
-      s.hitstopTimer = Math.max(s.hitstopTimer, 0.068);
-      s.cameraPunch = Math.max(s.cameraPunch, 0.42);
+      // v9.8 Idea #6: Juicy 0.115s Heart-Impact Hitstop + Chime + Named Romance Banner!
+      s.hitstopTimer = Math.max(s.hitstopTimer, 0.115);
+      s.cameraPunch = Math.max(s.cameraPunch, 0.44);
       gameAudio.playShieldPing();
+      gameAudio.playGoldenFrameChime();
       sink.onSpeedlineFlash?.('romance');
       sink.spawnBurst(bx, 1.4, bz, '#38bdf8', 16);
       sink.spawnBurst(bx, 1.5, bz, '#f472b6', 14);
@@ -3455,31 +3538,35 @@ export function executeRomanceOrGadgetAction(params: {
       );
       sink.spawnPopup(
         socialTarget.x,
-        socialTarget.y + 2.9,
+        socialTarget.y + 2.95,
         socialTarget.z,
-        isEn ? '🎱 TRICK-SHOT LOVE +120pt!!' : '🎱 バウンド恋文トリック +120pt!!',
+        isEn
+          ? `💘 DIRECT HIT → ${snipeTargetName} +120pt!!`
+          : `💘 ${snipeTargetName}へ壁反射ハート直撃 +120pt!!`,
         'text-amber-100 bg-rose-600 border-amber-300',
       );
       s.stageScoop += 120;
     } else if (isLongSnipe) {
       const is2FSnipe = prox.snipeFromHighGround;
       s.rotY = Math.atan2(socialTarget.x - s.px, socialTarget.z - s.pz) + Math.PI;
-      s.hitstopTimer = Math.max(s.hitstopTimer, 0.055);
-      s.cameraPunch = Math.max(s.cameraPunch, 0.34);
+      // v9.8 Idea #6: Juicy 0.11s Heart-Impact Hitstop + Named Romance Banner!
+      s.hitstopTimer = Math.max(s.hitstopTimer, 0.11);
+      s.cameraPunch = Math.max(s.cameraPunch, 0.36);
+      gameAudio.playGoldenFrameChime();
       if (is2FSnipe) {
         sink.spawnBurst(s.px, s.py + 1.4, s.pz, '#facc15', 10);
       }
       sink.spawnPopup(
         socialTarget.x,
-        socialTarget.y + 2.8,
+        socialTarget.y + 2.9,
         socialTarget.z,
         is2FSnipe
           ? isEn
-            ? '🦅 2F HIGH-GROUND SNIPE +90pt!!'
-            : '🦅 2F高所ラブレター狙撃 +90pt!!'
+            ? `🦅 2F HEART SNIPE → ${snipeTargetName} +90pt!!`
+            : `🦅 2Fから${snipeTargetName}へ直撃 +90pt!!`
           : isEn
-            ? '💌 LONG SNIPE +40pt!'
-            : '💌 遠距離恋文スナイプ +40pt!!',
+            ? `💘 HEART SNIPE → ${snipeTargetName} +40pt!!`
+            : `💘 ${snipeTargetName}へ遠距離ハート直撃 +40pt!!`,
         is2FSnipe
           ? 'text-amber-100 bg-indigo-950 border-amber-300'
           : 'text-pink-100 bg-rose-600 border-yellow-200',
@@ -4498,6 +4585,21 @@ function executeNpcSocialAction(params: {
   dirty.moodsDirty = true;
   // v8.4 Briefly flourish the glossy 3D Love Letter in hand even when Camera is default!
   s.loveHandFlashTimer = 0.75;
+  // v9.6 Idea #7: Door-Bash -> Surprise Doorway Confession Combo (+130pt!)
+  let doorConfessBonus = 0;
+  if (s.doorBashTimer > 0) {
+    s.doorBashTimer = 0;
+    doorConfessBonus = 130;
+    gameAudio.playGoldenShotFanfare();
+    sink.spawnBurst(npc.x, 1.9, npc.z, '#fde047', 18);
+    sink.spawnPopup(
+      npc.x,
+      npc.y + 2.95,
+      npc.z,
+      isEn ? '🚪💌 DOORWAY SURPRISE CONFESSION +130pt!!' : '🚪💌 ドア越し電撃告白 +130pt!!',
+      'text-amber-100 bg-rose-600 border-amber-300',
+    );
+  }
   sink.onSpeedlineFlash?.('romance');
   // v8.0 Unmistakable Glossy 3D Wax-Sealed Love Letter Envelope arcs visibly right into target!
   gameAudio.playLoveLetterToss();
@@ -4776,6 +4878,21 @@ function executeNpcSocialAction(params: {
           if (isDestined) {
             s.destinedPairDone = true;
             pts = (pts + 280) * 2;
+            // v9.6 Idea #6: Fated Pair 3D Pink/Gold Celebration Fireworks + 2.2s Photo Slow-Mo!
+            s.slowMoTimer = Math.max(s.slowMoTimer, 2.2);
+            const fmx = (npc.x + other.x) * 0.5;
+            const fmz = (npc.z + other.z) * 0.5;
+            gameAudio.playVictoryFanfare();
+            sink.spawnBurst(fmx, 2.5, fmz, '#f472b6', 32);
+            sink.spawnBurst(fmx, 3.0, fmz, '#facc15', 26);
+            sink.spawnBurst(fmx, 2.2, fmz, '#fb7185', 22);
+            sink.onLiveWipe?.({
+              camLabel: isEn ? '🎆 FATED PAIR FIREWORKS!!' : '🎆 運命ペア成立・花火!!',
+              caption: isEn
+                ? `💘 ${npc.spec.nameEn} × ${other.spec.nameEn}! Snap [P] NOW!!`
+                : `💘 ${npc.spec.name}×${other.spec.name}成立!! 今[P]で歴史的1枚を激写!!`,
+              tone: 'gold',
+            });
           } else {
             pts += 280;
           }
@@ -4830,7 +4947,7 @@ function executeNpcSocialAction(params: {
   }
   const auraMult = s.pheromoneAuraTimer > 0 ? 1.3 : 1.0;
   sink.awardScoop(
-    Math.round((pts + rumorBonus + cupidChainBonus) * auraMult),
+    Math.round((pts + rumorBonus + cupidChainBonus + doorConfessBonus) * auraMult),
     hJa,
     hEn,
     'romance',

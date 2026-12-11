@@ -568,6 +568,188 @@ export function stepHumanoidNpcs(params: {
     s.cupidChainTimer = Math.max(0, s.cupidChainTimer - dt);
     if (s.cupidChainTimer <= 0) s.cupidChainCount = 0;
   }
+  if (s.tableKnockLureTimer > 0) {
+    s.tableKnockLureTimer = Math.max(0, s.tableKnockLureTimer - dt);
+  }
+  if (s.doorBashTimer > 0) {
+    s.doorBashTimer = Math.max(0, s.doorBashTimer - dt);
+  }
+  if (s.wallCornerAmbushTimer > 0) {
+    s.wallCornerAmbushTimer = Math.max(0, s.wallCornerAmbushTimer - dt);
+  }
+  if (s.smokeDashTimer > 0) {
+    s.smokeDashTimer = Math.max(0, s.smokeDashTimer - dt);
+  }
+  if (s.escapeDrumrollCooldown > 0) {
+    s.escapeDrumrollCooldown = Math.max(0, s.escapeDrumrollCooldown - dt);
+  }
+  if (s.vaultLandWindowTimer > 0) {
+    s.vaultLandWindowTimer = Math.max(0, s.vaultLandWindowTimer - dt);
+  }
+  // v10.0 Idea #9: Postbox Unlocked Celebration Golden & Emerald Confetti Gate Particles!
+  if (s.mailboxUnlocked && !s.celebrating) {
+    s.postboxConfettiTimer -= dt;
+    if (s.postboxConfettiTimer <= 0) {
+      s.postboxConfettiTimer = 0.45;
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 0.65 + Math.random() * 0.75;
+      sink.spawnBurst(
+        stage.mailboxPos[0] + Math.cos(ang) * rad,
+        0.9 + Math.random() * 1.4,
+        stage.mailboxPos[1] + Math.sin(ang) * rad,
+        Math.random() > 0.4 ? '#facc15' : '#34d399',
+        2,
+      );
+    }
+  }
+  if (s.bowlingChainTimer > 0) {
+    s.bowlingChainTimer = Math.max(0, s.bowlingChainTimer - dt);
+    if (s.bowlingChainTimer <= 0) s.bowlingChainCount = 0;
+  }
+  if (s.propKickCooldown > 0) {
+    s.propKickCooldown = Math.max(0, s.propKickCooldown - dt);
+  }
+  // v9.8 Idea #4: Kick Dropped Floor Gear (Hat / Baton / Camera) -> Clatter Distraction & Guard Turn-Look!
+  if (
+    !s.isHiding &&
+    !isSneaking &&
+    s.propKickCooldown <= 0 &&
+    Math.hypot(s.vx, s.vz) > 2.4 &&
+    flyingProps.length > 0
+  ) {
+    for (let fi = 0; fi < flyingProps.length; fi++) {
+      const fp = flyingProps[fi];
+      if (
+        !fp.resting ||
+        fp.kind === 'memo_paper' ||
+        fp.kind === 'love_letter' ||
+        fp.kind === 'gossip_letter'
+      ) {
+        continue;
+      }
+      if (Math.hypot(fp.x - s.px, fp.z - s.pz) < 0.92) {
+        s.propKickCooldown = 1.65;
+        const pSpd = Math.max(0.1, Math.hypot(s.vx, s.vz));
+        fp.resting = false;
+        fp.kickedByPlayer = true;
+        fp.bounces = 0;
+        fp.vx = (s.vx / pSpd) * 7.6;
+        fp.vy = 3.1;
+        fp.vz = (s.vz / pSpd) * 7.6;
+        fp.vrx = 8.0;
+        fp.vry = 10.0;
+        gameAudio.playPropClatter();
+        emitSoundWave(s, fp.x, fp.z, 7.2, '#facc15', 0.62);
+        sink.spawnBurst(fp.x, 0.25, fp.z, '#fef08a', 8);
+        // Nearest patrolling guard within 7.8m turns to look at the clatter (instant Front-Face [P] setup!)
+        for (let gi = 0; gi < npcs.length; gi++) {
+          const g = npcs[gi];
+          if (
+            g.hiddenInLocker ||
+            g.mood === 'stunned' ||
+            isFriendlyNpcRole(g.spec.role)
+          ) {
+            continue;
+          }
+          if (Math.hypot(g.x - fp.x, g.z - fp.z) < 7.8) {
+            g.rotY = Math.atan2(fp.x - g.x, fp.z - g.z) + Math.PI;
+            g.turnLookTimer = 2.8;
+            if (g.mood === 'patrol') {
+              g.mood = 'lured';
+              g.lureTargetX = fp.x;
+              g.lureTargetZ = fp.z;
+              dirty.moodsDirty = true;
+            }
+            sink.spawnDialogue(
+              g.x,
+              g.y + 2.85,
+              g.z,
+              '「カランッ!? 誰だ警棒を蹴ったのは!? 🏏」',
+              '"*CLATTER*!? Who just kicked that baton?! 🏏"',
+              'bg-amber-100 text-stone-950 border-amber-500',
+            );
+            break;
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  // v9.9 Idea #2: Airborne Kicked Floor Prop Direct-Hit Stagger Bonk (+160pt!)
+  if (flyingProps.length > 0) {
+    for (let fi = 0; fi < flyingProps.length; fi++) {
+      const fp = flyingProps[fi];
+      if (fp.resting || !fp.kickedByPlayer) continue;
+      for (let gi = 0; gi < npcs.length; gi++) {
+        const g = npcs[gi];
+        if (
+          g.hiddenInLocker ||
+          g.mood === 'stunned' ||
+          isFriendlyNpcRole(g.spec.role) ||
+          Math.abs(g.y - fp.y) > 1.8
+        ) {
+          continue;
+        }
+        if (Math.hypot(g.x - fp.x, g.z - fp.z) < 1.05) {
+          fp.kickedByPlayer = false;
+          fp.vx *= -0.35;
+          fp.vz *= -0.35;
+          fp.vy = 2.6;
+          g.mood = 'stunned';
+          g.moodTimer = Math.max(g.moodTimer, 2.8);
+          g.detectGauge = 0;
+          g.turnLookTimer = 3.0;
+          g.reactionKind = 'surprise_jump';
+          g.reactionDuration = 1.1;
+          g.reactionTimer = 1.1;
+          dirty.moodsDirty = true;
+          gameAudio.playMeleePunch();
+          sink.onHapticPulse([18, 12, 24]);
+          sink.spawnBurst(g.x, g.y + 1.5, g.z, '#fde047', 16);
+          sink.spawnDialogue(
+            g.x,
+            g.y + 2.9,
+            g.z,
+            '「いてっ!? 俺の警棒が飛んできたぁ!! 🏏💫」',
+            '"OUCH!? MY OWN BATON JUST BONKED ME!! 🏏💫"',
+            'bg-amber-100 text-stone-950 border-rose-500',
+          );
+          sink.awardScoop(
+            160,
+            `【🏏物理ドロップキック陽動 +160pt!!】蹴り飛ばした装備が${g.spec.name}に直撃して仰天スタン!!`,
+            `[🏏KICKED PROP BONK +160pt!!] Kicked floor gear straight into ${g.spec.nameEn}!!`,
+            'ambush',
+            {
+              majorFlash: false,
+              popupPos: [g.x, g.y + 2.35, g.z],
+              popupSuffix: '🏏直撃+160!',
+            },
+          );
+          break;
+        }
+      }
+    }
+  }
+  // v9.7 Idea #8: Final-5.5m Postbox Approach Snare Drumroll & Cheer Anticipation!
+  if (
+    s.mailboxUnlocked &&
+    !s.celebrating &&
+    s.escapeDrumrollCooldown <= 0 &&
+    Math.hypot(stage.mailboxPos[0] - s.px, stage.mailboxPos[1] - s.pz) < 5.5
+  ) {
+    s.escapeDrumrollCooldown = 6.5;
+    gameAudio.playEscapeDrumroll();
+    sink.spawnBurst(stage.mailboxPos[0], 1.8, stage.mailboxPos[1], '#34d399', 14);
+  }
+  // v9.6 Idea #8: Subtle Stage-Theme Regional Ambient Soundscape Accent (every ~11s when calm!)
+  if (s.alertCount === 0 && !s.isHiding) {
+    s.regionalAmbientTimer -= dt;
+    if (s.regionalAmbientTimer <= 0) {
+      s.regionalAmbientTimer = 10.5 + Math.random() * 4.0;
+      gameAudio.playRegionalAmbientAccent(stage.floorType);
+    }
+  }
   // v9.3 Idea #3: Tick Heart-Shower Pheromone Aura (+30% Romance Scoop!) & emit soft pink sparkles!
   if (s.pheromoneAuraTimer > 0) {
     s.pheromoneAuraTimer = Math.max(0, s.pheromoneAuraTimer - dt);
@@ -902,8 +1084,29 @@ export function stepHumanoidNpcs(params: {
             s.viralLikes += snsBowl.likesDelta;
             s.viralTrendTag = snsBowl.tag;
             sink.onLiveComment(snsBowl.text, 'ambush');
-            const strikePts = hasGuardBowling ? 260 : 180;
-            if (Math.hypot(pin.x - s.px, pin.z - s.pz) > 8.2) {
+            // v9.8 Idea #3: Bell-Front / Multi-Pin Domino Strike Combo (+300pt + Golden Wipe!)
+            s.bowlingChainCount = s.bowlingChainTimer > 0 ? s.bowlingChainCount + 1 : 1;
+            s.bowlingChainTimer = 2.6;
+            const nearActiveBell = s.alarmBells.some(
+              (bl) =>
+                (bl.ringTimer > 0 || bl.cooldown > 4.0) &&
+                Math.hypot(bl.x - pin.x, bl.z - pin.z) < 6.2,
+            );
+            const isMegaDomino = s.bowlingChainCount >= 2 || nearActiveBell;
+            const strikePts =
+              (hasGuardBowling ? 260 : 180) + (isMegaDomino ? 300 : 0);
+            if (isMegaDomino) {
+              gameAudio.playVictoryFanfare();
+              sink.onLiveWipe?.({
+                camLabel: isEn
+                  ? `🎳 DOMINO STRIKE ×${Math.max(2, s.bowlingChainCount)}!!`
+                  : `🎳 ドミノ・ストライク ×${Math.max(2, s.bowlingChainCount)}!!`,
+                caption: isEn
+                  ? `🏆 Bell/Multi-Pin Strike! ${npc.spec.nameEn} → ${pin.spec.nameEn} (+300pt!!)`
+                  : `🏆 ベル前＆多段ドミノKO!! ${npc.spec.name}→${pin.spec.name} (+300pt!!)`,
+                tone: 'gold',
+              });
+            } else if (Math.hypot(pin.x - s.px, pin.z - s.pz) > 8.2) {
               sink.onLiveWipe?.({
                 camLabel: 'CAM-02 BOWL',
                 caption: isEn
@@ -1364,18 +1567,29 @@ export function stepHumanoidNpcs(params: {
             npc.z = nextZ;
           }
         } else if (npc.fxTimer <= 0) {
-          npc.fxTimer = 0.85;
+          // v9.7 Idea #2: Rhythmic Rotating Pink + Gold Heart Pulses around Rendezvous Couples!
+          npc.fxTimer = 0.62;
+          const hmx = (npc.x + partner.x) * 0.5;
+          const hmz = (npc.z + partner.z) * 0.5;
+          const orbAng = elapsedTime * 3.8;
           sink.spawnBurst(
-            (npc.x + partner.x) * 0.5,
-            1.9,
-            (npc.z + partner.z) * 0.5,
+            hmx + Math.cos(orbAng) * 0.42,
+            2.05,
+            hmz + Math.sin(orbAng) * 0.42,
             '#fb7185',
-            6,
+            7,
+          );
+          sink.spawnBurst(
+            hmx - Math.cos(orbAng) * 0.42,
+            2.25,
+            hmz - Math.sin(orbAng) * 0.42,
+            '#fde047',
+            4,
           );
         }
         npc.rotY = stepAngleTowards(
           npc.rotY,
-          Math.atan2(pdx, pdz) + Math.PI,
+          Math.atan2(pdx, pdz) + Math.PI + Math.sin(elapsedTime * 4.5) * 0.14,
           6 * dt,
         );
       }
@@ -1654,7 +1868,26 @@ export function stepHumanoidNpcs(params: {
           s.viralLikes += snsRen.likesDelta;
           s.viralTrendTag = snsRen.tag;
           sink.onLiveComment(snsRen.text, 'romance');
-          if (Math.hypot(mx - s.px, mz - s.pz) > 8.2) {
+          // v9.6 Idea #6: Fated Pair Fireworks when love-charge unites the Stage's Destined Pair!
+          const isDestinedCharge =
+            destinedPair &&
+            !s.destinedPairDone &&
+            ((npc.spec.id === destinedPair.idA && loveCrush.spec.id === destinedPair.idB) ||
+              (npc.spec.id === destinedPair.idB && loveCrush.spec.id === destinedPair.idA));
+          if (isDestinedCharge) {
+            s.destinedPairDone = true;
+            s.slowMoTimer = Math.max(s.slowMoTimer, 2.2);
+            gameAudio.playVictoryFanfare();
+            sink.spawnBurst(mx, 2.5, mz, '#f472b6', 32);
+            sink.spawnBurst(mx, 3.0, mz, '#facc15', 26);
+            sink.onLiveWipe?.({
+              camLabel: isEn ? '🎆 FATED PAIR FIREWORKS!!' : '🎆 運命ペア成立・花火!!',
+              caption: isEn
+                ? `💘 ${npc.spec.nameEn} × ${loveCrush.spec.nameEn}! Snap [P] NOW!!`
+                : `💘 ${npc.spec.name}×${loveCrush.spec.name}成立!! 今[P]で歴史的1枚!!`,
+              tone: 'gold',
+            });
+          } else if (Math.hypot(mx - s.px, mz - s.pz) > 8.2) {
             sink.onLiveWipe?.({
               camLabel: 'CAM-03 LOVE',
               caption: isEn

@@ -481,6 +481,35 @@ export interface SimRuntime {
   vaultLeapAwarded: boolean;
   /** v9.5 Idea #7: 10s Golden Lens Fever after collecting 3D Golden Film Roll (×1.35 Photo Score!) */
   goldenLensTimer: number;
+  /** v9.6 Idea #3: Under-Table Knock Lure -> Ankle Trip Combo Window */
+  tableKnockLureTimer: number;
+  /** v9.6 Idea #7: Door-Bash -> Surprise Doorway Confession Combo Window */
+  doorBashTimer: number;
+  /** v9.6 Idea #8: Regional stage ambient soundscape accent cadence */
+  regionalAmbientTimer: number;
+  /** v9.7 Idea #3: Wall-Hug / Wall-Knock Corner Ambush KO Combo Window (3.5s -> +140pt!) */
+  wallCornerAmbushTimer: number;
+  /** v9.7 Idea #6: CO2 / Rose Smoke Cloud Slide-Through Speed Boost (+25% for 3.0s!) */
+  smokeDashTimer: number;
+  /** v9.7 Idea #8: Postbox Final-5m Approach Drumroll Cooldown */
+  escapeDrumrollCooldown: number;
+  /** v9.8 Idea #1: Paparazzi Zone Consecutive A/S/S+ Photo Streak (×1.25 at >=2!) */
+  photoStreakCount: number;
+  /** v9.8 Idea #3: Guard Bowling Multi-Strike Domino Combo Counter */
+  bowlingChainCount: number;
+  bowlingChainTimer: number;
+  /** v9.8 Idea #8: Duct metallic echo cadence timer */
+  ductEchoTimer: number;
+  /** v9.8 Idea #4: Dropped prop foot-kick distraction cooldown */
+  propKickCooldown: number;
+  /** v9.9 Idea #4: Under-Table Ninja Slide flag for upgraded +220pt Sweep Combo! */
+  fromCrawlSlide: boolean;
+  /** v10.0 Idea #4: Parkour Vault -> Landing Instant Slide 2-Chain Boost Window (0.85s) */
+  vaultLandWindowTimer: number;
+  /** v10.0 Idea #5: Stage Alarm Bell Ring Count (2+ rings triggers annoyed prankster guard reaction!) */
+  bellRingTotal: number;
+  /** v10.0 Idea #9: Postbox Unlocked Golden Confetti Gate emitter timer */
+  postboxConfettiTimer: number;
   /** Commercial Polish #4: Milestone Stage Boss Phase 2 (Overdrive) */
   bossPhase: 1 | 2;
   bossPhaseBannerTimer: number;

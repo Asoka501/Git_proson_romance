@@ -131,6 +131,8 @@ export interface TabloidIssue {
   score: number;
   stageName: string;
   issueNumber: number;
+  /** v10.0 Idea #2: 1-Tap Permanent Hall-of-Fame Scrapbook Pin */
+  pinned?: boolean;
 }
 
 export type GuardTrait =

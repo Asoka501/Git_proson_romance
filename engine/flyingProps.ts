@@ -41,6 +41,8 @@ export interface FlyingPropRuntime {
   vrz: number;
   bounces: number;
   resting: boolean;
+  /** v9.9 Idea #2: Set true when kicked by player so airborne impact bonks guards! */
+  kickedByPlayer?: boolean;
   life: number;
 }
 
@@ -273,6 +275,7 @@ export function stepFlyingProps(
         p.bounces += 1;
         if (isPaper || p.bounces >= 3 || Math.abs(p.vy) < 1.35) {
           p.resting = true;
+          p.kickedByPlayer = false;
           p.vx = 0;
           p.vy = 0;
           p.vz = 0;
