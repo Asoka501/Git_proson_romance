@@ -28,6 +28,7 @@ import type {
   StageRecord,
   TabloidIssue,
   TouchButtonSize,
+  TouchLayoutPreset,
   UpgradeId,
   UpgradeLevels,
 } from './types';
@@ -965,7 +966,7 @@ export const CHALLENGE_MODIFIERS: readonly ChallengeModifierMeta[] = [
     starBonus: 40,
     nameJa: '変装禁止縛り',
     nameEn: 'No Disguise',
-    stampJa: '🥷素顔レジェンド',
+    stampJa: '������素顔レジェンド',
     stampEn: '🥷NO-MASK PRO',
   },
   {
@@ -1261,6 +1262,7 @@ export interface PersistedUserPrefs {
   showBannerSlot: boolean;
   simpleHud: boolean;
   touchOpacity: 'low' | 'med' | 'high';
+  touchLayoutPreset: TouchLayoutPreset;
   keyScheme: 'std' | 'alt';
   balancedLoadout: boolean;
 }
@@ -1278,6 +1280,7 @@ export const DEFAULT_USER_PREFS: PersistedUserPrefs = {
   showBannerSlot: false,
   simpleHud: false,
   touchOpacity: 'med',
+  touchLayoutPreset: 'standard',
   keyScheme: 'std',
   balancedLoadout: false,
 };
@@ -1330,6 +1333,11 @@ export function loadUserPrefs(): PersistedUserPrefs {
         p?.touchOpacity === 'high'
           ? p.touchOpacity
           : 'med',
+      touchLayoutPreset:
+        p?.touchLayoutPreset === 'onehand' ||
+        p?.touchLayoutPreset === 'tablet'
+          ? p.touchLayoutPreset
+          : 'standard',
       keyScheme: p?.keyScheme === 'alt' ? 'alt' : 'std',
       balancedLoadout: Boolean(p?.balancedLoadout),
     };

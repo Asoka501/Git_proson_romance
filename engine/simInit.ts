@@ -37,7 +37,103 @@ import {
   type RuntimePickup,
   type SimRuntime,
 } from './simTypes';
-import {mirrorStageDefinition} from './spatialMath';
+import {isBlockedByWalls, mirrorStageDefinition} from './spatialMath';
+
+function buildStagePuddles(
+  stage: StageDefinition,
+): Array<{x: number; z: number; r: number}> {
+  const half = Math.max(6, stage.arenaHalfSize - 2.6);
+  const candidates: Array<[number, number, number]> = [
+    [-half * 0.48, -half * 0.18, 1.35],
+    [half * 0.45, -half * 0.24, 1.4],
+    [-half * 0.36, half * 0.42, 1.3],
+    [half * 0.38, half * 0.35, 1.35],
+    [0, -half * 0.42, 1.25],
+    [0, half * 0.15, 1.25],
+  ];
+  const out: Array<{x: number; z: number; r: number}> = [];
+  for (let i = 0; i < candidates.length && out.length < 3; i++) {
+    const idx = (i + stage.level) % candidates.length;
+    const [cx, cz, r] = candidates[idx];
+    if (
+      Math.hypot(cx - stage.spawnPos[0], cz - stage.spawnPos[1]) < 3.6 ||
+      isBlockedByWalls(cx, cz, stage.walls, r + 0.25)
+    ) {
+      continue;
+    }
+    out.push({x: cx, z: cz, r});
+  }
+  return out;
+}
+
+function buildStageExtinguishers(
+  stage: StageDefinition,
+): Array<{id: string; x: number; z: number; popped: boolean}> {
+  const half = Math.max(6, stage.arenaHalfSize - 2.0);
+  const candidates: Array<[number, number]> = [
+    [-half * 0.62, -half * 0.35],
+    [half * 0.62, -half * 0.32],
+    [0, -half * 0.55],
+    [-half * 0.55, half * 0.25],
+    [half * 0.55, half * 0.25],
+  ];
+  const out: Array<{id: string; x: number; z: number; popped: boolean}> = [];
+  for (let i = 0; i < candidates.length && out.length < 3; i++) {
+    const idx = (i + stage.level) % candidates.length;
+    const [ex, ez] = candidates[idx];
+    if (
+      Math.hypot(ex - stage.spawnPos[0], ez - stage.spawnPos[1]) < 3.4 ||
+      isBlockedByWalls(ex, ez, stage.walls, 0.95)
+    ) {
+      continue;
+    }
+    out.push({id: `ext_${stage.level}_${i}`, x: ex, z: ez, popped: false});
+  }
+  return out;
+}
+
+function buildStageAlarmBells(
+  stage: StageDefinition,
+): Array<{id: string; x: number; z: number; cooldown: number; ringTimer: number}> {
+  const half = Math.max(6, stage.arenaHalfSize - 0.85);
+  const candidates: Array<[number, number]> = [
+    [-half + 0.35, -half * 0.25],
+    [half - 0.35, -half * 0.2],
+    [-half * 0.45, -half + 0.35],
+    [half * 0.45, -half + 0.35],
+  ];
+  const out: Array<{id: string; x: number; z: number; cooldown: number; ringTimer: number}> = [];
+  for (let i = 0; i < candidates.length && out.length < 2; i++) {
+    const idx = (i + stage.level) % candidates.length;
+    const [bx, bz] = candidates[idx];
+    if (isBlockedByWalls(bx, bz, stage.walls, 0.7)) continue;
+    out.push({id: `bell_${stage.level}_${i}`, x: bx, z: bz, cooldown: 0, ringTimer: 0});
+  }
+  return out;
+}
+
+function buildGoldenFilmRoll(
+  stage: StageDefinition,
+): {x: number; z: number; collected: boolean} | null {
+  const half = Math.max(6, stage.arenaHalfSize - 2.4);
+  const candidates: Array<[number, number]> = [
+    [half * 0.68, -half * 0.62],
+    [-half * 0.68, -half * 0.62],
+    [half * 0.58, -half * 0.15],
+    [-half * 0.58, -half * 0.15],
+  ];
+  for (let i = 0; i < candidates.length; i++) {
+    const idx = (i + stage.level) % candidates.length;
+    const [gx, gz] = candidates[idx];
+    if (
+      Math.hypot(gx - stage.spawnPos[0], gz - stage.spawnPos[1]) > 5.0 &&
+      !isBlockedByWalls(gx, gz, stage.walls, 0.9)
+    ) {
+      return {x: gx, z: gz, collected: false};
+    }
+  }
+  return null;
+}
 
 const GUARD_TRAIT_POOL: readonly GuardTrait[] = [
   'clumsy',
@@ -244,6 +340,18 @@ export function createInitialRuntimeNpcs(stage: StageDefinition): RuntimeNpc[] {
       boardReactCooldown: 0,
       climbStairCooldown: 0,
       activeStairId: null,
+      hiddenInLocker: false,
+      patrolDir: 1,
+      shiftChatTimer: 0,
+      bluffCooldown: 0,
+      bowlingSpinVel: 0,
+      bowlingHitCooldown: 0,
+      stuckTimer: 0,
+      breakTimer: 0,
+      breakCooldown: 9 + (idx % 4) * 5.5,
+      turnLookTimer: 0,
+      hatSearchTimer: 0,
+      nearMissPassCooldown: 0,
       groupRef: null,
       coneMatRef: null,
       coneMeshRef: null,
@@ -269,9 +377,11 @@ export function createInitialRuntimeDogs(stage: StageDefinition): RuntimeDog[] {
     navPath: [],
     navIdx: 0,
     navTimer: 0,
-    navGoalX: spec.waypoints[0][0],
-    navGoalZ: spec.waypoints[0][1],
-    groupRef: null,
+      navGoalX: spec.waypoints[0][0],
+      navGoalZ: spec.waypoints[0][1],
+      patrolDir: 1,
+      stuckTimer: 0,
+      groupRef: null,
     coneMatRef: null,
     coneMeshRef: null,
   }));
@@ -349,6 +459,150 @@ export function createInitialSimRuntime(params: {
     vz: 0,
     dungeonKeysCount: 0,
     controlRoomOverridden: false,
+    fakeAlarmCooldown: 0,
+    saluteCheckActive: false,
+    saluteCheckTimer: 0,
+    saluteCheckNpcId: null,
+    saluteCheckNpcName: '',
+    saluteCheckCooldown: 0,
+    draggingNpcId: null,
+    bodiesHiddenCount: 0,
+    // Commercial Polish #3: Staged Progressive Onboarding (Night 1 = pure core stealth, Night 2+ = Shift Change)
+    shiftChangeTimer:
+      playMode === 'dojo' ||
+      playMode === 'action_gym' ||
+      (playMode === 'story' && stage.level === 1)
+        ? 9999
+        : playMode === 'story' && stage.level === 2
+          ? 32.0
+          : 28.0,
+    shiftBannerTimer: 0,
+    wetShoesTimer: 0,
+    wetFootprintDist: 0,
+    puddles: playMode === 'dojo' ? [] : buildStagePuddles(stage),
+    wetFootprints: [],
+    urgentOrderKind: null,
+    urgentOrderLabelJa: '',
+    urgentOrderLabelEn: '',
+    urgentOrderTimer: 0,
+    // Commercial Polish #3: Staged Onboarding (Nights 1–2 learn core & 2F; Night 3+ unlocks Editor Urgent Orders)
+    urgentOrderCooldown:
+      playMode === 'dojo' ||
+      playMode === 'action_gym' ||
+      (playMode === 'story' && stage.level <= 2)
+        ? 9999
+        : 13.0,
+    urgentOrderBaseline: 0,
+    urgentOrdersDone: 0,
+    rivalRaceText: '',
+    rivalRaceProgress: 0,
+    rivalRaceTargetId: null,
+    hangingSignDropped: false,
+    hangingSignResetTimer: 0,
+    ziplineActive: false,
+    ziplineProgress: 0,
+    ziplineStart: [0, 0, 0],
+    ziplineEnd: [0, 0, 0],
+    lockOnActive: false,
+    lockOnX: 0,
+    lockOnY: 0,
+    lockOnZ: 0,
+    lockOnColor: '#facc15',
+    snipeArcActive: false,
+    snipeTargetX: 0,
+    snipeTargetY: 0,
+    snipeTargetZ: 0,
+    loveHandFlashTimer: 0,
+    bulletTimeEnergy: 1.0,
+    heartbeatTimer: 0,
+    dramaBeams: [],
+    extinguishers: buildStageExtinguishers(stage),
+    photoMissions: [
+      {
+        id: 'romance',
+        labelJa: '💘 恋・密会・三角関係を[P]激写',
+        labelEn: '💘 Snap Romance / Rendezvous [P]',
+        done: false,
+      },
+      {
+        id: 'stealth_vantage',
+        labelJa: '🥷 忍び足/机下/2Fから[P]激写',
+        labelEn: '🥷 Snap from Crouch / 2F Vantage [P]',
+        done: false,
+      },
+      {
+        id: 'chaos_action',
+        labelJa: '💥 KO/転倒/騒動/複数人を[P]激写',
+        labelEn: '💥 Snap KO / Slip / Group Chaos [P]',
+        done: false,
+      },
+    ],
+    photoBingoBonusAwarded: false,
+    introZoomTimer:
+      playMode === 'action_gym' || playMode === 'dojo' ? 0 : 0.95,
+    introTargetPos: (() => {
+      const star =
+        stage.npcs.find((n) => n.role === 'director' || n.role === 'inspector_boss') ??
+        stage.npcs.find((n) => n.role === 'warden') ??
+        stage.npcs[0];
+      return star ? [star.waypoints[0][0], 1.55, star.waypoints[0][1]] : null;
+    })(),
+    introTargetNameJa: (() => {
+      const star =
+        stage.npcs.find((n) => n.role === 'director' || n.role === 'inspector_boss') ??
+        stage.npcs.find((n) => n.role === 'warden') ??
+        stage.npcs[0];
+      return star ? star.name : '';
+    })(),
+    introTargetNameEn: (() => {
+      const star =
+        stage.npcs.find((n) => n.role === 'director' || n.role === 'inspector_boss') ??
+        stage.npcs.find((n) => n.role === 'warden') ??
+        stage.npcs[0];
+      return star ? star.nameEn : '';
+    })(),
+    spatialCueTimer: 0.8,
+    snipeBounceActive: false,
+    snipeBounceX: 0,
+    snipeBounceZ: 0,
+    banterCooldown: 6.5,
+    guardFlashBeams: [],
+    slideTimer: 0,
+    slideCooldown: 0,
+    slideVx: 0,
+    slideVz: 0,
+    prevSneakPressed: false,
+    photographedNpcIds: [],
+    alarmBells: buildStageAlarmBells(stage),
+    dojoGuidePos: null,
+    envTrapSetupTimer: 0,
+    goldenFilmRoll:
+      playMode === 'dojo' || playMode === 'action_gym'
+        ? null
+        : buildGoldenFilmRoll(stage),
+    cornerPeekActive: false,
+    fullCastSweepAwarded: false,
+    cupidChainCount: 0,
+    cupidChainTimer: 0,
+    pheromoneAuraTimer: 0,
+    vaultLeapAwarded: false,
+    goldenLensTimer: 0,
+    bossPhase: 1,
+    bossPhaseBannerTimer: 0,
+    bossPhaseName: '',
+    dangerArcAngle: null,
+    dangerArcIntensity: 0,
+    peakDangerGauge: 0,
+    peakDangerHoldTimer: 0,
+    closeCallCooldown: 0,
+    closeCallBannerTimer: 0,
+    closeCallCount: 0,
+    usingGamepad: false,
+    viralLikes: 0,
+    viralTrendTag: '',
+    viralFeverTimer: 0,
+    shurabaChainCount: 0,
+    shurabaChainTimer: 0,
     leanPitch: 0,
     bankRoll: 0,
     skidTimer: 0,

@@ -1,7 +1,13 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {getConfig} from './constants';
 import {getText} from './i18n';
-import type {CameraPreset, GadgetMode, Lang, TouchButtonSize} from './types';
+import type {
+  CameraPreset,
+  GadgetMode,
+  Lang,
+  TouchButtonSize,
+  TouchLayoutPreset,
+} from './types';
 
 export interface TouchState {
   stickX: number;
@@ -718,6 +724,7 @@ export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(pro
   onCycleCamera?: () => void;
   onSwapShoulder?: () => void;
   buttonSize?: TouchButtonSize;
+  layoutPreset?: TouchLayoutPreset;
   leftHanded?: boolean;
   fixedStick?: boolean;
   touchOpacity?: 'low' | 'med' | 'high';
@@ -726,6 +733,7 @@ export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(pro
   const {
     touchRef,
     buttonSize = 'md',
+    layoutPreset = 'standard',
     leftHanded = false,
     fixedStick = false,
     touchOpacity = 'med',
@@ -767,9 +775,36 @@ export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(pro
         ? Math.round(baseRadius * 1.16)
         : baseRadius;
 
-  // Compact emulator ABXY diamond dimensions (always >= 48px touch targets, fits 360px portrait & landscape!)
-  const padPx = buttonSize === 'sm' ? 148 : buttonSize === 'lg' ? 186 : 166;
-  const btnPx = buttonSize === 'sm' ? 52 : buttonSize === 'lg' ? 66 : 58;
+  // Commercial Polish #6: Mobile Layout Presets ('standard' | 'onehand' | 'tablet')
+  const presetScale =
+    layoutPreset === 'onehand' ? 0.9 : layoutPreset === 'tablet' ? 1.12 : 1.0;
+  const padPx = Math.round(
+    (buttonSize === 'sm' ? 148 : buttonSize === 'lg' ? 186 : 166) * presetScale,
+  );
+  const btnPx = Math.max(
+    48,
+    Math.round(
+      (buttonSize === 'sm' ? 52 : buttonSize === 'lg' ? 66 : 58) * presetScale,
+    ),
+  );
+  const edgeOffsetCls =
+    layoutPreset === 'tablet'
+      ? leftHanded
+        ? 'right-12'
+        : 'left-12'
+      : leftHanded
+        ? 'right-8'
+        : 'left-8';
+  const padEdgeCls =
+    layoutPreset === 'tablet'
+      ? leftHanded
+        ? 'left-12 items-start'
+        : 'right-12 items-end'
+      : leftHanded
+        ? 'left-8 items-start'
+        : 'right-8 items-end';
+  const bottomLiftPx =
+    layoutPreset === 'onehand' ? 40 : layoutPreset === 'tablet' ? 32 : 24;
   const btnTextCls =
     buttonSize === 'sm'
       ? 'text-[9px]'
@@ -842,18 +877,20 @@ export const TouchControlsOverlay = React.memo(function TouchControlsOverlay(pro
         fixedStick={fixedStick}
         opacityClass={opacityCls}
         ariaLabel={isEn ? 'Move Stick' : '移動スティック'}
-        className={`${
-          leftHanded ? 'right-8' : 'left-8'
-        } w-[calc(50%-40px)] max-w-[215px] h-[44%] max-h-[185px] min-h-[120px]`}
-        style={{bottom: 'calc(26px + env(safe-area-inset-bottom, 0px))'}}
+        className={`${edgeOffsetCls} w-[calc(50%-40px)] ${
+          layoutPreset === 'tablet' ? 'max-w-[250px]' : 'max-w-[215px]'
+        } h-[44%] max-h-[185px] min-h-[120px]`}
+        style={{
+          bottom: `calc(${bottomLiftPx + 2}px + env(safe-area-inset-bottom, 0px))`,
+        }}
       />
 
       {/* RIGHT THUMB: Tap-Selectable Skill Dock + Console Emulator ABXY Diamond */}
       <div
-        className={`absolute ${
-          leftHanded ? 'left-8 items-start' : 'right-8 items-end'
-        } flex flex-col gap-1.5`}
-        style={{bottom: 'calc(24px + env(safe-area-inset-bottom, 0px))'}}>
+        className={`absolute ${padEdgeCls} flex flex-col gap-1.5`}
+        style={{
+          bottom: `calc(${bottomLiftPx}px + env(safe-area-inset-bottom, 0px))`,
+        }}>
         {/* Expandable 1-Tap Skill & Camera View Selector Tray (iPad / Action RPG style!) */}
         {skillMenuOpen && (
           <div className="pointer-events-auto rounded-2xl bg-slate-950/92 border border-amber-400/75 p-1.5 shadow-2xl backdrop-blur-md flex flex-col gap-1">

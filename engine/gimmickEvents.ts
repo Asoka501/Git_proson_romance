@@ -24,7 +24,7 @@ import type {
   SimRuntime,
   VisualDirtyFlags,
 } from './simTypes';
-import {isFriendlyNpcRole} from './spatialMath';
+import {isBlockedByWalls, isFriendlyNpcRole} from './spatialMath';
 
 export function stepBuffAndCooldownTimers(params: {
   dt: number;
@@ -257,6 +257,8 @@ export function stepWorldEventsAndDrops(params: {
   realDt: number;
   s: SimRuntime;
   stage: StageDefinition;
+  extraWalls?: import('../types').WallBox[];
+  onRefillFilm?: (count: number) => void;
   input: NormalizedFrameInput;
   npcs: RuntimeNpc[];
   dogs: RuntimeDog[];
@@ -275,6 +277,8 @@ export function stepWorldEventsAndDrops(params: {
     realDt,
     s,
     stage,
+    extraWalls,
+    onRefillFilm,
     input,
     npcs,
     dogs,
@@ -328,9 +332,16 @@ export function stepWorldEventsAndDrops(params: {
         dd.active = true;
         dd.phase = 'flying';
         dd.droneX = -stage.arenaHalfSize - 2;
-        dd.droneZ = (Math.random() - 0.5) * stage.arenaHalfSize * 0.7;
-        dd.crateX = (Math.random() - 0.5) * 6.0;
-        dd.crateZ = dd.droneZ;
+        let cx = (Math.random() - 0.5) * 6.0;
+        let cz = (Math.random() - 0.5) * stage.arenaHalfSize * 0.7;
+        for (let attempt = 0; attempt < 8; attempt++) {
+          if (!isBlockedByWalls(cx, cz, stage.walls, 0.95, extraWalls)) break;
+          cx = (Math.random() - 0.5) * (stage.arenaHalfSize * 1.1);
+          cz = (Math.random() - 0.5) * (stage.arenaHalfSize * 0.9);
+        }
+        dd.droneZ = cz;
+        dd.crateX = cx;
+        dd.crateZ = cz;
         dd.crateY = 6.0;
         gameAudio.playDroneDrop();
         dirty.droneDirty = true;
@@ -355,6 +366,7 @@ export function stepWorldEventsAndDrops(params: {
     } else if (
       dd.phase === 'landed' &&
       !s.isHiding &&
+      s.py < 1.3 &&
       Math.hypot(dd.crateX - s.px, dd.crateZ - s.pz) < FEEL_TUNING.droneCrateRadius
     ) {
       dd.active = false;
@@ -519,17 +531,29 @@ export function stepWorldEventsAndDrops(params: {
         s.secretSpotTimer = 18.0;
         s.secretSpotPairIds = [a.spec.id, b.spec.id];
 
-        // Pull the secret couple behind cover face-to-face for a juicy tabloid photo-op!
-        a.x = spotX - 0.65;
-        a.z = spotZ;
+        // Validate spot against solid walls & closed rooms so neither NPC ever clips inside a wall!
+        const safeSpot =
+          !isBlockedByWalls(spotX - 0.65, spotZ, stage.walls, 0.45, extraWalls) &&
+          !isBlockedByWalls(spotX + 0.65, spotZ, stage.walls, 0.45, extraWalls);
+        const fx = safeSpot ? spotX : stage.breakSpotPos[0];
+        const fz = safeSpot ? spotZ : stage.breakSpotPos[1];
+        s.secretSpotX = fx;
+        s.secretSpotZ = fz;
+
+        a.x = fx - 0.62;
+        a.y = 0;
+        a.vy = 0;
+        a.z = fz;
         a.rotY = -Math.PI / 2;
         a.mood = 'rendezvous';
         a.moodTimer = 18.0;
         a.partnerId = b.spec.id;
         a.detectGauge = 0;
 
-        b.x = spotX + 0.65;
-        b.z = spotZ;
+        b.x = fx + 0.62;
+        b.y = 0;
+        b.vy = 0;
+        b.z = fz;
         b.rotY = Math.PI / 2;
         b.mood = 'rendezvous';
         b.moodTimer = 18.0;
@@ -573,6 +597,123 @@ export function stepWorldEventsAndDrops(params: {
     }
   }
 
+  // 5b. Wave 2 #5: Chief Editor Live Urgent Radio Orders (Dynamic Timed Mini-Requests!)
+  if (playMode !== 'dojo' && playMode !== 'action_gym' && s.launchTimer <= 0) {
+    if (s.urgentOrderKind) {
+      s.urgentOrderTimer = Math.max(0, s.urgentOrderTimer - dt);
+      const curMetric =
+        s.urgentOrderKind === 'romance'
+          ? s.romanceCount
+          : s.urgentOrderKind === 'ambush'
+            ? s.ambushCount
+            : s.urgentOrderKind === 'photo'
+              ? s.bestShotCount
+              : s.urgentOrderKind === 'hide_body'
+                ? s.bodiesHiddenCount
+                : s.lureCount + s.bribeCount;
+      if (curMetric > s.urgentOrderBaseline) {
+        const doneKind = s.urgentOrderKind;
+        const bonusPts =
+          doneKind === 'hide_body'
+            ? 300
+            : doneKind === 'photo'
+              ? 280
+              : doneKind === 'lure'
+                ? 240
+                : 260;
+        s.urgentOrderKind = null;
+        s.urgentOrderLabelJa = '';
+        s.urgentOrderLabelEn = '';
+        s.urgentOrderTimer = 0;
+        s.urgentOrderCooldown = 24.0;
+        s.urgentOrdersDone += 1;
+        gameAudio.playLevelUpStinger();
+        sink.onHapticPulse([25, 18, 40]);
+        sink.spawnBurst(s.px, s.py + 2.1, s.pz, '#facc15', 24);
+        sink.awardScoop(
+          bonusPts,
+          `【📻編集長特命クリア!!】緊急リクエストを時間内達成！号外ボーナス+${bonusPts}pt!!`,
+          `[📻EDITOR ORDER CLEAR!!] Completed the Chief Editor's urgent request in time! +${bonusPts}pt!!`,
+          'goal',
+          {
+            majorFlash: true,
+            popupPos: [s.px, s.py + 2.6, s.pz],
+            popupSuffix: `📻特命+${bonusPts}!`,
+          },
+        );
+      } else if (s.urgentOrderTimer <= 0) {
+        s.urgentOrderKind = null;
+        s.urgentOrderLabelJa = '';
+        s.urgentOrderLabelEn = '';
+        s.urgentOrderCooldown = 22.0;
+        sink.onRadioBroadcast(
+          isEn
+            ? '📻 Editor: "Too late on that scoop! Stay sharp for the next call!"'
+            : '📻 編集長「おっと締切切れだ！次の特命チャンスは逃すなよ！」',
+        );
+      }
+    } else {
+      s.urgentOrderCooldown -= dt;
+      if (s.urgentOrderCooldown <= 0) {
+        const hasStunnedOnFloor = npcs.some(
+          (n) => n.mood === 'stunned' && !n.hiddenInLocker,
+        );
+        const pool: Array<{
+          kind: NonNullable<SimRuntime['urgentOrderKind']>;
+          ja: string;
+          en: string;
+          base: number;
+        }> = [
+          {
+            kind: 'romance',
+            ja: '💘 恋文・バラで誰かをメロメロにせよ！ (+260pt)',
+            en: '💘 Charm anyone with Love Letter/Rose! (+260pt)',
+            base: s.romanceCount,
+          },
+          {
+            kind: 'ambush',
+            ja: '💥 看守を不意打ち/格闘KOせよ！ (+260pt)',
+            en: '💥 Ambush or KO a patrolling guard! (+260pt)',
+            base: s.ambushCount,
+          },
+          {
+            kind: 'photo',
+            ja: '📸 [P]カメラでスクープ生激写せよ！ (+280pt)',
+            en: '📸 Snap a live 3D scoop photo with [P]! (+280pt)',
+            base: s.bestShotCount,
+          },
+          {
+            kind: 'lure',
+            ja: '📣 お菓子買収・口笛・ウソ指示で看守を動かせ！ (+240pt)',
+            en: '📣 Lure, bribe, or bluff a guard away! (+240pt)',
+            base: s.lureCount + s.bribeCount,
+          },
+        ];
+        if (hasStunnedOnFloor) {
+          pool.push({
+            kind: 'hide_body',
+            ja: '📦 気絶看守をロッカーに引きずって隠せ！ (+300pt)',
+            en: '📦 Drag & stash a KO guard in a Locker! (+300pt)',
+            base: s.bodiesHiddenCount,
+          });
+        }
+        const chosen =
+          pool[(s.urgentOrdersDone + stage.level + Math.floor(s.elapsedSec)) % pool.length];
+        s.urgentOrderKind = chosen.kind;
+        s.urgentOrderLabelJa = chosen.ja;
+        s.urgentOrderLabelEn = chosen.en;
+        s.urgentOrderBaseline = chosen.base;
+        s.urgentOrderTimer = 24.0;
+        gameAudio.playRadioJingle();
+        sink.onRadioBroadcast(
+          isEn
+            ? `📻 URGENT ORDER (24s): ${chosen.en}`
+            : `📻 編集長からの緊急特命(24秒): ${chosen.ja}`,
+        );
+      }
+    }
+  }
+
   // 6. Pickups & Respawn
   if (
     playMode === 'free_chaos' ||
@@ -591,7 +732,7 @@ export function stepWorldEventsAndDrops(params: {
     }
   }
 
-  if (!s.isHiding) {
+  if (!s.isHiding && s.py < 1.35) {
     const pickupRadius = extraAssist
       ? FEEL_TUNING.pickupRadiusAssist
       : FEEL_TUNING.pickupRadiusNormal;
@@ -667,18 +808,19 @@ export function stepWorldEventsAndDrops(params: {
           );
         } else {
           s.safeClues = Math.min(s.safeCluesNeeded, s.safeClues + 1);
-          sink.spawnBurst(pk.x, 0.8, pk.z, '#f472b6', 12);
+          onRefillFilm?.(1);
+          sink.spawnBurst(pk.x, 0.8, pk.z, '#facc15', 14);
           const clueReady = s.safeClues >= s.safeCluesNeeded && !s.safeOpened;
           sink.awardScoop(
             90,
             clueReady
-              ? '【暗証番号コンプ🔓】所長の秘密金庫が開錠可能になったぞ！金庫へ急げ！'
-              : `【極秘メモ＆暗証番号】金庫のヒント入手 (${s.safeClues}/${s.safeCluesNeeded})♡`,
+              ? '【📸報道カメラ＆暗証番号コンプ🔓】フィルム+1補充＆秘密金庫が開錠可能に！金庫へ急げ！'
+              : `【📸報道カメラ回収＆金庫ヒント】フィルム+1補充＆暗証番号 (${s.safeClues}/${s.safeCluesNeeded})!!`,
             clueReady
-              ? '[SAFE CODE READY 🔓] Crack the Warden’s Secret Safe for a massive scoop!'
-              : `[SECRET NOTE] Found Safe Code Clue (${s.safeClues}/${s.safeCluesNeeded}) ♡`,
-            'romance',
-            {countsCombo: false, popupPos: [pk.x, 1.5, pk.z], popupSuffix: '🔐'},
+              ? '[📸PRESS CAMERA + SAFE CODE READY 🔓] +1 Film & Safe unlocked!'
+              : `[📸PRESS CAMERA FOUND] +1 Film & Safe Clue (${s.safeClues}/${s.safeCluesNeeded})!`,
+            'justice',
+            {countsCombo: false, popupPos: [pk.x, 1.5, pk.z], popupSuffix: '📸+1🎞️'},
           );
         }
       }
@@ -1089,9 +1231,31 @@ export function checkMailboxGoalReached(params: {
   if (isFinalWin) gameAudio.playVictoryFanfare();
   else gameAudio.playLevelUpStinger();
 
+  // v8.8 Idea #6: Dramatic 0.48s Postbox Escape Climax Burst + Speedlines + Rapid Double Shutter!
+  gameAudio.playCameraShutter();
+  sink.onHapticPulse([30, 15, 45]);
+  sink.onSpeedlineFlash?.('viral');
+  const climaxCols = ['#f472b6', '#facc15', '#34d399', '#38bdf8'];
+  for (let ci = 0; ci < climaxCols.length; ci++) {
+    sink.spawnBurst(
+      stage.mailboxPos[0] + (ci - 1.5) * 0.6,
+      2.2 + (ci % 2) * 0.5,
+      stage.mailboxPos[1],
+      climaxCols[ci],
+      14,
+    );
+  }
+  sink.spawnPopup(
+    stage.mailboxPos[0],
+    2.9,
+    stage.mailboxPos[1],
+    isEn ? '📮 SCOOP FILED!! EXTRA!!' : '📮 朝刊入稿完了!! 号外!!',
+    'text-stone-950 bg-amber-300 border-white',
+  );
+
   s.celebrating = true;
-  s.celebrationTimer = isFinalWin ? 2.3 : 1.45;
-  s.shutterPulseTimer = 0.2;
+  s.celebrationTimer = isFinalWin ? 2.4 : 1.55;
+  s.shutterPulseTimer = 0.16;
   s.pendingVictoryScore = finalStageScore;
   s.pendingNextStatus = isFinalWin ? 'VICTORY' : 'LEVEL_COMPLETE';
   sink.setCelebratingVisual(true);

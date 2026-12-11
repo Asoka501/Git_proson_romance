@@ -1,4 +1,4 @@
-import {Canvas, useFrame} from '@react-three/fiber';
+import {Canvas, useFrame, useThree} from '@react-three/fiber';
 import React, {Suspense, useEffect, useMemo, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {AnimalCharacter} from './components/AnimalCharacter';
@@ -930,6 +930,23 @@ const STUDIO_CAM = {
   position: [0, 0.65, 5.2] as [number, number, number],
 };
 
+function StudioRenderBridge({
+  renderNowRef,
+}: {
+  renderNowRef: React.MutableRefObject<(() => void) | null>;
+}) {
+  const {gl, scene, camera} = useThree();
+  useEffect(() => {
+    renderNowRef.current = () => {
+      gl.render(scene, camera);
+    };
+    return () => {
+      renderNowRef.current = null;
+    };
+  }, [camera, gl, renderNowRef, scene]);
+  return null;
+}
+
 export function PhotoStudioModal({
   lang,
   initialOutfit,
@@ -966,6 +983,11 @@ export function PhotoStudioModal({
   const [coBubbleText, setCoBubbleText] = useState(
     lang === 'en' ? 'NO PHOTOS!! 😳' : '撮影禁止よっ!!😳',
   );
+  const [coverHeadline, setCoverHeadline] = useState(
+    lang === 'en'
+      ? 'EXCLUSIVE: MIDNIGHT PRISON SCANDAL!'
+      : '【緊急特報】真夜中の監獄ロマンス完全激写!!',
+  );
   const [pose, setPose] = useState<StudioPose>('action');
   const [lightTheme, setLightTheme] = useState<StudioLightTheme>('romance');
   const [locationBg, setLocationBg] = useState<StudioLocation>('cellblock');
@@ -986,6 +1008,7 @@ export function PhotoStudioModal({
   const [studioTab, setStudioTab] = useState<'cast' | 'scene' | 'style'>('cast');
   const [flash, setFlash] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const renderNowRef = useRef<(() => void) | null>(null);
   const timerIdsRef = useRef<number[]>([]);
   const presetMsgTimerRef = useRef<number>(0);
 
@@ -1149,6 +1172,8 @@ export function PhotoStudioModal({
     setFlash(true);
     window.setTimeout(() => setFlash(false), 260);
     try {
+      // Synchronous on-demand render right before reading pixels (allows preserveDrawingBuffer: false!)
+      renderNowRef.current?.();
       const src = wrapRef.current?.querySelector('canvas');
       if (!src) return;
       const out = document.createElement('canvas');
@@ -1237,7 +1262,11 @@ export function PhotoStudioModal({
         ctx.strokeRect(44, 88, W - 88, H - 155);
         ctx.fillStyle = '#be123c';
         ctx.font = '900 22px sans-serif';
-        ctx.fillText('EXCLUSIVE 3D STUDIO SHOT ♡', W / 2, H - 28);
+        ctx.fillText(
+          (coverHeadline.trim() || 'EXCLUSIVE 3D STUDIO SHOT ♡').slice(0, 38),
+          W / 2,
+          H - 28,
+        );
       } else {
         drawFilteredShot(0, 0, W, H);
       }
@@ -1334,780 +1363,842 @@ export function PhotoStudioModal({
                 : '番犬';
 
   return (
-    <MenuOverlay tone="neutral" zIndex={55} onBackdropClick={onClose}>
-      <div className="w-full max-w-lg max-h-[calc(100dvh-16px)] flex flex-col items-stretch bg-[#121324] border-2 border-pink-400/90 rounded-2xl p-3 [@media(max-height:450px)]:p-2 gap-2 shadow-2xl overflow-hidden">
-        <div className="shrink-0 flex items-center justify-between gap-2">
-          <h2 className="text-base sm:text-xl font-black text-pink-300 truncate">
-            {lang === 'en' ? '🎬 3D PHOTO STUDIO' : '🎬 3D記念フォトスタジオ'}
-          </h2>
-          <div className="flex items-center gap-1">
+    <MenuOverlay
+      tone="neutral"
+      zIndex={55}
+      maxWidthClass="max-w-5xl"
+      onBackdropClick={onClose}>
+      <div className="w-full h-[min(90dvh,760px)] max-h-[calc(100dvh-16px)] flex flex-col items-stretch bg-[#0f1224] border-2 border-pink-400/90 rounded-2xl p-3.5 sm:p-4 [@media(max-height:450px)]:p-2 gap-2.5 shadow-2xl overflow-hidden">
+        {/* Clean Top Studio Masthead */}
+        <div className="shrink-0 flex items-center justify-between gap-2 border-b border-pink-400/25 pb-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-base sm:text-xl font-black text-pink-300 truncate">
+              {lang === 'en' ? '🎬 3D PHOTO STUDIO' : '🎬 3D記念フォトスタジオ'}
+            </h2>
+            {presetMsg && (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400 text-emerald-200 text-[10px] font-black">
+                ✓ {presetMsg}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={randomizeGodFrame}
-              className="px-2 py-1 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 border border-pink-200 text-white text-[10px] font-black">
-              🎲 {lang === 'en' ? 'Auto' : 'おまかせ'}
+              className="min-h-[34px] px-3 py-1 rounded-xl bg-gradient-to-r from-fuchsia-600 to-pink-500 hover:brightness-110 border border-pink-200 text-white text-xs font-black shadow">
+              🎲 {lang === 'en' ? 'Random' : 'おまかせ'}
             </button>
             <button
               type="button"
+              autoFocus
               onClick={() => {
                 gameAudio.playCrispClick();
-                setTurnAngle((a) => a + Math.PI / 4);
+                onClose();
               }}
-              className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500 text-amber-200 text-[10px] font-black">
-              ↻ {lang === 'en' ? 'Turn' : '回転'}
+              className="min-h-[34px] px-3 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-xs shadow">
+              ✕ {lang === 'en' ? 'Close' : '閉じる'}
             </button>
           </div>
         </div>
 
-        {/* Sticky Live 3D Stage Viewport (always visible while customizing!) */}
-        <div
-          ref={wrapRef}
-          className="shrink-0 relative w-full h-44 sm:h-56 [@media(max-height:450px)]:h-32 rounded-xl overflow-hidden border-2 border-amber-400/70 bg-slate-950">
-          <div
-            className="w-full h-full"
-            style={{filter: FILTER_CSS[filterMode]}}>
-          <Canvas
-            dpr={[1, 1.5]}
-            camera={STUDIO_CAM}
-            gl={{preserveDrawingBuffer: true, antialias: true}}>
-            <Suspense fallback={null}>
-              <StudioStageScene
-                outfit={outfit}
-                palette={palette}
-                loadout={loadout}
-                coStar={coStar}
-                thirdStar={thirdStar}
-                includeCatMike={includeCatMike}
-                includeChicken={includeChicken}
-                includeHorse={includeHorse}
-                includePanda={includePanda}
-                studioProp={studioProp}
-                pose={pose}
-                lightTheme={lightTheme}
-                locationBg={locationBg}
-                customBgColor={customBgColor}
-                emotionStamp={emotionStamp}
-                particleMode={particleMode}
-                zoomPreset={zoomPreset}
-                camPitch={camPitch}
-                camRoll={camRoll}
-                turnAngle={turnAngle}
-              />
-            </Suspense>
-          </Canvas>
-          </div>
-          {/* Live Photo Frame Overlay Preview */}
-          {frame === 'newspaper' && (
-            <div className="absolute inset-0 pointer-events-none border-4 border-[#f6eedc] flex flex-col justify-between">
-              <div className="bg-[#f6eedc]/95 text-stone-950 text-[10px] font-black text-center py-0.5 tracking-widest border-b border-stone-900">
-                {lang === 'en' ? 'THE PRISON TIMES • SPECIAL EDITION' : 'プリズン日報 • 独占3Dグラビア'}
-              </div>
-              <div className="bg-rose-700/90 text-white text-[9px] font-black text-center py-0.5">
-                EXCLUSIVE STUDIO SHOT ♡
-              </div>
-            </div>
-          )}
-          {frame === 'cheki' && (
-            <div className="absolute inset-0 pointer-events-none border-[6px] border-pink-100 flex flex-col justify-end">
-              <div className="bg-pink-100 text-rose-700 text-[11px] font-black text-center py-1 tracking-wider">
-                {lang === 'en' ? '♡ PRISON ROMANCE CHEKI ♡' : '♡ プリズンロマンス 記念チェキ ♡'}
-              </div>
-            </div>
-          )}
-          {frame === 'wanted' && (
-            <div className="absolute inset-0 pointer-events-none border-[6px] border-amber-200/90 flex flex-col justify-between">
-              <div className="bg-[#f5e6c8]/95 text-amber-950 text-xs font-black text-center py-0.5 tracking-widest border-b-2 border-amber-900">
-                WANTED • DEAD OR IN LOVE
-              </div>
-              <div className="bg-[#f5e6c8]/95 text-amber-950 text-[10px] font-black text-center py-0.5 border-t-2 border-amber-900">
-                {lang === 'en' ? 'REWARD: FRONT PAGE FAME' : '懸賞：明日の朝刊 一面トップ'}
-              </div>
-            </div>
-          )}
-          <div className="absolute top-6 inset-x-2 flex items-start justify-between gap-2 pointer-events-none">
-            {bubbleText.trim() ? (
-              <div className="px-2.5 py-0.5 rounded-full bg-white text-stone-950 border-2 border-pink-400 text-[10px] font-black shadow-lg truncate max-w-[48%]">
-                💬 {bubbleText}
-              </div>
-            ) : (
-              <span />
-            )}
-            {coBubbleText.trim() && (
-              <div className="px-2.5 py-0.5 rounded-full bg-amber-100 text-stone-950 border-2 border-amber-400 text-[10px] font-black shadow-lg truncate max-w-[48%] mt-3">
-                💭 {coBubbleText}
-              </div>
-            )}
-          </div>
-          {newsStamp !== 'none' && (
+        {/* v8.5 Wide 2-Column Designer Studio Layout (Left 7 = Live 3D Stage & Shutter, Right 5 = Clean Tabbed Inspector!) */}
+        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-3 overflow-hidden">
+          {/* LEFT 7 COLS: Large Hero 3D Viewport + Clean Camera Controls & Shutter Bar */}
+          <div className="md:col-span-7 flex flex-col gap-2 min-h-0">
             <div
-              className="absolute top-8 right-2 px-2 py-0.5 rounded-md border-2 border-yellow-200 text-white text-[10px] font-black shadow-lg rotate-6 pointer-events-none"
-              style={{backgroundColor: NEWS_STAMP_MAP[newsStamp].bg}}>
-              {lang === 'en'
-                ? NEWS_STAMP_MAP[newsStamp].en
-                : NEWS_STAMP_MAP[newsStamp].ja}
-            </div>
-          )}
-          {timerCount > 0 && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/35 pointer-events-none">
-              <span className="text-6xl font-black text-amber-300 drop-shadow-lg animate-ping">
-                {timerCount}
-              </span>
-            </div>
-          )}
-          {flash && (
-            <div className="absolute inset-0 bg-white/80 pointer-events-none" />
-          )}
-        </div>
+              ref={wrapRef}
+              className="relative w-full h-52 sm:h-64 md:flex-1 md:min-h-[320px] rounded-2xl overflow-hidden border-2 border-amber-400/75 bg-slate-950 shadow-2xl">
+              <div
+                className="w-full h-full"
+                style={{filter: FILTER_CSS[filterMode]}}>
+                <Canvas
+                  shadows={false}
+                  dpr={[1, 1.3]}
+                  camera={STUDIO_CAM}
+                  gl={{preserveDrawingBuffer: false, antialias: true}}>
+                  <Suspense fallback={null}>
+                    <StudioRenderBridge renderNowRef={renderNowRef} />
+                    <StudioStageScene
+                      outfit={outfit}
+                      palette={palette}
+                      loadout={loadout}
+                      coStar={coStar}
+                      thirdStar={thirdStar}
+                      includeCatMike={includeCatMike}
+                      includeChicken={includeChicken}
+                      includeHorse={includeHorse}
+                      includePanda={includePanda}
+                      studioProp={studioProp}
+                      pose={pose}
+                      lightTheme={lightTheme}
+                      locationBg={locationBg}
+                      customBgColor={customBgColor}
+                      emotionStamp={emotionStamp}
+                      particleMode={particleMode}
+                      zoomPreset={zoomPreset}
+                      camPitch={camPitch}
+                      camRoll={camRoll}
+                      turnAngle={turnAngle}
+                    />
+                  </Suspense>
+                </Canvas>
+              </div>
 
-        {/* 3-Tab Studio Customizer Switcher */}
-        <div className="shrink-0 grid grid-cols-3 gap-1 text-[11px] font-black">
-          {(
-            [
-              ['cast', lang === 'en' ? '👥 Cast & Props' : '👥 人物・小物'],
-              ['scene', lang === 'en' ? '✨ FX & Stage' : '✨ 演出・背景'],
-              ['style', lang === 'en' ? '👗 Style & Acc' : '👗 衣装・アクセ'],
-            ] as const
-          ).map(([tk, tl]) => (
-            <button
-              key={tk}
-              type="button"
-              onClick={() => {
-                gameAudio.playCrispClick();
-                setStudioTab(tk);
-              }}
-              className={`py-1.5 px-1 rounded-lg border truncate ${
-                studioTab === tk
-                  ? 'bg-pink-500 text-stone-950 border-white shadow'
-                  : 'bg-slate-800 text-slate-200 border-slate-600'
-              }`}>
-              {tl}
-            </button>
-          ))}
-        </div>
+              {/* Live Photo Frame Overlay Preview */}
+              {frame === 'newspaper' && (
+                <div className="absolute inset-0 pointer-events-none border-4 border-[#f6eedc] flex flex-col justify-between">
+                  <div className="bg-[#f6eedc]/95 text-stone-950 text-[10px] font-black text-center py-0.5 tracking-widest border-b border-stone-900">
+                    {lang === 'en'
+                      ? 'THE PRISON TIMES • SPECIAL EDITION'
+                      : 'プリズン日報 • 独占3Dグラビア'}
+                  </div>
+                  <div className="bg-rose-700/90 text-white text-[10px] font-black text-center py-0.5 px-2 truncate">
+                    {coverHeadline.trim() || 'EXCLUSIVE STUDIO SHOT ♡'}
+                  </div>
+                </div>
+              )}
+              {frame === 'cheki' && (
+                <div className="absolute inset-0 pointer-events-none border-[6px] border-pink-100 flex flex-col justify-end">
+                  <div className="bg-pink-100 text-rose-700 text-[11px] font-black text-center py-1 tracking-wider">
+                    {lang === 'en'
+                      ? '♡ PRISON ROMANCE CHEKI ♡'
+                      : '♡ プリズンロマンス 記念チェキ ♡'}
+                  </div>
+                </div>
+              )}
+              {frame === 'wanted' && (
+                <div className="absolute inset-0 pointer-events-none border-[6px] border-amber-200/90 flex flex-col justify-between">
+                  <div className="bg-[#f5e6c8]/95 text-amber-950 text-xs font-black text-center py-0.5 tracking-widest border-b-2 border-amber-900">
+                    WANTED • DEAD OR IN LOVE
+                  </div>
+                  <div className="bg-[#f5e6c8]/95 text-amber-950 text-[10px] font-black text-center py-0.5 border-t-2 border-amber-900">
+                    {lang === 'en'
+                      ? 'REWARD: FRONT PAGE FAME'
+                      : '懸賞：明日の朝刊 一面トップ'}
+                  </div>
+                </div>
+              )}
 
-        {/* Scrollable Lower Controls Drawer (3D Preview stays locked above!) */}
-        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 space-y-1.5 text-[11px]">
-          {studioTab === 'cast' && (
-            <>
-          <div className="grid grid-cols-5 gap-1">
-            {(
-              [
-                ['director', lang === 'en' ? '👑Boss' : '👑所長'],
-                ['guard', lang === 'en' ? '👮Guard' : '👮看守'],
-                ['boss_inmate', lang === 'en' ? '🔥Rival' : '🔥番長'],
-                ['informant', lang === 'en' ? '🕶️Ally' : '🕶️情報屋'],
-                ['k9', lang === 'en' ? '🐕K9' : '🐕番犬'],
-              ] as const
-            ).map(([id, lbl]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setCoStar(id);
-                }}
-                className={`py-1 px-1 rounded-lg border font-black truncate ${
-                  coStar === id
-                    ? 'bg-pink-500 text-stone-950 border-pink-100'
-                    : 'bg-slate-800 text-slate-200 border-slate-600'
-                }`}>
-                {lbl}
-              </button>
-            ))}
-          </div>
+              {/* Speech Bubbles & Editorial Stamp */}
+              <div className="absolute top-7 inset-x-3 flex items-start justify-between gap-2 pointer-events-none">
+                {bubbleText.trim() ? (
+                  <div className="px-2.5 py-0.5 rounded-full bg-white text-stone-950 border-2 border-pink-400 text-[10px] font-black shadow-lg truncate max-w-[46%]">
+                    💬 {bubbleText}
+                  </div>
+                ) : (
+                  <span />
+                )}
+                {coBubbleText.trim() && (
+                  <div className="px-2.5 py-0.5 rounded-full bg-amber-100 text-stone-950 border-2 border-amber-400 text-[10px] font-black shadow-lg truncate max-w-[46%] mt-4">
+                    💭 {coBubbleText}
+                  </div>
+                )}
+              </div>
+              {newsStamp !== 'none' && (
+                <div
+                  className="absolute bottom-8 right-3 px-2.5 py-0.5 rounded-md border-2 border-yellow-200 text-white text-[11px] font-black shadow-lg -rotate-6 pointer-events-none"
+                  style={{backgroundColor: NEWS_STAMP_MAP[newsStamp].bg}}>
+                  {lang === 'en'
+                    ? NEWS_STAMP_MAP[newsStamp].en
+                    : NEWS_STAMP_MAP[newsStamp].ja}
+                </div>
+              )}
+              {timerCount > 0 && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/40 pointer-events-none">
+                  <span className="text-7xl font-black text-amber-300 drop-shadow-lg animate-ping">
+                    {timerCount}
+                  </span>
+                </div>
+              )}
+              {flash && (
+                <div className="absolute inset-0 bg-white/85 pointer-events-none" />
+              )}
 
-          {/* 3rd–7th Ensemble Cast & Animal Toggles */}
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                gameAudio.playCrispClick();
-                const order: Array<CoStarId | 'none'> = [
-                  'none',
-                  'k9',
-                  'guard',
-                  'boss_inmate',
-                  'director',
-                  'informant',
-                ];
-                setThirdStar(
-                  order[(order.indexOf(thirdStar) + 1) % order.length],
-                );
-              }}
-              className="shrink-0 min-h-[34px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500 text-amber-200 text-[10px] font-black">
-              {lang === 'en' ? `3rd: ${thirdStarLabel}` : `3人目: ${thirdStarLabel}`}
-            </button>
-            {(
-              [
-                ['🐱', includeCatMike, () => setIncludeCatMike((v) => !v), 'bg-orange-400'],
-                ['🐔', includeChicken, () => setIncludeChicken((v) => !v), 'bg-yellow-300'],
-                ['🐴', includeHorse, () => setIncludeHorse((v) => !v), 'bg-sky-300'],
-                ['🐼', includePanda, () => setIncludePanda((v) => !v), 'bg-emerald-300'],
-              ] as const
-            ).map(([ic, on, toggle, onBg], idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  toggle();
-                }}
-                className={`shrink-0 min-h-[34px] px-2 py-1 rounded-lg border text-[10px] font-black ${
-                  on
-                    ? `${onBg} text-stone-950 border-white`
-                    : 'bg-slate-800 text-slate-400 border-slate-600'
-                }`}>
-                {ic} {on ? '✓' : '—'}
-              </button>
-            ))}
-          </div>
-
-          {/* Dual Simultaneous Speech Bubbles (#515) */}
-          <div className="grid grid-cols-2 gap-1">
-            <input
-              type="text"
-              value={bubbleText}
-              maxLength={22}
-              onChange={(e) => setBubbleText(e.target.value)}
-              placeholder={lang === 'en' ? 'Player bubble...' : '左(自分)吹き出し...'}
-              className="px-2 py-1 rounded-lg bg-slate-950 border border-pink-400/60 text-white text-[10px] font-bold select-text"
-            />
-            <input
-              type="text"
-              value={coBubbleText}
-              maxLength={22}
-              onChange={(e) => setCoBubbleText(e.target.value)}
-              placeholder={lang === 'en' ? 'Co-star bubble...' : '右(相手)吹き出し...'}
-              className="px-2 py-1 rounded-lg bg-slate-950 border border-amber-400/60 text-amber-100 text-[10px] font-bold select-text"
-            />
-          </div>
-
-          {/* 3D Stage Props + Camera Pitch/Roll + Aspect + Presets (#506–#530) */}
-          <div className="grid grid-cols-6 gap-1">
-            {(
-              [
-                ['none', lang === 'en' ? 'NoProp' : '小物無'],
-                ['piano', '🎹'],
-                ['cake', '🎂'],
-                ['sofa', '🛋️'],
-                ['red_carpet', '🟥'],
-                ['spotlight_arch', '💘'],
-              ] as const
-            ).map(([pid, plbl]) => (
-              <button
-                key={pid}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setStudioProp(pid);
-                }}
-                className={`py-0.5 rounded-lg border text-[10px] font-black ${
-                  studioProp === pid
-                    ? 'bg-amber-400 text-stone-950 border-white'
-                    : 'bg-slate-800 text-slate-200 border-slate-600'
-                }`}>
-                {plbl}
-              </button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-black">
-            <div className="flex flex-wrap gap-1">
-              {(['low', 'eye', 'high'] as const).map((pt) => (
+              {/* Floating Quick Turntable & Zoom Controls inside Stage Bottom-Left */}
+              <div className="absolute bottom-2 left-2 flex items-center gap-1 z-10">
                 <button
-                  key={pt}
                   type="button"
                   onClick={() => {
                     gameAudio.playCrispClick();
-                    setCamPitch(pt);
+                    setTurnAngle((a) => a - Math.PI / 6);
                   }}
-                  className={`min-h-[32px] px-2 py-0.5 rounded-lg border ${
-                    camPitch === pt
-                      ? 'bg-cyan-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  {pt === 'low'
-                    ? lang === 'en'
-                      ? '📐Low'
-                      : '📐煽り'
-                    : pt === 'high'
-                      ? lang === 'en'
-                        ? '📐High'
-                        : '📐俯瞰'
-                      : lang === 'en'
-                        ? '📐Eye'
-                        : '📐正面'}
+                  className="px-2 py-1 rounded-lg bg-slate-950/85 hover:bg-slate-800 border border-slate-600 text-amber-200 text-[10px] font-black">
+                  ↺
                 </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setCamRoll((r) => (r === 0 ? 0.22 : r > 0 ? -0.22 : 0));
-                }}
-                className={`min-h-[32px] px-2 py-0.5 rounded-lg border ${
-                  camRoll !== 0
-                    ? 'bg-fuchsia-400 text-stone-950 border-white'
-                    : 'bg-slate-800 text-slate-300 border-slate-600'
-                }`}>
-                {lang === 'en' ? '🎞️Tilt' : '🎞️傾き'}
-              </button>
-            </div>
-            <div className="flex gap-1">
-              {(['16:9', '1:1', '9:16'] as const).map((asp) => (
                 <button
-                  key={asp}
                   type="button"
                   onClick={() => {
                     gameAudio.playCrispClick();
-                    setExportAspect(asp);
+                    setTurnAngle((a) => a + Math.PI / 6);
                   }}
-                  className={`min-h-[32px] px-2 py-0.5 rounded-lg border ${
-                    exportAspect === asp
-                      ? 'bg-emerald-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  {asp}
+                  className="px-2 py-1 rounded-lg bg-slate-950/85 hover:bg-slate-800 border border-slate-600 text-amber-200 text-[10px] font-black">
+                  ↻
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setZoomPreset((z) =>
+                      z === 'normal' ? 'close' : z === 'close' ? 'wide' : 'normal',
+                    );
+                  }}
+                  className="px-2 py-1 rounded-lg bg-slate-950/85 hover:bg-slate-800 border border-slate-600 text-sky-200 text-[10px] font-black">
+                  🔍 {zoomPreset === 'close' ? '寄り' : zoomPreset === 'wide' ? '引き' : '標準'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setCamPitch((p) =>
+                      p === 'eye' ? 'low' : p === 'low' ? 'high' : 'eye',
+                    );
+                  }}
+                  className="px-2 py-1 rounded-lg bg-slate-950/85 hover:bg-slate-800 border border-slate-600 text-cyan-200 text-[10px] font-black">
+                  📐 {camPitch === 'low' ? '煽り' : camPitch === 'high' ? '俯瞰' : '正面'}
+                </button>
+              </div>
             </div>
-            <div className="flex gap-1">
-              {[1, 2, 3].map((sl) => (
-                <span key={sl} className="flex">
+
+            {/* Pinned Studio Shutter, 1-Click Cover Mode & Aspect Bar */}
+            <div className="shrink-0 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={snapStudioPng}
+                className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-pink-500 via-rose-500 to-amber-400 hover:brightness-110 active:scale-[0.98] text-stone-950 font-black text-sm shadow-lg">
+                📸 {lang === 'en' ? 'SNAP & SAVE PNG' : 'シャッター撮影・PNG保存'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playConfirmSelect();
+                  setFrame((f) => (f === 'newspaper' ? 'none' : 'newspaper'));
+                  if (frame !== 'newspaper') setNewsStamp('extra');
+                }}
+                className={`min-h-[44px] px-3 py-2 rounded-xl border font-black text-xs shadow-lg ${
+                  frame === 'newspaper'
+                    ? 'bg-[#f6eedc] text-stone-950 border-amber-400'
+                    : 'bg-slate-800 hover:bg-slate-700 text-amber-200 border-slate-600'
+                }`}>
+                📰 {lang === 'en' ? 'Cover' : '朝刊表紙'}
+              </button>
+              <button
+                type="button"
+                onClick={triggerSelfTimerSnap}
+                className={`min-h-[44px] px-3.5 py-2 rounded-xl font-black text-xs shadow-lg ${
+                  timerCount > 0
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-cyan-500 hover:bg-cyan-400 text-stone-950'
+                }`}>
+                ⏱️{' '}
+                {timerCount > 0
+                  ? `${timerCount}s`
+                  : lang === 'en'
+                    ? '3s Timer'
+                    : '3秒タイマー'}
+              </button>
+              <div className="flex rounded-xl overflow-hidden border border-slate-600">
+                {(['16:9', '1:1', '9:16'] as const).map((asp) => (
                   <button
+                    key={asp}
                     type="button"
-                    onClick={() => saveStudioSlot(sl)}
-                    className="min-h-[32px] px-1.5 py-0.5 rounded-l-lg bg-amber-700 text-white border border-amber-400">
-                    💾{sl}
+                    onClick={() => {
+                      gameAudio.playCrispClick();
+                      setExportAspect(asp);
+                    }}
+                    className={`min-h-[44px] px-2.5 text-[10px] font-mono font-black ${
+                      exportAspect === asp
+                        ? 'bg-emerald-400 text-stone-950'
+                        : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}>
+                    {asp}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => loadStudioSlot(sl)}
-                    className="min-h-[32px] px-1.5 py-0.5 rounded-r-lg bg-slate-800 text-amber-200 border border-l-0 border-amber-400">
-                    📂
-                  </button>
-                </span>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* RIGHT 5 COLS: Cleanly Grouped 3-Tab Studio Inspector */}
+          <div className="md:col-span-5 flex flex-col gap-2 min-h-0 overflow-hidden bg-slate-950/75 border border-slate-700/80 rounded-2xl p-2.5">
+            <div className="shrink-0 grid grid-cols-3 gap-1 text-[11px] font-black">
+              {(
+                [
+                  ['cast', lang === 'en' ? '🎭 Cast & Pose' : '🎭 キャスト＆ポーズ'],
+                  ['scene', lang === 'en' ? '🎨 Stage & FX' : '🎨 背景・演出・枠'],
+                  ['style', lang === 'en' ? '👗 Style & Slots' : '👗 衣装・保存枠'],
+                ] as const
+              ).map(([tk, tl]) => (
+                <button
+                  key={tk}
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setStudioTab(tk);
+                  }}
+                  className={`min-h-[34px] py-1 px-1 rounded-xl border truncate transition-all ${
+                    studioTab === tk
+                      ? 'bg-pink-400 text-stone-950 border-white shadow'
+                      : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                  }`}>
+                  {tl}
+                </button>
               ))}
             </div>
-            {presetMsg && <span className="text-emerald-300">{presetMsg}</span>}
+
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 space-y-3 text-[11px]">
+              {studioTab === 'cast' && (
+                <>
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-black text-pink-300">
+                      {lang === 'en' ? 'Co-Star' : '共演キャスト'}
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(
+                        [
+                          ['director', lang === 'en' ? '👑Boss' : '👑所長'],
+                          ['guard', lang === 'en' ? '👮Guard' : '👮看守'],
+                          ['boss_inmate', lang === 'en' ? '🔥Rival' : '🔥番長'],
+                          ['informant', lang === 'en' ? '🕶️Ally' : '🕶️情報屋'],
+                          ['k9', lang === 'en' ? '🐕K9' : '🐕番犬'],
+                        ] as const
+                      ).map(([id, lbl]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setCoStar(id);
+                          }}
+                          className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
+                            coStar === id
+                              ? 'bg-pink-400 text-stone-950 border-white'
+                              : 'bg-slate-900 text-slate-200 border-slate-700'
+                          }`}>
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-black text-amber-300">
+                      {lang === 'en' ? 'Pose & Ensemble Animals' : 'ポーズ＆動物ゲスト'}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          ['idle', lang === 'en' ? 'Stand' : '立ち'],
+                          ['walk', lang === 'en' ? 'Walk' : '歩き'],
+                          ['action', lang === 'en' ? 'Pose!' : 'キメ!'],
+                          ['dance', lang === 'en' ? 'Dance' : 'ダンス'],
+                          ['jump', lang === 'en' ? 'Jump' : '跳躍'],
+                          ['salute', lang === 'en' ? 'Salute' : '敬礼'],
+                          ['run', lang === 'en' ? 'Dash' : '全力'],
+                        ] as const
+                      ).map(([p, lbl]) => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setPose(p);
+                          }}
+                          className={`min-h-[30px] rounded-lg border text-[10px] font-black ${
+                            pose === p
+                              ? 'bg-amber-400 text-stone-950 border-white'
+                              : 'bg-slate-900 text-slate-200 border-slate-700'
+                          }`}>
+                          {lbl}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playCrispClick();
+                          const order: Array<CoStarId | 'none'> = [
+                            'none',
+                            'k9',
+                            'guard',
+                            'boss_inmate',
+                            'director',
+                            'informant',
+                          ];
+                          setThirdStar(
+                            order[(order.indexOf(thirdStar) + 1) % order.length],
+                          );
+                        }}
+                        className="min-h-[30px] rounded-lg bg-slate-800 border border-amber-400/60 text-amber-200 text-[10px] font-black truncate px-1">
+                        +3:{thirdStarLabel}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1 pt-0.5">
+                      {(
+                        [
+                          ['🐱 ミケ', includeCatMike, () => setIncludeCatMike((v) => !v)],
+                          ['🐔 鶏', includeChicken, () => setIncludeChicken((v) => !v)],
+                          ['🐴 白馬', includeHorse, () => setIncludeHorse((v) => !v)],
+                          ['🐼 パンダ', includePanda, () => setIncludePanda((v) => !v)],
+                        ] as const
+                      ).map(([lbl, on, toggle], idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            toggle();
+                          }}
+                          className={`min-h-[30px] rounded-lg border text-[10px] font-black ${
+                            on
+                              ? 'bg-emerald-400 text-stone-950 border-white'
+                              : 'bg-slate-900 text-slate-400 border-slate-700'
+                          }`}>
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-black text-sky-300">
+                      {lang === 'en' ? '3D Props & Speech Bubbles' : 'ステージ小物＆吹き出し'}
+                    </div>
+                    <div className="grid grid-cols-6 gap-1">
+                      {(
+                        [
+                          ['none', '無'],
+                          ['piano', '🎹'],
+                          ['cake', '🎂'],
+                          ['sofa', '🛋️'],
+                          ['red_carpet', '🟥'],
+                          ['spotlight_arch', '💘'],
+                        ] as const
+                      ).map(([pid, plbl]) => (
+                        <button
+                          key={pid}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setStudioProp(pid);
+                          }}
+                          className={`min-h-[32px] rounded-lg border text-xs font-black ${
+                            studioProp === pid
+                              ? 'bg-amber-400 text-stone-950 border-white'
+                              : 'bg-slate-900 text-slate-200 border-slate-700'
+                          }`}>
+                          {plbl}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <input
+                        id="studio-player-bubble"
+                        name="studioPlayerBubble"
+                        type="text"
+                        value={bubbleText}
+                        maxLength={22}
+                        onChange={(e) => setBubbleText(e.target.value)}
+                        placeholder={lang === 'en' ? 'Left bubble...' : '左(自分)セリフ...'}
+                        className="px-2 py-1.5 rounded-lg bg-slate-900 border border-pink-400/60 text-white text-[10px] font-bold select-text"
+                      />
+                      <input
+                        id="studio-costar-bubble"
+                        name="studioCostarBubble"
+                        type="text"
+                        value={coBubbleText}
+                        maxLength={22}
+                        onChange={(e) => setCoBubbleText(e.target.value)}
+                        placeholder={lang === 'en' ? 'Right bubble...' : '右(相手)セリフ...'}
+                        className="px-2 py-1.5 rounded-lg bg-slate-900 border border-amber-400/60 text-amber-100 text-[10px] font-bold select-text"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {studioTab === 'scene' && (
+                <>
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-black text-cyan-300">
+                      {lang === 'en' ? 'Location Stage (15 Sets)' : 'ロケーション背景（全15セット）'}
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(
+                        [
+                          ['cellblock', '⛓️独房'],
+                          ['courtyard', '🌕中庭'],
+                          ['helipad', '🚁屋上'],
+                          ['airship', '🎈飛行'],
+                          ['museum', '💎美術'],
+                          ['ice_castle', '❄️氷城'],
+                          ['undersea_dome', '🐠海底'],
+                          ['circus_tent', '🎪ｻｰｶｽ'],
+                          ['ninja_mansion', '🏯忍者'],
+                          ['sky_jungle', '🌿植物'],
+                          ['clock_tower', '⚙️時計'],
+                          ['gold_pyramid', '🏺遺跡'],
+                          ['sweets_factory', '🍰菓子'],
+                          ['grand_library', '📚図書'],
+                          ['lunar_base', '🌕月面'],
+                        ] as const
+                      ).map(([locId, locLbl]) => (
+                        <button
+                          key={locId}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setLocationBg(locId);
+                          }}
+                          className={`min-h-[30px] px-0.5 rounded-lg border text-[9px] font-black truncate ${
+                            locationBg === locId
+                              ? 'bg-cyan-400 text-stone-950 border-white'
+                              : 'bg-slate-900 text-slate-200 border-slate-700'
+                          }`}>
+                          {locLbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-black text-amber-300">
+                      {lang === 'en' ? 'Lighting, Filter & Frame' : '照明・フィルター・フレーム枠'}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          ['newspaper', '🗞️朝刊枠'],
+                          ['cheki', '💗チェキ'],
+                          ['wanted', '🤠手配書'],
+                          ['none', '枠なし'],
+                        ] as const
+                      ).map(([fId, fLbl]) => (
+                        <button
+                          key={fId}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setFrame(fId);
+                          }}
+                          className={`min-h-[30px] rounded-lg border text-[10px] font-black ${
+                            frame === fId
+                              ? 'bg-emerald-400 text-stone-950 border-white'
+                              : 'bg-slate-900 text-slate-200 border-slate-700'
+                          }`}>
+                          {fLbl}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(
+                        [
+                          ['none', '標準'],
+                          ['sepia', 'セピア'],
+                          ['noir_bw', '白黒'],
+                          ['neon_pop', 'ネオン'],
+                          ['pastel', '淡色'],
+                        ] as const
+                      ).map(([flId, flLbl]) => (
+                        <button
+                          key={flId}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setFilterMode(flId);
+                          }}
+                          className={`min-h-[28px] rounded-lg border text-[10px] font-black ${
+                            filterMode === flId
+                              ? 'bg-fuchsia-400 text-stone-950 border-white'
+                              : 'bg-slate-900 text-slate-200 border-slate-700'
+                          }`}>
+                          {flLbl}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      id="studio-cover-headline"
+                      name="studioCoverHeadline"
+                      type="text"
+                      value={coverHeadline}
+                      maxLength={36}
+                      onChange={(e) => setCoverHeadline(e.target.value)}
+                      placeholder={lang === 'en' ? 'Front-page headline...' : '朝刊表紙の大見出し...'}
+                      className="w-full px-2 py-1 rounded-lg bg-slate-900 border border-amber-400/60 text-amber-100 text-[10px] font-bold select-text"
+                    />
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          ['romance', '🌸桜スタジオ'],
+                          ['noir', '🌙深夜ノワール'],
+                          ['gold', '💡特ダネSPOT'],
+                        ] as const
+                      ).map(([lt, lbl]) => (
+                        <button
+                          key={lt}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setLightTheme(lt);
+                          }}
+                          className={`min-h-[28px] rounded-lg border text-[10px] font-black ${
+                            lightTheme === lt
+                              ? 'bg-sky-400 text-stone-950 border-white'
+                              : 'bg-slate-900 text-slate-200 border-slate-700'
+                          }`}>
+                          {lbl}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playCrispClick();
+                          setCamRoll((r) => (r === 0 ? 0.2 : r > 0 ? -0.2 : 0));
+                        }}
+                        className={`min-h-[28px] rounded-lg border text-[10px] font-black ${
+                          camRoll !== 0
+                            ? 'bg-fuchsia-400 text-stone-950 border-white'
+                            : 'bg-slate-900 text-slate-200 border-slate-700'
+                        }`}>
+                        🎞️傾き
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-black text-pink-300">
+                      {lang === 'en' ? '3D Particles, Emotion & Stamp' : '3D粒子・感情・見出しスタンプ'}
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(
+                        [
+                          ['hearts', '♡ﾊｰﾄ'],
+                          ['snow', '❄️雪'],
+                          ['sakura', '🌸桜'],
+                          ['stars', '✨星'],
+                          ['none', 'OFF'],
+                        ] as const
+                      ).map(([pm, pmLbl]) => (
+                        <button
+                          key={pm}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setParticleMode(pm);
+                          }}
+                          className={`min-h-[28px] rounded-lg border text-[10px] font-black ${
+                            particleMode === pm
+                              ? 'bg-pink-500 text-white border-pink-100'
+                              : 'bg-slate-900 text-slate-300 border-slate-700'
+                          }`}>
+                          {pmLbl}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(
+                        [
+                          ['none', '印なし'],
+                          ['extra', '号外!!'],
+                          ['secret', '極秘'],
+                          ['romance', '熱愛♡'],
+                          ['god', '神回'],
+                        ] as const
+                      ).map(([stId, stLbl]) => (
+                        <button
+                          key={stId}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setNewsStamp(stId);
+                          }}
+                          className={`min-h-[28px] rounded-lg border text-[10px] font-black ${
+                            newsStamp === stId
+                              ? 'bg-rose-500 text-white border-yellow-200'
+                              : 'bg-slate-900 text-slate-300 border-slate-700'
+                          }`}>
+                          {stLbl}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          ['none', '感情OFF'],
+                          ['heart', '♡ハート'],
+                          ['shock', '❗衝撃'],
+                          ['sparkles', '✨輝き'],
+                        ] as const
+                      ).map(([emId, emLbl]) => (
+                        <button
+                          key={emId}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setEmotionStamp(emId);
+                          }}
+                          className={`min-h-[28px] rounded-lg border text-[10px] font-black ${
+                            emotionStamp === emId
+                              ? 'bg-rose-400 text-stone-950 border-white'
+                              : 'bg-slate-900 text-slate-200 border-slate-700'
+                          }`}>
+                          {emLbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {studioTab === 'style' && (
+                <>
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-black text-amber-300">
+                      {lang === 'en' ? 'Outfits' : '衣装'}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {PLAYER_OUTFITS.map((o) => {
+                        const ok = unlockedCount >= o.unlockCount;
+                        return (
+                          <button
+                            key={o.id}
+                            type="button"
+                            disabled={!ok}
+                            onClick={() => {
+                              gameAudio.playCrispClick();
+                              setOutfit(o.id);
+                            }}
+                            className={`min-h-[32px] px-2 py-1 rounded-lg border text-[10px] font-black truncate text-left ${
+                              outfit === o.id
+                                ? 'bg-amber-500/35 border-amber-300 text-amber-200'
+                                : ok
+                                  ? 'bg-slate-900 border-slate-700 text-slate-200'
+                                  : 'bg-slate-950 border-slate-800 text-slate-600 cursor-not-allowed'
+                            }`}>
+                            {ok ? (lang === 'en' ? o.nameEn : o.nameJa) : `🔒${o.unlockCount}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-black text-pink-300">
+                      {lang === 'en' ? '3D Accessories & Colors' : '3Dアクセ＆カラー'}
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {ACCESSORIES.map((acc) => {
+                        const ok = unlockedAccessories.includes(acc.id);
+                        const equipped =
+                          acc.id === 'none'
+                            ? loadout.head === 'none' &&
+                              loadout.face === 'none' &&
+                              loadout.back === 'none' &&
+                              loadout.buddy === 'none'
+                            : loadout[acc.slot] === acc.id;
+                        return (
+                          <button
+                            key={acc.id}
+                            type="button"
+                            disabled={!ok}
+                            title={lang === 'en' ? acc.nameEn : acc.nameJa}
+                            onClick={() => {
+                              gameAudio.playCrispClick();
+                              if (acc.id === 'none') {
+                                setLoadout({...DEFAULT_LOADOUT});
+                              } else {
+                                const sl = getAccessorySlot(acc.id);
+                                setLoadout((prev) => ({
+                                  ...prev,
+                                  [sl]: prev[sl] === acc.id ? 'none' : acc.id,
+                                }));
+                              }
+                            }}
+                            className={`min-h-[30px] rounded-lg border text-xs font-black ${
+                              equipped
+                                ? 'bg-pink-500/45 border-pink-200 text-white'
+                                : ok
+                                  ? 'bg-slate-900 border-slate-700 text-slate-200'
+                                  : 'bg-slate-950 border-slate-800 text-slate-600 cursor-not-allowed'
+                            }`}>
+                            {ok ? acc.icon : '🔒'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="grid grid-cols-5 gap-1 pt-1">
+                      {CUSTOM_PALETTES.map((p) => {
+                        const ok = unlockedPalettes.includes(p.id);
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            disabled={!ok}
+                            onClick={() => {
+                              gameAudio.playCrispClick();
+                              setPalette(p.id);
+                            }}
+                            title={lang === 'en' ? p.nameEn : p.nameJa}
+                            className={`h-7 rounded-lg border flex items-center justify-center ${
+                              palette === p.id
+                                ? 'border-white ring-2 ring-amber-300'
+                                : ok
+                                  ? 'border-slate-500'
+                                  : 'border-slate-800 opacity-35 cursor-not-allowed'
+                            }`}
+                            style={{
+                              background: `linear-gradient(135deg, ${p.clothesColor} 50%, ${p.pantsColor} 50%)`,
+                            }}>
+                            {!ok && <span className="text-[9px]">🔒</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-black text-sky-300">
+                      {lang === 'en' ? 'Backdrop Swatch & Preset Slots' : '背景色＆プリセット保存枠'}
+                    </div>
+                    <div className="grid grid-cols-8 gap-1">
+                      {STUDIO_BG_SWATCHES.map((sw) => (
+                        <button
+                          key={sw.id}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setCustomBgColor(sw.color);
+                          }}
+                          className={`h-6 rounded border text-[9px] font-black ${
+                            customBgColor === sw.color
+                              ? 'border-white ring-1 ring-amber-300 text-white'
+                              : 'border-slate-600 text-slate-300'
+                          }`}
+                          style={{backgroundColor: sw.color || '#1e293b'}}>
+                          {sw.color ? '' : 'Auto'}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 pt-1">
+                      {[1, 2, 3].map((sl) => (
+                        <div key={sl} className="flex">
+                          <button
+                            type="button"
+                            onClick={() => saveStudioSlot(sl)}
+                            className="flex-1 min-h-[32px] rounded-l-lg bg-amber-700 hover:bg-amber-600 text-white border border-amber-400 text-[10px] font-black">
+                            💾 保存{sl}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => loadStudioSlot(sl)}
+                            className="px-2 min-h-[32px] rounded-r-lg bg-slate-800 hover:bg-slate-700 text-amber-200 border border-l-0 border-amber-400 text-[10px] font-black">
+                            📂
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-            </>
-          )}
-
-          {studioTab === 'scene' && (
-            <>
-          {/* Corner News Stamp Selector */}
-          <div className="grid grid-cols-5 gap-1">
-            {(
-              [
-                ['none', lang === 'en' ? 'No Stamp' : '角印なし'],
-                ['extra', lang === 'en' ? 'EXTRA!!' : '号外!!'],
-                ['secret', lang === 'en' ? 'SECRET' : '極秘'],
-                ['romance', lang === 'en' ? 'LOVE♡' : '熱愛♡'],
-                ['god', lang === 'en' ? 'GOD TIER' : '神回'],
-              ] as const
-            ).map(([stId, stLbl]) => (
-              <button
-                key={stId}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setNewsStamp(stId);
-                }}
-                className={`py-0.5 px-1 rounded-lg border text-[10px] font-black truncate ${
-                  newsStamp === stId
-                    ? 'bg-rose-500 text-white border-yellow-200'
-                    : 'bg-slate-800 text-slate-300 border-slate-600'
-                }`}>
-                {stLbl}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-7 gap-1">
-            {(
-              [
-                ['idle', lang === 'en' ? 'Stand' : '立ち'],
-                ['walk', lang === 'en' ? 'Walk' : '歩き'],
-                ['run', lang === 'en' ? 'Dash' : '全力'],
-                ['action', lang === 'en' ? 'Pose!' : 'キメ!'],
-                ['jump', lang === 'en' ? 'Jump' : '跳躍'],
-                ['dance', lang === 'en' ? 'Dance' : 'ダンス'],
-                ['salute', lang === 'en' ? 'Salute' : '敬礼'],
-              ] as const
-            ).map(([p, lbl]) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setPose(p);
-                }}
-                className={`py-1 px-0.5 rounded-lg border text-[10px] font-black truncate ${
-                  pose === p
-                    ? 'bg-amber-400 text-stone-950 border-white'
-                    : 'bg-slate-800 text-slate-200 border-slate-600'
-                }`}>
-                {lbl}
-              </button>
-            ))}
-          </div>
-
-          {/* 8-Color Custom Studio Backdrop Swatch Picker */}
-          <div className="grid grid-cols-8 gap-1">
-            {STUDIO_BG_SWATCHES.map((sw) => (
-              <button
-                key={sw.id}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setCustomBgColor(sw.color);
-                }}
-                className={`h-5 rounded border text-[9px] font-black ${
-                  customBgColor === sw.color
-                    ? 'border-white ring-1 ring-amber-300 text-white'
-                    : 'border-slate-600 text-slate-300'
-                }`}
-                style={{
-                  backgroundColor: sw.color || '#1e293b',
-                }}>
-                {sw.color ? '' : lang === 'en' ? 'Auto' : '自動'}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-6 gap-1">
-            {(
-              [
-                ['romance', lang === 'en' ? '💗Neon' : '💗恋'],
-                ['noir', lang === 'en' ? '🌙Noir' : '🌙夜'],
-                ['gold', lang === 'en' ? '✨Gold' : '✨金'],
-              ] as const
-            ).map(([lt, lbl]) => (
-              <button
-                key={lt}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setLightTheme(lt);
-                }}
-                className={`py-1 rounded-lg border text-[10px] font-black ${
-                  lightTheme === lt
-                    ? 'bg-sky-400 text-stone-950 border-white'
-                    : 'bg-slate-800 text-slate-200 border-slate-600'
-                }`}>
-                {lbl}
-              </button>
-            ))}
-            {(
-              [
-                ['close', lang === 'en' ? '🔍In' : '🔍寄り'],
-                ['normal', lang === 'en' ? '📷Std' : '📷標準'],
-                ['wide', lang === 'en' ? '🔭Out' : '🔭引き'],
-              ] as const
-            ).map(([zm, zLbl]) => (
-              <button
-                key={zm}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setZoomPreset(zm);
-                }}
-                className={`py-1 rounded-lg border text-[10px] font-black ${
-                  zoomPreset === zm
-                    ? 'bg-amber-400 text-stone-950 border-white'
-                    : 'bg-slate-800 text-slate-200 border-slate-600'
-                }`}>
-                {zLbl}
-              </button>
-            ))}
-          </div>
-
-          {/* 4 Background Particle Effects Switcher (Hearts / Snow / Sakura / Stars / Off) */}
-          <div className="grid grid-cols-5 gap-1">
-            {(
-              [
-                ['hearts', lang === 'en' ? '♡Heart' : '♡ハート'],
-                ['snow', lang === 'en' ? '❄️Snow' : '❄️降雪'],
-                ['sakura', lang === 'en' ? '🌸Sakura' : '🌸桜吹雪'],
-                ['stars', lang === 'en' ? '✨Stars' : '✨星空'],
-                ['none', lang === 'en' ? 'FX Off' : '粒子OFF'],
-              ] as const
-            ).map(([pm, pmLbl]) => (
-              <button
-                key={pm}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setParticleMode(pm);
-                }}
-                className={`py-1 px-0.5 rounded-lg border text-[10px] font-black truncate ${
-                  particleMode === pm
-                    ? 'bg-pink-500 text-white border-pink-100'
-                    : 'bg-slate-800 text-slate-300 border-slate-600'
-                }`}>
-                {pmLbl}
-              </button>
-            ))}
-          </div>
-
-          {/* Studio Overlay Frame Selector */}
-          <div className="grid grid-cols-4 gap-1">
-            {(
-              [
-                ['newspaper', lang === 'en' ? '🗞️Paper' : '🗞️朝刊枠'],
-                ['cheki', lang === 'en' ? '💗Cheki' : '💗チェキ'],
-                ['wanted', lang === 'en' ? '🤠Wanted' : '🤠手配書'],
-                ['none', lang === 'en' ? 'None' : '枠なし'],
-              ] as const
-            ).map(([fId, fLbl]) => (
-              <button
-                key={fId}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setFrame(fId);
-                }}
-                className={`py-1 rounded-lg border font-black ${
-                  frame === fId
-                    ? 'bg-emerald-400 text-stone-950 border-white'
-                    : 'bg-slate-800 text-slate-200 border-slate-600'
-                }`}>
-                {fLbl}
-              </button>
-            ))}
-          </div>
-
-          {/* Studio 10-Location Background Stage Switcher */}
-          <div className="grid grid-cols-5 gap-1">
-            {(
-              [
-                ['cellblock', lang === 'en' ? '⛓️Cell' : '⛓️独房'],
-                ['courtyard', lang === 'en' ? '🌕Yard' : '🌕中庭'],
-                ['helipad', lang === 'en' ? '🚁Heli' : '🚁屋上'],
-                ['airship', lang === 'en' ? '🎈Sky' : '🎈飛行船'],
-                ['museum', lang === 'en' ? '💎Art' : '💎美術'],
-                ['ice_castle', lang === 'en' ? '❄️Ice' : '❄️氷城'],
-                ['undersea_dome', lang === 'en' ? '🐠Deep' : '🐠海底'],
-                ['circus_tent', lang === 'en' ? '🎪Circus' : '🎪ｻｰｶｽ'],
-                ['ninja_mansion', lang === 'en' ? '🏯Ninja' : '🏯忍者'],
-                ['sky_jungle', lang === 'en' ? '🌿Jungle' : '🌿植物'],
-                ['clock_tower', lang === 'en' ? '⚙️Clock' : '⚙️時計'],
-                ['gold_pyramid', lang === 'en' ? '🏺Pyra' : '🏺遺跡'],
-                ['sweets_factory', lang === 'en' ? '🍰Sweet' : '🍰菓子'],
-                ['grand_library', lang === 'en' ? '📚Lib' : '📚図書'],
-                ['lunar_base', lang === 'en' ? '🌕Moon' : '🌕月面'],
-              ] as const
-            ).map(([locId, locLbl]) => (
-              <button
-                key={locId}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setLocationBg(locId);
-                }}
-                className={`py-1 px-0.5 rounded-lg border text-[9px] font-black truncate ${
-                  locationBg === locId
-                    ? 'bg-cyan-400 text-stone-950 border-white'
-                    : 'bg-slate-800 text-slate-200 border-slate-600'
-                }`}>
-                {locLbl}
-              </button>
-            ))}
-          </div>
-
-          {/* Studio 3D Overhead Emotion Prop Selector */}
-          <div className="grid grid-cols-4 gap-1">
-            {(
-              [
-                ['none', lang === 'en' ? '3D: None' : '3D感情:なし'],
-                ['heart', lang === 'en' ? '♡ Heart' : '♡ 3Dハート'],
-                ['shock', lang === 'en' ? '❗ Shock' : '❗ 3Dびっくり'],
-                ['sparkles', lang === 'en' ? '✨ Stars' : '✨ 3Dキラキラ'],
-              ] as const
-            ).map(([emId, emLbl]) => (
-              <button
-                key={emId}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setEmotionStamp(emId);
-                }}
-                className={`py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                  emotionStamp === emId
-                    ? 'bg-rose-400 text-stone-950 border-white'
-                    : 'bg-slate-800 text-slate-200 border-slate-600'
-                }`}>
-                {emLbl}
-              </button>
-            ))}
-          </div>
-
-          {/* Studio Real-Time Camera Filter Selector (5 presets) */}
-          <div className="grid grid-cols-5 gap-1">
-            {(
-              [
-                ['none', lang === 'en' ? '🎞️Raw' : '🎞️標準'],
-                ['sepia', lang === 'en' ? '📜Sepia' : '📜セピア'],
-                ['noir_bw', lang === 'en' ? '🖤Noir' : '🖤モノクロ'],
-                ['neon_pop', lang === 'en' ? '🌈Neon' : '🌈ネオン'],
-                ['pastel', lang === 'en' ? '🌸Pastel' : '🌸パステル'],
-              ] as const
-            ).map(([flId, flLbl]) => (
-              <button
-                key={flId}
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setFilterMode(flId);
-                }}
-                className={`py-1 px-0.5 rounded-lg border text-[10px] font-black truncate ${
-                  filterMode === flId
-                    ? 'bg-fuchsia-400 text-stone-950 border-white'
-                    : 'bg-slate-800 text-slate-200 border-slate-600'
-                }`}>
-                {flLbl}
-              </button>
-            ))}
-          </div>
-
-            </>
-          )}
-
-          {studioTab === 'style' && (
-            <>
-          {/* 4-Slot Simultaneous 3D Accessories (20 items: Head + Face + Back + Buddy) */}
-          <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
-            {ACCESSORIES.map((acc) => {
-              const ok = unlockedAccessories.includes(acc.id);
-              const equipped =
-                acc.id === 'none'
-                  ? loadout.head === 'none' &&
-                    loadout.face === 'none' &&
-                    loadout.back === 'none' &&
-                    loadout.buddy === 'none'
-                  : loadout[acc.slot] === acc.id;
-              return (
-                <button
-                  key={acc.id}
-                  type="button"
-                  disabled={!ok}
-                  title={`${lang === 'en' ? acc.nameEn : acc.nameJa} (${acc.slot})`}
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    if (acc.id === 'none') {
-                      setLoadout({...DEFAULT_LOADOUT});
-                    } else {
-                      const sl = getAccessorySlot(acc.id);
-                      setLoadout((prev) => ({
-                        ...prev,
-                        [sl]: prev[sl] === acc.id ? 'none' : acc.id,
-                      }));
-                    }
-                  }}
-                  className={`py-1 px-0.5 rounded-lg border text-[10px] font-black truncate ${
-                    equipped
-                      ? 'bg-pink-500/45 border-pink-200 text-white ring-1 ring-amber-300'
-                      : ok
-                        ? 'bg-slate-900 border-slate-600 text-slate-200'
-                        : 'bg-slate-950 border-slate-800 text-slate-600 cursor-not-allowed'
-                  }`}>
-                  {ok ? acc.icon : '🔒'}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
-            {CUSTOM_PALETTES.map((p) => {
-              const ok = unlockedPalettes.includes(p.id);
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  disabled={!ok}
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setPalette(p.id);
-                  }}
-                  title={lang === 'en' ? p.nameEn : p.nameJa}
-                  className={`h-6 rounded-lg border flex items-center justify-center ${
-                    palette === p.id
-                      ? 'border-white ring-2 ring-amber-300'
-                      : ok
-                        ? 'border-slate-500'
-                        : 'border-slate-800 opacity-35 cursor-not-allowed'
-                  }`}
-                  style={{
-                    background: `linear-gradient(135deg, ${p.clothesColor} 50%, ${p.pantsColor} 50%)`,
-                  }}>
-                  {!ok && <span className="text-[9px]">🔒</span>}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1">
-            {PLAYER_OUTFITS.map((o) => {
-              const ok = unlockedCount >= o.unlockCount;
-              return (
-                <button
-                  key={o.id}
-                  type="button"
-                  disabled={!ok}
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setOutfit(o.id);
-                  }}
-                  className={`py-1 px-1 rounded-lg border text-[9px] font-black truncate ${
-                    outfit === o.id
-                      ? 'bg-amber-500/35 border-amber-300 text-amber-200'
-                      : ok
-                        ? 'bg-slate-900 border-slate-600 text-slate-200'
-                        : 'bg-slate-950 border-slate-800 text-slate-600 cursor-not-allowed'
-                  }`}>
-                  {ok ? (lang === 'en' ? o.nameEn : o.nameJa) : `🔒${o.unlockCount}`}
-                </button>
-              );
-            })}
-          </div>
-            </>
-          )}
-        </div>
-
-        <div className="shrink-0 grid grid-cols-3 gap-2">
-          <button
-            type="button"
-            onClick={snapStudioPng}
-            className="min-h-[44px] px-2 py-2 rounded-xl bg-gradient-to-r from-pink-500 to-amber-400 hover:from-pink-400 hover:to-amber-300 text-stone-950 font-black text-xs shadow-lg">
-            📸 {lang === 'en' ? 'SNAP PNG' : '即撮影PNG'}
-          </button>
-          <button
-            type="button"
-            onClick={triggerSelfTimerSnap}
-            className={`min-h-[44px] px-2 py-2 rounded-xl font-black text-xs shadow-lg ${
-              timerCount > 0
-                ? 'bg-rose-500 text-white'
-                : 'bg-cyan-500 hover:bg-cyan-400 text-stone-950'
-            }`}>
-            ⏱️{' '}
-            {timerCount > 0
-              ? lang === 'en'
-                ? `${timerCount}s (Cancel)`
-                : `${timerCount}秒(中止)`
-              : lang === 'en'
-                ? '3s Timer'
-                : '3秒タイマー'}
-          </button>
-          <button
-            type="button"
-            autoFocus
-            onClick={() => {
-              gameAudio.playCrispClick();
-              onClose();
-            }}
-            className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-500 text-white font-black text-xs">
-            {lang === 'en' ? 'CLOSE' : '閉じる'}
-          </button>
         </div>
       </div>
     </MenuOverlay>

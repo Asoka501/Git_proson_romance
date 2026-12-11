@@ -43,19 +43,72 @@ import {
   PhotoViewfinderOverlay,
   StagePhotoContactSheet,
 } from './components/PhotoViewfinderOverlay';
+import {
+  BlackMarketShopPanel,
+  CastMugshotPortrait,
+  LuxuryTrophyPanel,
+  ScoopCardArtThumb,
+} from './components/ArchiveVisuals';
+import {BossAlertOverlay} from './components/BossAlertOverlay';
 import {PressClimaxOverlay} from './components/PressClimaxOverlay';
+import {ResultScoreTally} from './components/ResultScoreTally';
+import {
+  InstantPolaroidFlyIn,
+  KimeKomaSlashOverlay,
+  LiveWipePipToast,
+  MangaSpeedlineFlash,
+  OpeningCctvHud,
+  type KimeKomaEvent,
+  type LiveWipeEvent,
+} from './components/ViralBuzzOverlay';
+import {
+  LivePauseRadarInfo,
+  LivePlayingOverlays,
+  LiveTopHudAndAudioBridge,
+} from './components/LivePlayingHud';
 import {
   DamageVisionOverlay,
-  DesktopTacticalDock,
-  FirstNightMicroGuide,
-  TabloidBreakingStamp,
   TabloidScoopPopup,
-  TabloidTopHudBar,
 } from './components/TabloidHud';
-import type {
-  CapturedTabloidPhoto,
-  ViewfinderEvalResult,
+import {
+  DEFAULT_PRISON_STATS,
+  computeGadgetSummary,
+  getHudStatsSnapshot,
+  publishHudStats,
+} from './engine/hudStore';
+import {
+  clearPersistedPhotos,
+  deletePersistedPhoto,
+  loadPersistedPhotos,
+  savePersistedPhoto,
+} from './engine/photoDb';
+import {
+  computeChiefEditorReview,
+  downloadFullBroadsheetPng,
+  generateNetizenBuzzReplies,
+  type BroadsheetLayoutId,
+  type CameraLensFilter,
+  type CapturedTabloidPhoto,
+  type PaperStickerId,
+  type PhotoToneId,
+  type SelfiePoseId,
+  type ViewfinderEvalResult,
 } from './engine/photoScoring';
+import {AnimatedTutorialPanel} from './components/AnimatedTutorialPanel';
+import {
+  CUSTOM_MUTATORS,
+  computeMutatorMultiplier,
+  evaluateNightPlaystyle,
+  formatMutatorBadge,
+  getTodayDailyChallenge,
+  type MutatorId,
+} from './engine/customMutators';
+import {
+  formatOwnedPerkIcons,
+  pickThreeRoguePerks,
+  type RoguePerkDef,
+  type RoguePerkId,
+} from './engine/roguePerks';
 import {dynamicNoirBgm} from './engine/dynamicBgm';
 import {getCardCoverAccent} from './engine/scoopCardPalette';
 import {TABLOID_ANIMATION_CSS, TABLOID_TOKENS} from './ui/tabloidTheme';
@@ -72,6 +125,11 @@ const TelemetryHud = lazy(() =>
 );
 const PhotoStudioModal = lazy(() =>
   import('./PhotoStudioModal').then((m) => ({default: m.PhotoStudioModal})),
+);
+const Wardrobe3DPreview = lazy(() =>
+  import('./components/Wardrobe3DPreview').then((m) => ({
+    default: m.Wardrobe3DPreview,
+  })),
 );
 const NewspaperScoopPhoto = lazy(() =>
   import('./NewspaperPhoto').then((m) => ({default: m.NewspaperScoopPhoto})),
@@ -276,7 +334,6 @@ import {
   type DirectiveCardMeta,
 } from './scoopAlbum';
 import {
-  TouchControlsOverlay,
   createTouchState,
   useTouchMode,
   useTouchReset,
@@ -308,7 +365,6 @@ import type {
   PlayMode,
   PlayerOutfitId,
   PrisonStats,
-  RadarBlip,
   RelationLink,
   ScoopCardId,
   ScoopFeedItem,
@@ -319,12 +375,12 @@ import type {
   StageRecord,
   TabloidIssue,
   TouchButtonSize,
+  TouchLayoutPreset,
   UpgradeId,
   UpgradeLevels,
   WeatherPreset,
 } from './types';
 import {formatTime} from './utils';
-import BackgroundMusic from './utils/bgm';
 import {
   type AmbientSoundscapeId,
   GameState,
@@ -338,297 +394,13 @@ import {
   useRpc,
 } from './utils/sdk';
 
-const DEFAULT_STATS: PrisonStats = {
-  stageScoop: 0,
-  targetScoop: STAGES[0].targetScoop,
-  snacks: 2,
-  roses: 0,
-  bananas: 1,
-  waxes: 1,
-  smokes: 1,
-  firecrackers: 1,
-  paperPlanes: 1,
-  holos: 1,
-  magnets: 1,
-  megaphones: 1,
-  springBoots: 1,
-  cloaks: 1,
-  peppers: 1,
-  rubberChickens: 1,
-  bubbleMachines: 1,
-  whoopees: 1,
-  confettis: 1,
-  discoBalls: 1,
-  grapples: 1,
-  mirrorShields: 1,
-  cloakTimer: 0,
-  mirrorShieldTimer: 0,
-  hackTimer: 0,
-  rollCooldown: 0,
-  whistleCooldown: 0,
-  poseCooldown: 0,
-  offscreenArrowAngle: null,
-  offscreenArrowLabel: '',
-  nearPiano: false,
-  nearGimmick: false,
-  nearAnimal: false,
-  nearChicken: false,
-  nearGraffiti: false,
-  slowMoTimer: 0,
-  nearGimmickLabel: '',
-  graffitiCollectedThisStage: false,
-  infiniteFloor: 1,
-  tvLiveTimer: 0,
-  poetBuffTimer: 0,
-  partnerCheerUsed: true,
-  fanClubActive: false,
-  rumorChainCount: 0,
-  chaosHeat: 0,
-  chaosCarnivalTimer: 0,
-  decoys: 0,
-  luckyCatTimer: 0,
-  goldenTimeTimer: 0,
-  isMoving: false,
-  secretGateOpen: false,
-  readerLove: 12,
-  directorRage: 8,
-  snsBuzz: 10,
-  comedyDisguise: 'none',
-  comedyDisguiseTimer: 0,
-  djHypeTimer: 0,
-  hasGoldenSpoon: false,
-  platinumLetterBuff: false,
-  onIceZone: false,
-  inSmokeCloud: false,
-  flashReady: true,
-  flashCooldown: 0,
-  duelActive: false,
-  duelTimer: 0,
-  duelRivalName: '',
-  inCardboardBox: false,
-  nearCardboardBox: false,
-  tunnelDigs: 0,
-  nearTunnel: false,
-  nearEavesdrop: false,
-  coffeeBreakActive: false,
-  celebrationActive: false,
-  dojoStep: 1,
-  elapsedSec: 0,
-  safeClues: 0,
-  safeCluesNeeded: 2,
-  safeOpened: false,
-  nearSafe: false,
-  wantedLevel: 0,
-  destinedPairLabel: '',
-  destinedPairDone: false,
-  romanceCount: 0,
-  ambushCount: 0,
-  bribeCount: 0,
-  coupleCount: 0,
-  triangleCount: 0,
-  scuffleCount: 0,
-  lureCount: 0,
-  dogTameCount: 0,
-  bestShotCount: 0,
-  directorHit: false,
-  missionCompleted: false,
-  missionLabel: STAGES[0].mission.titleJa,
-  alignment: 0,
-  fameBonusActive: false,
-  comboCount: 0,
-  comboMult: 1,
-  comboRemainRatio: 0,
-  feverActive: false,
-  allyName: '',
-  bodyguardName: '',
-  activeHappening: '',
-  activeGadget: 'auto',
-  activeLetter: 'love',
-  blackoutTimer: 0,
-  breakerReady: true,
-  nearBreaker: false,
-  nearMic: false,
-  micReady: true,
-  broadcastTimer: 0,
-  nearDuct: false,
-  ductReady: true,
-  isHiding: false,
-  nearHideSpot: false,
-  nearNpc: false,
-  liveSnapReady: false,
-  liveSnapQuality: 0,
-  liveSnapTargetLabel: '',
-  disguiseRank: 0,
-  hasGuardCap: false,
-  hasBaton: false,
-  mailboxUnlocked: false,
-  disguiseTimer: 0,
-  lastHeadline: '',
-  lastHeadlineTone: 'goal',
-  alertCount: 0,
-  nearbyPrompt: '',
-  radarBlips: [],
-};
-
-const FloorRadar = React.memo(function FloorRadar({
-  blips,
-  mailboxUnlocked,
-  className = '',
-}: {
-  blips: RadarBlip[];
-  mailboxUnlocked: boolean;
-  className?: string;
-}) {
-  return (
-    <div
-      className={`relative rounded-xl bg-slate-950/80 border border-amber-400/50 shadow-lg overflow-hidden pointer-events-none select-none ${className}`}>
-      {/* Subtle grid crosshair */}
-      <div className="absolute inset-x-0 top-1/2 h-px bg-slate-700/50" />
-      <div className="absolute inset-y-0 left-1/2 w-px bg-slate-700/50" />
-      {blips.map((b, idx) => {
-        const leftPct = 50 + b.x * 44;
-        const topPct = 50 + b.z * 44;
-        if (b.kind === 'player') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white border border-sky-400 shadow z-20"
-            />
-          );
-        }
-        if (b.kind === 'director') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] leading-none z-10">
-              👑
-            </span>
-          );
-        }
-        if (b.kind === 'drama') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] leading-none z-10 animate-pulse">
-              ♥
-            </span>
-          );
-        }
-        if (b.kind === 'breaker') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 text-[8px] leading-none text-yellow-300">
-              ⚡
-            </span>
-          );
-        }
-        if (b.kind === 'mic') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 text-[8px] leading-none text-cyan-300">
-              🎙️
-            </span>
-          );
-        }
-        if (b.kind === 'safe') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 text-[8px] leading-none text-amber-300">
-              🔐
-            </span>
-          );
-        }
-        if (b.kind === 'rival') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 text-[8px] leading-none text-emerald-300">
-              📷
-            </span>
-          );
-        }
-        if (b.kind === 'ally') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-emerald-400 border border-white"
-            />
-          );
-        }
-        if (b.kind === 'duct') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 text-[8px] leading-none text-teal-300">
-              🌀
-            </span>
-          );
-        }
-        if (b.kind === 'drone') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 text-[9px] leading-none z-10 animate-bounce">
-              🎁
-            </span>
-          );
-        }
-        if (b.kind === 'switch') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 text-[8px] leading-none text-yellow-300">
-              ⭐
-            </span>
-          );
-        }
-        if (b.kind === 'postbox') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-sm border ${
-                mailboxUnlocked
-                  ? 'bg-emerald-400 border-white animate-pulse'
-                  : 'bg-rose-500/70 border-rose-200'
-              }`}
-            />
-          );
-        }
-        if (b.kind === 'dog') {
-          return (
-            <span
-              key={idx}
-              style={{left: `${leftPct}%`, top: `${topPct}%`}}
-              className="absolute -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-orange-400 border border-amber-100"
-            />
-          );
-        }
-        return (
-          <span
-            key={idx}
-            style={{left: `${leftPct}%`, top: `${topPct}%`}}
-            className="absolute -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-amber-300/90"
-          />
-        );
-      })}
+const ModalLoadingPill = () => (
+  <div className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none">
+    <div className="px-4 py-2 rounded-full bg-slate-950/90 border border-amber-400/80 text-amber-200 text-xs font-black shadow-2xl animate-pulse">
+      🗞️ Loading...
     </div>
-  );
-});
+  </div>
+);
 
 // ScandalWebChart moved to CelebrationModals.tsx with full dark-paper support
 
@@ -732,6 +504,8 @@ export default function App() {
   const viewfinderZoomRef = useRef<number>(1.35);
   viewfinderZoomRef.current = viewfinderZoom;
   const shutterRequestRef = useRef(0);
+  const burstShutterRequestRef = useRef(0);
+  const [burstProgress, setBurstProgress] = useState<number>(0);
   const [viewfinderEval, setViewfinderEval] =
     useState<ViewfinderEvalResult | null>(null);
   const [viewfinderFlash, setViewfinderFlash] = useState<boolean>(false);
@@ -746,8 +520,10 @@ export default function App() {
   const [latestCapturedPhoto, setLatestCapturedPhoto] =
     useState<CapturedTabloidPhoto | null>(null);
   const [isPhotoGalleryOpen, setIsPhotoGalleryOpen] = useState<boolean>(false);
+  // Idea #6: Control Room Post-Override Hijacked CCTV Surveillance Feed (-1 = off) & Remote Fake Alarm
+  const [cctvCamIndex, setCctvCamIndex] = useState<number>(-1);
+  const fakeAlarmRequestRef = useRef(0);
   const [pressClimaxActive, setPressClimaxActive] = useState<boolean>(false);
-  const prevMailboxUnlockedRef = useRef<boolean>(false);
   const latestPhotoTimerRef = useRef<number>(0);
   const [testBgmRate, setTestBgmRate] = useState<number>(1.0);
   const [digestPlaying, setDigestPlaying] = useState(false);
@@ -755,8 +531,30 @@ export default function App() {
     null,
   );
   const [difficulty, setDifficulty] = useState<DifficultyMode>('normal');
+  // Auto-pilot atmospheric weather per night (zero manual toggle clutter!)
   const [weather, setWeather] = useState<WeatherPreset>('midnight');
+  const [nightIntroCard, setNightIntroCard] = useState<{
+    nightLabel: string;
+    title: string;
+    moodLabel: string;
+  } | null>(null);
+  const nightIntroTimerRef = useRef<number>(0);
   const [showFirstGuide, setShowFirstGuide] = useState(true);
+
+  const pickAutoNightWeather = useCallback(
+    (levelNum: number, floorType: string): WeatherPreset => {
+      if (floorType === 'casino_vault' || floorType === 'cyber_tower' || floorType === 'neon_disco') {
+        return Math.random() < 0.7 ? 'neon' : 'midnight';
+      }
+      if (floorType === 'ferry' || floorType === 'airship') {
+        const opts: WeatherPreset[] = ['sunset', 'storm', 'midnight'];
+        return opts[(levelNum + Math.floor(Math.random() * opts.length)) % opts.length];
+      }
+      const all: WeatherPreset[] = ['midnight', 'midnight', 'sunset', 'storm', 'neon'];
+      return all[(levelNum + Math.floor(Math.random() * all.length)) % all.length];
+    },
+    [],
+  );
 
   const [pressStars, setPressStars] = useState<number>(loadPressStars);
   const [unlockedAccessories, setUnlockedAccessories] = useState<AccessoryId[]>(
@@ -837,6 +635,15 @@ export default function App() {
   const [visualSfxOn, setVisualSfxOn] = useState<boolean>(loadVisualSfxMode);
   const [touchBtnSize, setTouchBtnSize] =
     useState<TouchButtonSize>(loadTouchButtonSize);
+  const [touchLayoutPreset, setTouchLayoutPreset] = useState<TouchLayoutPreset>(
+    () => loadUserPrefs().touchLayoutPreset,
+  );
+  const [gamepadName, setGamepadName] = useState<string>('');
+  const [bossEntranceAlert, setBossEntranceAlert] = useState<{
+    name: string;
+    roleTitle: string;
+  } | null>(null);
+  const bossEntranceTimerRef = useRef<number>(0);
   const [lowGraphicsMode, setLowGraphicsMode] =
     useState<boolean>(loadLowGraphicsMode);
   const [fixedStickMode, setFixedStickMode] =
@@ -888,6 +695,132 @@ export default function App() {
   const [spotlightVisible, setSpotlightVisible] = useState(false);
   const [gachaHeadline, setGachaHeadline] = useState<string>('');
   const [challenges, setChallenges] = useState<ChallengeModifierId[]>([]);
+  // Wave 3 #9: Custom Night Mutators & Deterministic Daily Scoop Challenge!
+  const [activeMutators, setActiveMutators] = useState<MutatorId[]>([]);
+  // v8.0 Stackable Rule-Breaking Forbidden Perks (Roguelite Build!) + Opening CCTV + Kime-Koma Slash!
+  const [roguePerks, setRoguePerks] = useState<RoguePerkId[]>([]);
+  const [perkChoices, setPerkChoices] = useState<RoguePerkDef[]>([]);
+  const [perkPickedThisClear, setPerkPickedThisClear] = useState(false);
+  const [showcaseCamIdx, setShowcaseCamIdx] = useState(0);
+  const [showcaseGlitch, setShowcaseGlitch] = useState(false);
+  const [kimeKoma, setKimeKoma] = useState<KimeKomaEvent | null>(null);
+  const [handItemMode, setHandItemMode] = useState<'camera' | 'letter'>('camera');
+  const [polaroidToast, setPolaroidToast] = useState<CapturedTabloidPhoto | null>(null);
+  const [speedlineFlash, setSpeedlineFlash] = useState<{
+    id: number;
+    tone: 'romance' | 'ambush' | 'viral';
+  } | null>(null);
+  const [liveWipe, setLiveWipe] = useState<LiveWipeEvent | null>(null);
+  const [bulletTimePct, setBulletTimePct] = useState<number>(100);
+  const [cameraLensFilter, setCameraLensFilter] =
+    useState<CameraLensFilter>('standard');
+  const [introTargetLabel, setIntroTargetLabel] = useState<string>('');
+  const [clearStep, setClearStep] = useState<'newspaper' | 'next_prep'>('newspaper');
+  const [paperLayout, setPaperLayout] = useState<BroadsheetLayoutId>('tabloid');
+  const [photoTone, setPhotoTone] = useState<PhotoToneId>('original');
+  const [photoSticker, setPhotoSticker] = useState<PaperStickerId>('none');
+  const [collageMode, setCollageMode] = useState<'single' | 'dual'>('single');
+  const [displayCopies, setDisplayCopies] = useState<number>(12000);
+  const sayCheeseRequestRef = useRef(0);
+  const [cornerPeekActive, setCornerPeekActive] = useState<boolean>(false);
+  const [peepholeActive, setPeepholeActive] = useState<boolean>(false);
+  const [breathSteady, setBreathSteady] = useState<boolean>(false);
+  const [selfieMode, setSelfieMode] = useState<boolean>(false);
+  const [selfiePose, setSelfiePose] = useState<SelfiePoseId>('peace');
+  const [selfTimerSec, setSelfTimerSec] = useState<number>(0);
+  const [goldenLensSec, setGoldenLensSec] = useState<number>(0);
+  const [sRankStreak, setSRankStreak] = useState<number>(0);
+  const lastZoomClickRef = useRef<number>(1.35);
+  const [nightUnlocks, setNightUnlocks] = useState<Array<{icon: string; label: string}>>([]);
+  const [castPhotoProgress, setCastPhotoProgress] = useState<{
+    done: number;
+    total: number;
+  }>({done: 0, total: 0});
+  const handleCastPhotoProgress = useCallback((done: number, total: number) => {
+    setCastPhotoProgress({done, total});
+  }, []);
+  const triggerSayCheese = useCallback(() => {
+    sayCheeseRequestRef.current += 1;
+  }, []);
+  const [selectedLeadPhoto, setSelectedLeadPhoto] =
+    useState<CapturedTabloidPhoto | null>(null);
+  const [lastClearReward, setLastClearReward] = useState<{
+    rank: string;
+    bankEarned: number;
+    starsEarned: number;
+    newBestScore: boolean;
+    zeroAlerts: boolean;
+  }>({
+    rank: 'S',
+    bankEarned: 0,
+    starsEarned: 25,
+    newBestScore: false,
+    zeroAlerts: false,
+  });
+  const [countUpDisplay, setCountUpDisplay] = useState<{bank: number; stars: number}>({
+    bank: 0,
+    stars: 0,
+  });
+  const [perkRerolledThisClear, setPerkRerolledThisClear] = useState(false);
+  const [isNewBestShot, setIsNewBestShot] = useState<boolean>(false);
+  const newBestTimerRef = useRef<number>(0);
+  const cycleLensFilter = useCallback(() => {
+    gameAudio.playCrispClick();
+    setCameraLensFilter((cur) =>
+      cur === 'standard' ? 'noir' : cur === 'noir' ? 'shojo' : 'standard',
+    );
+  }, []);
+  const nextKimeIdRef = useRef(1);
+  const kimeTimerRef = useRef<number>(0);
+  const polaroidTimerRef = useRef<number>(0);
+  const speedlineTimerRef = useRef<number>(0);
+  const liveWipeTimerRef = useRef<number>(0);
+  const dailyChallenge = useMemo(() => getTodayDailyChallenge(), []);
+
+  const handleLiveWipe = useCallback((params: Omit<LiveWipeEvent, 'id'>) => {
+    const id = nextKimeIdRef.current++;
+    setLiveWipe({...params, id});
+    if (liveWipeTimerRef.current) window.clearTimeout(liveWipeTimerRef.current);
+    liveWipeTimerRef.current = window.setTimeout(() => setLiveWipe(null), 2600);
+  }, []);
+
+  const handleSpeedlineFlash = useCallback(
+    (tone: 'romance' | 'ambush' | 'viral') => {
+      const id = nextKimeIdRef.current++;
+      setSpeedlineFlash({id, tone});
+      if (speedlineTimerRef.current) window.clearTimeout(speedlineTimerRef.current);
+      speedlineTimerRef.current = window.setTimeout(
+        () => setSpeedlineFlash(null),
+        290,
+      );
+    },
+    [],
+  );
+
+  const handleShowcaseCamChange = useCallback((idx: number) => {
+    setShowcaseCamIdx(idx);
+    setShowcaseGlitch(true);
+    gameAudio.playCctvZap();
+    window.setTimeout(() => setShowcaseGlitch(false), 165);
+  }, []);
+
+  const handleKimeKoma = useCallback(
+    (params: Omit<KimeKomaEvent, 'id'>) => {
+      const id = nextKimeIdRef.current++;
+      setKimeKoma({...params, id});
+      if (kimeTimerRef.current) window.clearTimeout(kimeTimerRef.current);
+      kimeTimerRef.current = window.setTimeout(() => setKimeKoma(null), 920);
+    },
+    [],
+  );
+  const mutatorMult = useMemo(
+    () => computeMutatorMultiplier(activeMutators),
+    [activeMutators],
+  );
+  const mutatorBadgeText = useMemo(
+    () => formatMutatorBadge(activeMutators, lang),
+    [activeMutators, lang],
+  );
   const [titleTab, setTitleTab] = useState<'play' | 'setup'>('play');
   const [titleDrawerOpen, setTitleDrawerOpen] = useState<boolean>(false);
   const [titleExtrasOpen, setTitleExtrasOpen] = useState<boolean>(false);
@@ -945,6 +878,9 @@ export default function App() {
   const [archiveTab, setArchiveTab] = useState<
     'album' | 'style' | 'cast' | 'shelf' | 'shop' | 'trophies' | 'endings' | 'stats'
   >('album');
+  const [styleSubTab, setStyleSubTab] = useState<
+    'outfits' | 'body' | 'acc' | 'colors'
+  >('outfits');
   const [scoopBank, setScoopBank] = useState<number>(loadScoopBank);
   const [upgrades, setUpgrades] = useState<UpgradeLevels>(loadUpgrades);
   const upgradesRef = useRef<UpgradeLevels>(upgrades);
@@ -992,8 +928,14 @@ export default function App() {
         saveAchievements(next);
         const meta = ACHIEVEMENTS.find((a) => a.id === id);
         if (meta) {
+          const lbl = lang === 'en' ? meta.titleEn : meta.titleJa;
+          setNightUnlocks((nu) =>
+            nu.some((x) => x.label === lbl)
+              ? nu
+              : [...nu.slice(-5), {icon: meta.icon, label: lbl}],
+          );
           gameAudio.playLevelUpStinger();
-          showToast(`${meta.icon} ${lang === 'en' ? meta.titleEn : meta.titleJa}`, 3200);
+          showToast(`${meta.icon} ${lbl}`, 3200);
         }
         return next;
       });
@@ -1014,7 +956,11 @@ export default function App() {
     [unlockAchievement],
   );
 
-  const statsRef = useRef<PrisonStats>(DEFAULT_STATS);
+  const statsRef = useRef<PrisonStats>(DEFAULT_PRISON_STATS);
+  const handleStatsSync = useCallback((next: PrisonStats) => {
+    statsRef.current = next;
+    publishHudStats(next);
+  }, []);
 
   const cycleGadget = useCallback(() => {
     gameAudio.playCrispClick();
@@ -1342,9 +1288,11 @@ export default function App() {
   }, []);
 
   const filmUnlimited =
-    playMode === 'action_gym' ||
-    playMode === 'free_chaos' ||
-    playMode === 'paparazzi_safari';
+    !activeMutators.includes('one_film') &&
+    (playMode === 'action_gym' ||
+      playMode === 'dojo' ||
+      playMode === 'free_chaos' ||
+      playMode === 'paparazzi_safari');
 
   const triggerViewfinderShutter = useCallback(() => {
     if (!filmUnlimited && filmRemainingRef.current <= 0) {
@@ -1354,6 +1302,74 @@ export default function App() {
     shutterRequestRef.current += 1;
     setViewfinderFlash(true);
     window.setTimeout(() => setViewfinderFlash(false), 110);
+  }, [filmUnlimited]);
+
+  const toggleSelfieMode = useCallback(() => {
+    gameAudio.playCrispClick();
+    setSelfieMode((v) => !v);
+  }, []);
+
+  const cycleSelfiePose = useCallback(() => {
+    gameAudio.playCrispClick();
+    setSelfiePose((cur) =>
+      cur === 'peace' ? 'salute' : cur === 'salute' ? 'point' : 'peace',
+    );
+  }, []);
+
+  // v9.5 Idea #8: Mechanical Lens Zoom-Ring Detent Sound on zoom steps >= 0.14x
+  const handleViewfinderZoomChange = useCallback((nextZ: number) => {
+    setViewfinderZoom(nextZ);
+    viewfinderZoomRef.current = nextZ;
+    if (Math.abs(nextZ - lastZoomClickRef.current) >= 0.14) {
+      lastZoomClickRef.current = nextZ;
+      gameAudio.playZoomClick(nextZ);
+    }
+  }, []);
+
+  const startViewfinderSelfTimer = useCallback(() => {
+    if (!filmUnlimited && filmRemainingRef.current <= 0) {
+      gameAudio.playErrorBuzz();
+      return;
+    }
+    gameAudio.playScoreTick(0.85);
+    setSelfTimerSec(3);
+  }, [filmUnlimited]);
+
+  useEffect(() => {
+    if (!viewfinderActive && selfTimerSec > 0) {
+      setSelfTimerSec(0);
+      return;
+    }
+    if (selfTimerSec <= 0) return;
+    const id = window.setTimeout(() => {
+      if (selfTimerSec <= 1) {
+        setSelfTimerSec(0);
+        triggerViewfinderShutter();
+      } else {
+        // v9.5 Idea #8: Rising-Pitch 3 -> 2 -> 1 Self-Timer Tones!
+        gameAudio.playScoreTick(selfTimerSec === 3 ? 1.1 : 1.42);
+        setSelfTimerSec((s) => Math.max(0, s - 1));
+      }
+    }, 900);
+    return () => window.clearTimeout(id);
+  }, [selfTimerSec, triggerViewfinderShutter, viewfinderActive]);
+
+  const triggerBurstShutter = useCallback(() => {
+    if (!filmUnlimited && filmRemainingRef.current <= 0) {
+      gameAudio.playErrorBuzz();
+      return;
+    }
+    burstShutterRequestRef.current += 1;
+    setViewfinderFlash(true);
+    window.setTimeout(() => setViewfinderFlash(false), 110);
+    window.setTimeout(() => {
+      setViewfinderFlash(true);
+      window.setTimeout(() => setViewfinderFlash(false), 95);
+    }, 260);
+    window.setTimeout(() => {
+      setViewfinderFlash(true);
+      window.setTimeout(() => setViewfinderFlash(false), 110);
+    }, 520);
   }, [filmUnlimited]);
 
   const handleConsumeFilm = useCallback(() => {
@@ -1372,16 +1388,128 @@ export default function App() {
     });
   }, []);
 
-  const handlePhotoCaptured = useCallback((photo: CapturedTabloidPhoto) => {
-    setCapturedPhotos((prev) => [photo, ...prev.slice(0, 23)]);
-    setStagePhotos((prev) => [photo, ...prev]);
-    setLatestCapturedPhoto(photo);
-    if (latestPhotoTimerRef.current) {
-      window.clearTimeout(latestPhotoTimerRef.current);
-    }
-    latestPhotoTimerRef.current = window.setTimeout(() => {
-      setLatestCapturedPhoto(null);
-    }, 3400);
+  // Idea #3: Hydrate persistent [P] 3D tabloid photos from IndexedDB on initial load!
+  useEffect(() => {
+    let alive = true;
+    void loadPersistedPhotos().then((loaded) => {
+      if (alive && loaded.length > 0) {
+        setCapturedPhotos((prev) => {
+          const seen = new Set(prev.map((p) => p.id));
+          return [...prev, ...loaded.filter((p) => !seen.has(p.id))].slice(0, 36);
+        });
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const stagePhotosRef = useRef<CapturedTabloidPhoto[]>(stagePhotos);
+  stagePhotosRef.current = stagePhotos;
+
+  const handlePhotoCaptured = useCallback(
+    (photo: CapturedTabloidPhoto) => {
+      // v9.1 Idea #1: Live Best-Shot Retake Delta Comparison on Polaroid Fly-In!
+      const prevBest = stagePhotosRef.current.reduce(
+        (m, p) => Math.max(m, p.score),
+        0,
+      );
+      let bestCompareText = '';
+      if (prevBest > 0) {
+        const diff = photo.score - prevBest;
+        if (diff > 0) {
+          bestCompareText =
+            lang === 'en'
+              ? `🏆 NEW BEST +${diff}pt UP!!`
+              : `🏆 最高記録 +${diff}pt 更新!!`;
+        } else {
+          bestCompareText =
+            lang === 'en'
+              ? `📈 ${Math.abs(diff) + 1}pt shy of Best!`
+              : `📈 あと +${Math.abs(diff) + 1}pt で最高更新!`;
+        }
+      } else if (photo.score >= 120) {
+        bestCompareText =
+          lang === 'en' ? '🏆 TONIGHT’S FIRST BEST!' : '🏆 今夜の暫定ベスト1位!';
+      }
+      const enriched: CapturedTabloidPhoto = bestCompareText
+        ? {...photo, bestCompareText}
+        : photo;
+      if (photo.score > prevBest && photo.score >= 120) {
+        setIsNewBestShot(true);
+        if (newBestTimerRef.current) window.clearTimeout(newBestTimerRef.current);
+        newBestTimerRef.current = window.setTimeout(() => setIsNewBestShot(false), 2600);
+      }
+      setCapturedPhotos((prev) => [enriched, ...prev.slice(0, 35)]);
+      setStagePhotos((prev) => [enriched, ...prev]);
+      void savePersistedPhoto(enriched);
+      setLatestCapturedPhoto(enriched);
+      setPolaroidToast(enriched);
+      if (latestPhotoTimerRef.current) {
+        window.clearTimeout(latestPhotoTimerRef.current);
+      }
+      latestPhotoTimerRef.current = window.setTimeout(() => {
+        setLatestCapturedPhoto(null);
+      }, 3400);
+      if (polaroidTimerRef.current) {
+        window.clearTimeout(polaroidTimerRef.current);
+      }
+      polaroidTimerRef.current = window.setTimeout(() => {
+        setPolaroidToast(null);
+      }, 2850);
+    },
+    [lang],
+  );
+
+  const handleToggleFavoritePhoto = useCallback((id: string) => {
+    setCapturedPhotos((prev) =>
+      prev.map((p) => {
+        if (p.id !== id) return p;
+        const updated = {...p, favorite: !p.favorite};
+        void savePersistedPhoto(updated);
+        return updated;
+      }),
+    );
+    setStagePhotos((prev) =>
+      prev.map((p) => (p.id === id ? {...p, favorite: !p.favorite} : p)),
+    );
+  }, []);
+
+  // v9.3 Idea #9: Pin any captured scoop photo onto the Title Screen Showcase Polaroid Frame!
+  const handlePinTitlePhoto = useCallback(
+    (id: string) => {
+      setCapturedPhotos((prev) => {
+        const targetWasPinned = prev.find((p) => p.id === id)?.pinnedTitle;
+        return prev.map((p) => {
+          const nextPinned = p.id === id ? !targetWasPinned : false;
+          if (Boolean(p.pinnedTitle) === nextPinned) return p;
+          const updated = {...p, pinnedTitle: nextPinned};
+          void savePersistedPhoto(updated);
+          return updated;
+        });
+      });
+      showToast(
+        lang === 'en'
+          ? '📌 Updated Title Screen Polaroid Frame!'
+          : '📌 タイトル画面の編集部イチオシ額縁を更新しました！',
+        2400,
+      );
+    },
+    [lang, showToast],
+  );
+
+  const handleDeletePhoto = useCallback((id: string) => {
+    gameAudio.playCrispClick();
+    setCapturedPhotos((prev) => prev.filter((p) => p.id !== id));
+    setStagePhotos((prev) => prev.filter((p) => p.id !== id));
+    void deletePersistedPhoto(id);
+  }, []);
+
+  const handleClearAllPhotos = useCallback(() => {
+    gameAudio.playCrispClick();
+    setCapturedPhotos([]);
+    setStagePhotos([]);
+    void clearPersistedPhotos();
   }, []);
 
   const buyUpgrade = useCallback(
@@ -1522,6 +1650,9 @@ export default function App() {
       window.clearTimeout(resetConfirmTimerRef.current);
     }
     resetAllLocalProgress();
+    void clearPersistedPhotos();
+    setCapturedPhotos([]);
+    setStagePhotos([]);
     setConfirmResetStep(false);
     setUnlockedCards([]);
     setFoilCards([]);
@@ -1637,8 +1768,10 @@ export default function App() {
       const isStoryTracked =
         playMode === 'story' || playMode === 'weekly_seed';
       const rank = computeStageRank(stageScoop, targetScoop, elapsedSec);
+      let isNewBestScore = false;
       if (isStoryTracked) {
         const prevRec = stageRecords[level];
+        isNewBestScore = !prevRec || stageScoop > prevRec.bestScore;
         if (prevRec && elapsedSec < prevRec.bestTimeSec) {
           setLastRecordDeltaSec(
             Math.max(1, Math.round(prevRec.bestTimeSec - elapsedSec)),
@@ -1651,14 +1784,34 @@ export default function App() {
       } else {
         setLastRecordDeltaSec(null);
       }
+      const bankGain = Math.max(0, Math.round(stageScoop));
+      const rankStarBonus =
+        rank === 'SSS' ? 50 : rank === 'SS' ? 35 : rank === 'S' ? 25 : 15;
+      const starGain = rankStarBonus * (isWeekend ? 2 : 1);
+      setLastClearReward({
+        rank,
+        bankEarned: bankGain,
+        starsEarned: starGain,
+        newBestScore: isNewBestScore,
+        zeroAlerts,
+      });
       setScoopBank((prev) => {
-        const next = prev + Math.max(0, Math.round(stageScoop));
+        const next = prev + bankGain;
         saveScoopBank(next);
         return next;
       });
+      setPressStars((prev) => {
+        const next = prev + starGain;
+        savePressStars(next);
+        return next;
+      });
       if (zeroAlerts) unlockAchievement('ghost_clear');
-      if (rank === 'S' || rank === 'SS' || rank === 'SSS')
+      if (rank === 'S' || rank === 'SS' || rank === 'SSS') {
         unlockAchievement('s_rank_star');
+        setSRankStreak((st) => st + 1);
+      } else {
+        setSRankStreak(0);
+      }
       if (rank === 'SSS') unlockEnding('true_press_god');
       if (sponsorBoostActive) setSponsorBoostActive(false);
       if (isStoryTracked) {
@@ -1734,8 +1887,6 @@ export default function App() {
   const assistOnRef = useRef(assistOn);
   assistOnRef.current = assistOn;
 
-  const [stats, setStats] = useState<PrisonStats>(DEFAULT_STATS);
-  statsRef.current = stats;
   const [launchBeat, setLaunchBeat] = useState('');
   const [damageFlash, setDamageFlash] = useState(false);
   const [shutterFlash, setShutterFlash] = useState<{
@@ -1758,6 +1909,13 @@ export default function App() {
     (cardId: ScoopCardId, isFoil = false): boolean => {
       const added = !unlockedCardsRef.current.includes(cardId);
       if (added) {
+        const meta = getScoopCardMeta(cardId);
+        const cardTitle = lang === 'en' ? meta.titleEn : meta.titleJa;
+        setNightUnlocks((nu) =>
+          nu.some((x) => x.label === cardTitle)
+            ? nu
+            : [...nu.slice(-5), {icon: '📸', label: `[${meta.rarity}] ${cardTitle}`}],
+        );
         setUnlockedCards((prev) => {
           if (prev.includes(cardId)) return prev;
           const next = [...prev, cardId];
@@ -1776,7 +1934,7 @@ export default function App() {
       }
       return added;
     },
-    [],
+    [lang],
   );
 
   // Sync collection achievements (3+ Gold Foils, 12+ Album & All 24 Rainbow God!)
@@ -1802,9 +1960,22 @@ export default function App() {
       const link = document.createElement('link');
       link.id = id;
       link.rel = 'stylesheet';
+      // Focused 2-weight CJK subset -> cuts Google Fonts .woff2 network requests by ~60%!
       link.href =
-        'https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@700;800&family=Zen+Maru+Gothic:wght@500;700;900&display=swap';
+        'https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@800&family=Zen+Maru+Gothic:wght@700&display=swap';
       document.head.appendChild(link);
+    }
+    // Inline SVG data-URL favicon prevents 404 /favicon.ico console error
+    if (!document.querySelector('link[rel="icon"]')) {
+      const fav = document.createElement('link');
+      fav.rel = 'icon';
+      fav.type = 'image/svg+xml';
+      fav.href =
+        'data:image/svg+xml,' +
+        encodeURIComponent(
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#121324"/><text x="32" y="45" font-size="38" text-anchor="middle">🗞️</text></svg>',
+        );
+      document.head.appendChild(fav);
     }
     const styleId = 'prison-romance-danmaku-css';
     if (!document.getElementById(styleId)) {
@@ -1891,6 +2062,31 @@ export default function App() {
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
   }, [showFps]);
+
+  // Commercial Polish #6: Native PC Gamepad Hot-Plug Listener (Xbox / DualSense / Switch Pro)
+  useEffect(() => {
+    const syncPads = () => {
+      if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+        return;
+      }
+      const pads = navigator.getGamepads();
+      let found = '';
+      for (let i = 0; i < pads.length; i++) {
+        if (pads[i] && pads[i]!.connected) {
+          found = pads[i]!.id.slice(0, 28);
+          break;
+        }
+      }
+      setGamepadName(found);
+    };
+    syncPads();
+    window.addEventListener('gamepadconnected', syncPads);
+    window.addEventListener('gamepaddisconnected', syncPads);
+    return () => {
+      window.removeEventListener('gamepadconnected', syncPads);
+      window.removeEventListener('gamepaddisconnected', syncPads);
+    };
+  }, []);
 
   // #850 Safe Auto-Pause on Browser Tab Switch / Phone Call
   useEffect(() => {
@@ -1986,6 +2182,7 @@ export default function App() {
     if (gameState.status === 'GAME_OVER') {
       gameAudio.playDefeatMotif();
       setSponsorBoostActive(false);
+      setSRankStreak(0);
     }
   }, [
     gameState.alignment,
@@ -2060,10 +2257,42 @@ export default function App() {
     viewfinderActive,
   ]);
 
+  const selectHotbarSlot = useCallback((slot: 1 | 2 | 3 | 4) => {
+    gameAudio.playCrispClick();
+    if (slot === 1) {
+      if (activeGadgetRef.current === 'auto' && activeLetterRef.current === 'love') {
+        setHandItemMode((m) => (m === 'camera' ? 'letter' : 'camera'));
+      } else {
+        setActiveGadget('auto');
+        activeGadgetRef.current = 'auto';
+        setActiveLetter('love');
+        activeLetterRef.current = 'love';
+      }
+    } else if (slot === 2) {
+      setActiveGadget('banana');
+      activeGadgetRef.current = 'banana';
+    } else if (slot === 3) {
+      setActiveGadget('smoke');
+      activeGadgetRef.current = 'smoke';
+    } else {
+      setActiveGadget('snack');
+      activeGadgetRef.current = 'snack';
+    }
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inInput = Boolean(target?.closest?.('input, textarea, select'));
+      if (
+        !inInput &&
+        !viewfinderActive &&
+        gameStateRef.current.status === 'PLAYING' &&
+        (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4')
+      ) {
+        selectHotbarSlot(Number(e.key) as 1 | 2 | 3 | 4);
+        return;
+      }
       if (
         !inInput &&
         gameStateRef.current.status === 'PLAYING' &&
@@ -2132,7 +2361,12 @@ export default function App() {
         gameStateRef.current.status === 'PLAYING' &&
         (e.key === 'b' || e.key === 'B' || e.code === 'KeyB')
       ) {
-        whistleRequestRef.current += 1;
+        if (viewfinderActive) {
+          e.preventDefault();
+          triggerBurstShutter();
+        } else {
+          whistleRequestRef.current += 1;
+        }
         return;
       }
       if (
@@ -2140,7 +2374,57 @@ export default function App() {
         gameStateRef.current.status === 'PLAYING' &&
         (e.key === 'g' || e.key === 'G' || e.code === 'KeyG')
       ) {
-        poseRequestRef.current += 1;
+        if (viewfinderActive && selfieMode) {
+          e.preventDefault();
+          cycleSelfiePose();
+        } else {
+          poseRequestRef.current += 1;
+        }
+        return;
+      }
+      if (
+        !inInput &&
+        viewfinderActive &&
+        gameStateRef.current.status === 'PLAYING' &&
+        (e.key === 'q' || e.key === 'Q' || e.code === 'KeyQ')
+      ) {
+        e.preventDefault();
+        triggerSayCheese();
+        return;
+      }
+      if (
+        !inInput &&
+        viewfinderActive &&
+        gameStateRef.current.status === 'PLAYING' &&
+        (e.key === 'r' || e.key === 'R' || e.code === 'KeyR')
+      ) {
+        e.preventDefault();
+        toggleSelfieMode();
+        return;
+      }
+      if (
+        !inInput &&
+        gameStateRef.current.status === 'PLAYING' &&
+        (e.key === 't' || e.key === 'T' || e.code === 'KeyT')
+      ) {
+        if (viewfinderActive) {
+          cycleLensFilter();
+          return;
+        }
+        if (statsRef.current.controlRoomOverridden) {
+          gameAudio.playCrispClick();
+          setViewfinderActive(false);
+          setCctvCamIndex((cur) => (cur >= 0 ? -1 : 0));
+          return;
+        }
+      }
+      if (
+        !inInput &&
+        gameStateRef.current.status === 'PLAYING' &&
+        (e.key === 'y' || e.key === 'Y' || e.code === 'KeyY') &&
+        statsRef.current.controlRoomOverridden
+      ) {
+        fakeAlarmRequestRef.current += 1;
         return;
       }
       if (
@@ -2170,7 +2454,9 @@ export default function App() {
         }
       }
       if (e.key !== 'Escape' && e.code !== 'Escape') return;
+      if (titleDrawerOpen) { e.preventDefault(); setTitleDrawerOpen(false); return; }
       if (isPhotoGalleryOpen) { e.preventDefault(); setIsPhotoGalleryOpen(false); return; }
+      if (cctvCamIndex >= 0) { e.preventDefault(); setCctvCamIndex(-1); return; }
       if (viewfinderActive) { e.preventDefault(); setViewfinderActive(false); return; }
       if (isMapOpen) { e.preventDefault(); setIsMapOpen(false); return; }
       if (isGadgetPaletteOpen) { e.preventDefault(); setIsGadgetPaletteOpen(false); return; }
@@ -2217,9 +2503,18 @@ export default function App() {
     isSoundTestOpen,
     isSponsorModalOpen,
     isStudioOpen,
+    cctvCamIndex,
     isTheaterOpen,
     keyScheme,
+    selectHotbarSlot,
+    cycleLensFilter,
+    cycleSelfiePose,
+    selfieMode,
+    titleDrawerOpen,
     toggleDungeonMap,
+    toggleSelfieMode,
+    triggerBurstShutter,
+    triggerSayCheese,
     triggerViewfinderShutter,
     viewfinderActive,
   ]);
@@ -2269,9 +2564,93 @@ export default function App() {
       setIsGameMenuOpen(false);
       setIsMapOpen(false);
       setViewfinderActive(false);
+      setSelfieMode(false);
+      setSelfTimerSec(0);
+      setGoldenLensSec(0);
+      setNightUnlocks([]);
+      setCctvCamIndex(-1);
       setIsPhotoGalleryOpen(false);
-      setFilmRemaining(FILM_MAX_PER_NIGHT);
-      filmRemainingRef.current = FILM_MAX_PER_NIGHT;
+      // v9.5 Idea #9: Consecutive S-Rank Streak Bonus (+1 Starting Film!)
+      const initFilm = activeMutators.includes('one_film')
+        ? 1
+        : FILM_MAX_PER_NIGHT + (sRankStreak >= 2 ? 1 : 0);
+      setFilmRemaining(initFilm);
+      filmRemainingRef.current = initFilm;
+      // Auto-select atmospheric weather per night & display non-blocking 1.5s Cinematic Night Intro Title Card!
+      const autoWeather = pickAutoNightWeather(clampedLevel, stageCfg.floorType);
+      setWeather(autoWeather);
+      const moodLabel =
+        autoWeather === 'sunset'
+          ? lang === 'en'
+            ? '🌇 Twilight Glow'
+            : '🌇 黄昏トワイライト'
+          : autoWeather === 'storm'
+            ? lang === 'en'
+              ? '⛈️ Midnight Storm'
+              : '⛈️ 嵐の深夜潜入'
+            : autoWeather === 'neon'
+              ? lang === 'en'
+                ? '🌆 Neon Noir'
+                : '🌆 ネオンノワール'
+              : lang === 'en'
+                ? '🌙 Moonlit Midnight'
+                : '🌙 月夜の真夜中';
+      setNightIntroCard({
+        nightLabel:
+          effMode === 'action_gym'
+            ? 'ACTION GYM'
+            : effMode === 'dojo'
+              ? '15s DOJO'
+              : effMode === 'infinite_dungeon'
+                ? `FLOOR B${clampedLevel}F`
+                : `NIGHT ${String(clampedLevel).padStart(2, '0')}`,
+        title: lang === 'en' ? stageCfg.nameEn : stageCfg.name,
+        moodLabel,
+      });
+      if (effMode !== 'action_gym' && effMode !== 'dojo') {
+        gameAudio.playStageThemeJingle(stageCfg.floorType);
+      }
+      if (nightIntroTimerRef.current) window.clearTimeout(nightIntroTimerRef.current);
+      nightIntroTimerRef.current = window.setTimeout(() => {
+        setNightIntroCard(null);
+      }, 1650);
+
+      // Steam Polish: Dramatic Boss Appearance Alert Animation on Boss Stages (Director / Inspector / Boss Modes!)
+      const stageBoss = stageCfg.npcs.find(
+        (n) => n.role === 'director' || n.role === 'inspector_boss',
+      );
+      const isBossMode =
+        effMode === 'boss_rush' || effMode === 'boss_gauntlet';
+      if (bossEntranceTimerRef.current) {
+        window.clearTimeout(bossEntranceTimerRef.current);
+      }
+      if ((stageBoss || isBossMode) && effMode !== 'action_gym' && effMode !== 'dojo') {
+        const bName = stageBoss
+          ? lang === 'en'
+            ? stageBoss.nameEn
+            : stageBoss.name
+          : lang === 'en'
+            ? 'ALL PRISON BOSSES'
+            : '監獄オールスター・ボス軍団';
+        const bRole =
+          stageBoss?.role === 'inspector_boss'
+            ? lang === 'en'
+              ? 'UR ELITE CHIEF INSPECTOR — OUTSMART FOR +420pt!'
+              : 'UR極秘査察官 — 不意打ち＆恋文で特大+420pt!!'
+            : isBossMode
+              ? lang === 'en'
+                ? 'GRAND BOSS ARENA — SURVIVE & DOMINATE THE FRONT PAGE!'
+                : 'ボス総力戦アリーナ — 全ボスを翻弄し一面を独占せよ!!'
+              : lang === 'en'
+                ? 'PRISON DIRECTOR ON PATROL — STEAL BADGE OR CHARM!'
+                : '最高権力者・所長巡回中 — 黄金バッジ強奪＆恋文チャンス!!';
+        setBossEntranceAlert({name: bName, roleTitle: bRole});
+        bossEntranceTimerRef.current = window.setTimeout(() => {
+          setBossEntranceAlert(null);
+        }, 2550);
+      } else {
+        setBossEntranceAlert(null);
+      }
       setStagePhotos([]);
       setIsGadgetPaletteOpen(false);
       setShowPaperExtras(false);
@@ -2286,46 +2665,44 @@ export default function App() {
       setActiveDirective(null);
       // Zero-Modal Night 1 Onboarding (Sprint 3.3): skip interrupting modals/cut-ins on Night 1 Story
       // so new players enter live 3D stealth immediately with ZERO modal walls!
-      const isZeroModalNight1 = effMode === 'story' && clampedLevel === 1;
-      setSpotlightVisible(
-        !isZeroModalNight1 &&
-          effMode !== 'dojo' &&
-          effMode !== 'action_gym' &&
-          effMode !== 'sprint_60' &&
-          effMode !== 'tag_60',
-      );
+      // v8.1 Zero Modal Traffic-Jam: jump straight into live 3D action with zero blocking popups!
+      setSpotlightVisible(false);
+      setTitleDrawerOpen(false);
       if (!carryTotals) {
         setBingoDone([]);
         prevBingoLinesRef.current = 0;
+        setRoguePerks([]);
         if (clampedLevel === 1) setRtaTotalSec(0);
       }
-      if (!skipDirectivePicker && !isZeroModalNight1) {
-        setDirectiveChoices(pickThreeDirectives());
-        setIsDirectivePickerOpen(true);
-      } else {
-        setIsDirectivePickerOpen(false);
-      }
+      setPerkPickedThisClear(false);
+      setKimeKoma(null);
+      setIsDirectivePickerOpen(false);
+      void skipDirectivePicker;
       if (!carryTotals) {
         setScoopLog([]);
         setRelationLinks([]);
       }
       Object.assign(sharedInputRef.current, createInitialInputSnapshot());
-      setStats({
-        ...DEFAULT_STATS,
+      const nextInitStats: PrisonStats = {
+        ...DEFAULT_PRISON_STATS,
         targetScoop: pz ? pz.targetScoop : stageCfg.targetScoop,
         missionLabel:
           lang === 'en' ? stageCfg.mission.titleEn : stageCfg.mission.titleJa,
         alignment: carryTotals?.alignment ?? 0,
         fameBonusActive: Math.abs(carryTotals?.alignment ?? 0) >= 40,
         lastHeadline: lang === 'en' ? stageCfg.subtitleEn : stageCfg.subtitle,
-      });
+      };
+      statsRef.current = nextInitStats;
+      publishHudStats(nextInitStats);
       setGameState((prev) => ({
         ...prev,
         status: 'PLAYING',
         level: clampedLevel,
         score,
         timer: initTimer,
-        lives: getConfig('startingLives'),
+        lives: activeMutators.includes('iron_stealth')
+          ? 1
+          : getConfig('startingLives'),
         failReason: undefined,
         alignment: carryTotals?.alignment ?? 0,
         romanceTotal: carryTotals?.romanceTotal ?? 0,
@@ -2342,8 +2719,79 @@ export default function App() {
         sdk.startGame();
       }
     },
-    [activePuzzleId, challenges, lang, playMode, sdk],
+    [activeMutators, activePuzzleId, challenges, lang, pickAutoNightWeather, playMode, sRankStreak, sdk],
   );
+
+  const startDailyChallengeRun = useCallback(() => {
+    gameAudio.playLevelUpStinger();
+    setPlayMode('story');
+    setActiveMutators(dailyChallenge.mutators);
+    setChosenStartStage(dailyChallenge.level);
+    const stageCfg =
+      STAGES[Math.max(0, Math.min(TOTAL_LEVELS - 1, dailyChallenge.level - 1))];
+    const autoWeather = pickAutoNightWeather(dailyChallenge.level, stageCfg.floorType);
+    setWeather(autoWeather);
+    setNightIntroCard({
+      nightLabel: `DAILY • NIGHT ${String(dailyChallenge.level).padStart(2, '0')}`,
+      title: lang === 'en' ? dailyChallenge.codeNameEn : dailyChallenge.codeNameJa,
+      moodLabel: `×${dailyChallenge.multiplier.toFixed(2)}`,
+    });
+    if (nightIntroTimerRef.current) window.clearTimeout(nightIntroTimerRef.current);
+    nightIntroTimerRef.current = window.setTimeout(() => setNightIntroCard(null), 1650);
+    const initTimer = getConfig('timeLimit') + (stageCfg.level - 1) * 10;
+    const initFilm = dailyChallenge.mutators.includes('one_film')
+      ? 1
+      : FILM_MAX_PER_NIGHT;
+    levelStartScoreRef.current = 0;
+    prevLevelRef.current = dailyChallenge.level;
+    runWonRef.current = false;
+    setIsGameMenuOpen(false);
+    setIsMapOpen(false);
+    setViewfinderActive(false);
+    setCctvCamIndex(-1);
+    setFilmRemaining(initFilm);
+    filmRemainingRef.current = initFilm;
+    setStagePhotos([]);
+    setSpotlightVisible(false);
+    setIsDirectivePickerOpen(false);
+    setScoopLog([]);
+    setRelationLinks([]);
+    Object.assign(sharedInputRef.current, createInitialInputSnapshot());
+    const nextInitStats: PrisonStats = {
+      ...DEFAULT_PRISON_STATS,
+      targetScoop: stageCfg.targetScoop,
+      missionLabel:
+        lang === 'en' ? stageCfg.mission.titleEn : stageCfg.mission.titleJa,
+      lastHeadline:
+        lang === 'en'
+          ? `📅 DAILY SCOOP (${dailyChallenge.dateKey}): ${dailyChallenge.codeNameEn} [×${dailyChallenge.multiplier.toFixed(2)}]`
+          : `📅 デイリー特ダネ(${dailyChallenge.dateKey}): ${dailyChallenge.codeNameJa} [倍率×${dailyChallenge.multiplier.toFixed(2)}]`,
+    };
+    statsRef.current = nextInitStats;
+    publishHudStats(nextInitStats);
+    setGameState((prev) => ({
+      ...prev,
+      status: 'PLAYING',
+      level: dailyChallenge.level,
+      score: 0,
+      timer: initTimer,
+      lives: dailyChallenge.mutators.includes('iron_stealth')
+        ? 1
+        : getConfig('startingLives'),
+      failReason: undefined,
+      alignment: 0,
+      romanceTotal: 0,
+      ambushTotal: 0,
+      bribeTotal: 0,
+      coupleTotal: 0,
+      triangleTotal: 0,
+      scuffleTotal: 0,
+      directorHitTotal: false,
+      musicalTotal: false,
+    }));
+    setGameKey((prev) => prev + 1);
+    if (sdk) sdk.startGame();
+  }, [dailyChallenge, lang, pickAutoNightWeather, sdk]);
 
   const initGame = useCallback(() => {
     gameAudio.playCrispClick();
@@ -2404,6 +2852,8 @@ export default function App() {
   const startDojo = useCallback(() => {
     gameAudio.playCrispClick();
     setPlayMode('dojo');
+    setShowTelemetryHud(false);
+    setShowVisionRays(false);
     startRun(1, 0, undefined, true, 'dojo');
   }, [startRun]);
 
@@ -2551,6 +3001,7 @@ export default function App() {
     setIsSoundTestOpen(false);
     setIsCheatSheetOpen(false);
     setIsDirectivePickerOpen(false);
+    setCctvCamIndex(-1);
     setSpotlightVisible(false);
     setShowPaperExtras(false);
     setGameState((prev) => ({...prev, status: 'START'}));
@@ -2662,8 +3113,7 @@ export default function App() {
     }
   }, [startRun]);
 
-  const isPaused =
-    gameState.status !== 'PLAYING' ||
+  const anySubModalOpen =
     isGameMenuOpen ||
     isHowToPlayOpen ||
     isCheatSheetOpen ||
@@ -2683,6 +3133,9 @@ export default function App() {
     isPhotoGalleryOpen ||
     isGadgetPaletteOpen ||
     isDirectivePickerOpen;
+  const isTitleShowcase =
+    gameState.status === 'START' && !anySubModalOpen && !autoStartPending;
+  const isPaused = gameState.status !== 'PLAYING' || anySubModalOpen;
   const showWorldLabels =
     gameState.status === 'PLAYING' &&
     !isGameMenuOpen &&
@@ -2785,16 +3238,19 @@ export default function App() {
     [unlockedCards.length, achievements.length],
   );
 
+  // Snapshot read for non-playing screens (Result/Modals) — App never subscribes to high-freq ticks!
+  const hudSnap = getHudStatsSnapshot();
+
   const headlineData = computeMorningHeadlineLocalized(
     lang,
-    gameState.alignment ?? stats.alignment,
-    gameState.romanceTotal ?? stats.romanceCount,
-    gameState.ambushTotal ?? stats.ambushCount,
-    gameState.bribeTotal ?? stats.bribeCount,
-    gameState.coupleTotal ?? stats.coupleCount,
-    gameState.triangleTotal ?? stats.triangleCount,
-    gameState.scuffleTotal ?? stats.scuffleCount,
-    Boolean(gameState.directorHitTotal || stats.directorHit),
+    gameState.alignment ?? hudSnap.alignment,
+    gameState.romanceTotal ?? hudSnap.romanceCount,
+    gameState.ambushTotal ?? hudSnap.ambushCount,
+    gameState.bribeTotal ?? hudSnap.bribeCount,
+    gameState.coupleTotal ?? hudSnap.coupleCount,
+    gameState.triangleTotal ?? hudSnap.triangleCount,
+    gameState.scuffleTotal ?? hudSnap.scuffleCount,
+    Boolean(gameState.directorHitTotal || hudSnap.directorHit),
     Boolean(gameState.musicalTotal),
     unlockedCards.length >= SCOOP_CARDS.length,
     gameState.status === 'VICTORY' ? maxAffinityKey : null,
@@ -2811,6 +3267,16 @@ export default function App() {
       if (savedIssueKeyRef.current !== issueKey) {
         savedIssueKeyRef.current = issueKey;
         setPressClimaxActive(true);
+        setClearStep('newspaper');
+        setSelectedLeadPhoto(null);
+        setPhotoTone('original');
+        setPhotoSticker('none');
+        setCollageMode('single');
+        setPerkRerolledThisClear(false);
+        if (gameState.status === 'LEVEL_COMPLETE') {
+          setPerkChoices(pickThreeRoguePerks(roguePerks));
+          setPerkPickedThisClear(false);
+        }
         const updatedShelf = saveTabloidIssue({
           headline:
             gameState.status === 'VICTORY' ? headlineData.title : t.extraTitle,
@@ -2851,17 +3317,70 @@ export default function App() {
     unlockCard,
   ]);
 
-  const activeBgmUrl = useMemo(() => {
-    if (bgmMode >= 0 && bgmMode < AVAILABLE_MUSIC_TRACKS.length) {
-      return AVAILABLE_MUSIC_TRACKS[bgmMode].url;
+  // v8.8 Idea #10 + v9.0 Idea #9: Broadsheet Unfold SFX + Rotating Press Circulation Counter!
+  useEffect(() => {
+    if (
+      (gameState.status === 'LEVEL_COMPLETE' || gameState.status === 'VICTORY') &&
+      !pressClimaxActive &&
+      clearStep === 'newspaper'
+    ) {
+      gameAudio.playPaperUnfold();
+      const stampId = window.setTimeout(() => gameAudio.playStampSlam(), 260);
+      // v9.4 Idea #8: Record-Breaking Circulation Press Applause + Rapid Camera Flashes!
+      const applauseId = lastClearReward.newBestScore
+        ? window.setTimeout(() => gameAudio.playPressApplauseFlash(), 460)
+        : 0;
+      const targetCopies = Math.max(12000, Math.round(gameState.score * 420));
+      let step = 0;
+      const total = 18;
+      setDisplayCopies(0);
+      const rollId = window.setInterval(() => {
+        step += 1;
+        const ease = 1 - Math.pow(1 - Math.min(1, step / total), 3);
+        setDisplayCopies(Math.round(targetCopies * ease));
+        if (step % 4 === 0) gameAudio.playScoreTick(0.5);
+        if (step >= total) window.clearInterval(rollId);
+      }, 36);
+      return () => {
+        window.clearTimeout(stampId);
+        if (applauseId) window.clearTimeout(applauseId);
+        window.clearInterval(rollId);
+      };
     }
-    // Auto-Fever Jukebox: switches dynamically to energetic Funk during Fever!
-    if (stats.feverActive) {
-      return AVAILABLE_MUSIC_TRACKS[2].url;
-    }
-    return AVAILABLE_MUSIC_TRACKS[0].url;
-  }, [bgmMode, stats.feverActive]);
+  }, [clearStep, gameState.score, gameState.status, lastClearReward.newBestScore, pressClimaxActive]);
 
+  // v8.8 Idea #2: Animated Star★ & Scoop Bank💰 Count-Up when entering Step 2 Briefing!
+  useEffect(() => {
+    if (
+      (gameState.status !== 'LEVEL_COMPLETE' && gameState.status !== 'VICTORY') ||
+      pressClimaxActive ||
+      clearStep !== 'next_prep'
+    ) {
+      return;
+    }
+    const targetBank = lastClearReward.bankEarned;
+    const targetStars = lastClearReward.starsEarned;
+    let step = 0;
+    const totalSteps = 18;
+    setCountUpDisplay({bank: 0, stars: 0});
+    const id = window.setInterval(() => {
+      step += 1;
+      const frac = Math.min(1, step / totalSteps);
+      const ease = 1 - Math.pow(1 - frac, 3);
+      setCountUpDisplay({
+        bank: Math.round(targetBank * ease),
+        stars: Math.round(targetStars * ease),
+      });
+      if (step % 3 === 0) gameAudio.playScoreTick(0.6);
+      if (step >= totalSteps) {
+        window.clearInterval(id);
+        gameAudio.playCoinPickup();
+      }
+    }, 34);
+    return () => window.clearInterval(id);
+  }, [clearStep, gameState.status, lastClearReward, pressClimaxActive]);
+
+  // Idea #10: 100% Self-Contained Offline WebAudio BGM Styles (Zero external GCS MP3 dependencies!)
   const bgmLabelText = musicMuted
     ? 'Off'
     : bgmMode === -1
@@ -2869,74 +3388,16 @@ export default function App() {
         ? '🎷 Dynamic 5-Stem'
         : '🎷 状態連動5層ジャズ'
       : bgmMode === 0
-        ? 'Noir Jazz'
+        ? lang === 'en'
+          ? '🎷 Noir Jazz'
+          : '🎷 ノワールジャズ'
         : bgmMode === 1
-          ? 'Cool Stealth'
-          : 'Funk Heist';
-
-  // Milestone 5 / Sprint 5.1 — Drive 5-Stem Interactive Noir Jazz BGM in Real Time!
-  const useDynamic5Stem = bgmMode === -1;
-  useEffect(() => {
-    const activePlay = isMusicPlaying && useDynamic5Stem && !musicMuted;
-    const isRomanceNow =
-      stats.lastHeadlineTone === 'romance' ||
-      stats.coupleCount > 0 ||
-      stats.liveSnapReady;
-    const isTensionNow =
-      stats.nearNpc ||
-      stats.wantedLevel > 0 ||
-      stats.alertCount > 0 ||
-      stats.blackoutTimer > 0;
-    const isAlertNow = stats.alertCount > 0;
-    const isClimaxNow =
-      stats.mailboxUnlocked ||
-      stats.feverActive ||
-      stats.chaosCarnivalTimer > 0;
-
-    dynamicNoirBgm.update({
-      playing: activePlay,
-      muted: musicMuted,
-      ducked:
-        autoDuckOn &&
-        (Boolean(radioLine) ||
-          spotlightVisible ||
-          isGameMenuOpen ||
-          pressClimaxActive),
-      volume: bgmVolume / 100,
-      tempoScale: isSoundTestOpen
-        ? testBgmRate
-        : stats.slowMoTimer > 0
-          ? 0.86
-          : 1.0,
-      tension: isTensionNow ? 0.92 : 0.12,
-      alert: isAlertNow ? 1.0 : 0.0,
-      romance: isRomanceNow && !isAlertNow ? 0.95 : isRomanceNow ? 0.45 : 0.0,
-      climax: isClimaxNow ? 1.0 : 0.0,
-    });
-  }, [
-    autoDuckOn,
-    bgmVolume,
-    isGameMenuOpen,
-    isMusicPlaying,
-    isSoundTestOpen,
-    musicMuted,
-    pressClimaxActive,
-    radioLine,
-    spotlightVisible,
-    stats.alertCount,
-    stats.blackoutTimer,
-    stats.chaosCarnivalTimer,
-    stats.coupleCount,
-    stats.feverActive,
-    stats.lastHeadlineTone,
-    stats.liveSnapReady,
-    stats.mailboxUnlocked,
-    stats.nearNpc,
-    stats.slowMoTimer,
-    stats.wantedLevel,
-    testBgmRate,
-    useDynamic5Stem,
-  ]);
+          ? lang === 'en'
+            ? '🕵️ Cool Stealth'
+            : '🕵️ クール潜入'
+          : lang === 'en'
+            ? '🕺 Funk Heist'
+            : '🕺 ファンク怪盗';
 
   useEffect(() => {
     return () => {
@@ -2944,35 +3405,13 @@ export default function App() {
     };
   }, []);
 
-  // Eyes-closed Audio Telegraph: Play distinct Brass & Bell fanfare the instant Postbox unlocks!
-  useEffect(() => {
-    if (
-      gameState.status === 'PLAYING' &&
-      stats.mailboxUnlocked &&
-      !prevMailboxUnlockedRef.current
-    ) {
-      gameAudio.playPostboxUnlockFanfare();
-    }
-    prevMailboxUnlockedRef.current =
-      gameState.status === 'PLAYING' && stats.mailboxUnlocked;
-  }, [gameState.status, stats.mailboxUnlocked]);
-
+  const alignVal = gameState.alignment ?? hudSnap.alignment;
   const alignLabel =
-    stats.alignment >= 15
-      ? t.alignJustice(stats.alignment)
-      : stats.alignment <= -15
-        ? t.alignInfamy(Math.abs(stats.alignment))
+    alignVal >= 15
+      ? t.alignJustice(alignVal)
+      : alignVal <= -15
+        ? t.alignInfamy(Math.abs(alignVal))
         : t.alignNobody;
-  const alignBadgeClass =
-    stats.alignment >= 40
-      ? 'bg-sky-500/30 border-sky-300 text-sky-100'
-      : stats.alignment <= -40
-        ? 'bg-fuchsia-600/35 border-fuchsia-300 text-fuchsia-100'
-        : stats.alignment >= 15
-          ? 'bg-sky-950/80 border-sky-500/60 text-sky-200'
-          : stats.alignment <= -15
-            ? 'bg-purple-950/80 border-purple-500/60 text-purple-200'
-            : 'bg-slate-800/90 border-slate-600 text-slate-300';
 
   const albumCount = unlockedCards.length;
   const albumTotal = SCOOP_CARDS.length;
@@ -3024,10 +3463,19 @@ export default function App() {
   const copyRunSummaryText = useCallback(() => {
     const titleStr = paperName.trim() || t.gameTitle;
     const headStr = gachaHeadline || headlineData.title;
-    const text = `🗞️ ${titleStr} v5.3\n📰 ${headStr}\n🏆 ${gameState.score}pt • ${stageDisplayName} • 📸 ${albumCount}/${albumTotal} • 🌍 ${completionPct}%`;
-    try {
-      void navigator.clipboard?.writeText(text);
-    } catch {}
+    const text = `🗞️ ${titleStr} v8.7\n📰 ${headStr}\n🏆 ${gameState.score.toLocaleString()}pt • ${stageDisplayName} • 📸 ${albumCount}/${albumTotal} • 🌍 ${completionPct}% #PrisonRomance`;
+    const nav = typeof navigator !== 'undefined' ? navigator : null;
+    if (nav && typeof nav.share === 'function') {
+      void nav.share({title: titleStr, text}).catch(() => {
+        try {
+          void nav.clipboard?.writeText(text);
+        } catch {}
+      });
+    } else {
+      try {
+        void nav?.clipboard?.writeText(text);
+      } catch {}
+    }
     gameAudio.playConfirmSelect();
     showToast(t.shareCopiedToast, 2600);
   }, [
@@ -3110,16 +3558,16 @@ export default function App() {
       generateReaderMailReviews(
         lang,
         gameState.score,
-        gameState.romanceTotal ?? stats.romanceCount,
-        gameState.ambushTotal ?? stats.ambushCount,
+        gameState.romanceTotal ?? hudSnap.romanceCount,
+        gameState.ambushTotal ?? hudSnap.ambushCount,
       ),
     [
       lang,
       gameState.score,
       gameState.romanceTotal,
       gameState.ambushTotal,
-      stats.romanceCount,
-      stats.ambushCount,
+      hudSnap.romanceCount,
+      hudSnap.ambushCount,
     ],
   );
 
@@ -3193,54 +3641,77 @@ export default function App() {
 
   const paperCopies = Math.max(12000, Math.round(gameState.score * 420));
 
-  const gadgetTotalCount =
-    stats.snacks +
-    stats.roses +
-    stats.bananas +
-    stats.whoopees +
-    stats.confettis +
-    stats.discoBalls +
-    stats.grapples +
-    stats.mirrorShields +
-    stats.rubberChickens +
-    stats.bubbleMachines +
-    stats.cloaks +
-    stats.peppers +
-    stats.springBoots +
-    stats.megaphones +
-    stats.magnets +
-    stats.paperPlanes +
-    stats.holos +
-    stats.smokes +
-    stats.firecrackers +
-    stats.waxes +
-    stats.decoys;
-
-  const gadgetLabelMap: Record<GadgetMode, string> = {
-    auto: `AUTO 🎒${gadgetTotalCount}`,
-    rose: `🌹×${stats.roses}`,
-    whoopee_cushion: `💨×${stats.whoopees}`,
-    confetti_cannon: `🎉×${stats.confettis}`,
-    disco_ball: `🪩×${stats.discoBalls}`,
-    grapple_hook: `🪝×${stats.grapples}`,
-    mirror_shield: `🛡️×${stats.mirrorShields}`,
-    rubber_chicken: `🐥×${stats.rubberChickens}`,
-    bubble_machine: `🫧×${stats.bubbleMachines}`,
-    cloak: `👻×${stats.cloaks}`,
-    pepper_bomb: `🌶️×${stats.peppers}`,
-    spring_boots: `👢×${stats.springBoots}`,
-    megaphone: `📣×${stats.megaphones}`,
-    magnet: `🧲×${stats.magnets}`,
-    paper_plane: `✈️×${stats.paperPlanes}`,
-    holo: `🪞×${stats.holos}`,
-    smoke: `🌸×${stats.smokes}`,
-    firecracker: `🧨×${stats.firecrackers}`,
-    banana: `🍌×${stats.bananas}`,
-    wax: `🧹×${stats.comedyDisguise === 'janitor' ? '∞' : stats.waxes}`,
-    decoy: `🧍×${stats.decoys}`,
-    snack: `🍪×${stats.snacks}`,
-  };
-  const gadgetPillLabel = gadgetLabelMap[activeGadget];
+  const handleQuickRetry = useCallback(() => {
+    gameAudio.playCrispClick();
+    startRun(
+      gameStateRef.current.level,
+      levelStartScoreRef.current,
+      undefined,
+      true,
+    );
+  }, [startRun]);
+  const handleOpenGadgetPalette = useCallback(() => {
+    gameAudio.playCrispClick();
+    setIsGadgetPaletteOpen(true);
+  }, []);
+  const handleToggleViewfinder = useCallback(() => {
+    gameAudio.playCrispClick();
+    setViewfinderActive((v) => !v);
+  }, []);
+  const handleOpenCameraViewfinder = useCallback(() => {
+    gameAudio.playCrispClick();
+    setIsMapOpen(false);
+    setViewfinderZoom(1.35);
+    viewfinderZoomRef.current = 1.35;
+    setViewfinderActive(true);
+  }, []);
+  const handleOpenPhotoGallery = useCallback(() => {
+    gameAudio.playCrispClick();
+    setIsPhotoGalleryOpen(true);
+  }, []);
+  const handleOpenMenu = useCallback(() => {
+    gameAudio.playCrispClick();
+    setPauseTab('main');
+    setIsGameMenuOpen(true);
+  }, []);
+  const handleSaluteOrPose = useCallback(() => {
+    poseRequestRef.current += 1;
+  }, []);
+  const handleDuelTap = useCallback(() => {
+    duelWinRequestRef.current += 1;
+  }, []);
+  const handleOpenCctv = useCallback(() => {
+    gameAudio.playCrispClick();
+    setCctvCamIndex(0);
+  }, []);
+  const handleStepCctv = useCallback(
+    (delta: number) => {
+      gameAudio.playCrispClick();
+      const count = Math.max(1, currentStage.cameras.length);
+      setCctvCamIndex((i) => (i + delta + count) % count);
+    },
+    [currentStage.cameras.length],
+  );
+  const handleCloseCctv = useCallback(() => {
+    gameAudio.playCrispClick();
+    setCctvCamIndex(-1);
+  }, []);
+  const handleTriggerFakeAlarm = useCallback(() => {
+    fakeAlarmRequestRef.current += 1;
+  }, []);
+  const handleTriggerFlash = useCallback(() => {
+    flashRequestRef.current += 1;
+  }, []);
+  const handleTriggerRoll = useCallback(() => {
+    rollRequestRef.current += 1;
+  }, []);
+  const handleTriggerWhistle = useCallback(() => {
+    whistleRequestRef.current += 1;
+  }, []);
+  const handleSwapShoulder = useCallback(() => {
+    gameAudio.playCrispClick();
+    setShoulderSide((s) => (s === 1 ? -1 : 1));
+  }, []);
 
   const hasClaimableSeason = useMemo(
     () =>
@@ -3265,6 +3736,18 @@ export default function App() {
     [unlockedCards, gameState.level, currentStage.dogs.length],
   );
 
+  // Commercial Polish #5: Stage Clear Playstyle Archetype Evaluation
+  const nightStyleBadge = evaluateNightPlaystyle({
+    lang,
+    alertCount: hudSnap.alertCount,
+    romanceCount: gameState.romanceTotal ?? hudSnap.romanceCount,
+    ambushCount: gameState.ambushTotal ?? hudSnap.ambushCount,
+    bodiesHiddenCount: hudSnap.bodiesHiddenCount,
+    urgentOrdersDone: hudSnap.urgentOrdersDone,
+    has3PanelComic: stagePhotos.some((p) => p.is3PanelComic),
+    photoCount: stagePhotos.length,
+  });
+
   const aptitude = useMemo(
     () =>
       computePaparazziAptitude(careerStats, foilCards.length, achievements),
@@ -3284,89 +3767,57 @@ export default function App() {
     <div
       className="fixed inset-0 overflow-hidden touch-none flex flex-col bg-[#121324] text-white select-none"
       style={{fontFamily: THEME.fontFamily}}>
-      <BackgroundMusic
-        url={activeBgmUrl}
-        isPlaying={isMusicPlaying && !useDynamic5Stem}
-        isMuted={musicMuted || useDynamic5Stem}
-        volume={bgmVolume / 100}
-        playbackRate={
-          isSoundTestOpen
-            ? testBgmRate
-            : stats.slowMoTimer > 0
-              ? 0.86
-              : stats.alertCount > 0
-                ? 1.12
-                : stats.feverActive || stats.chaosCarnivalTimer > 0
-                  ? 1.08
-                  : 1.0
+      {/* Idea #2 & #10 — Isolated Top HUD + 100% Offline 3-Style WebAudio BGM & Postbox Audio Bridge */}
+      <LiveTopHudAndAudioBridge
+        status={gameState.status}
+        hideHud={hideHud}
+        lang={lang}
+        playMode={playMode}
+        level={gameState.level}
+        infiniteFloor={infiniteFloor}
+        timer={gameState.timer ?? 0}
+        lives={gameState.lives ?? 0}
+        showFps={showFps}
+        fpsValue={fpsValue}
+        largeHudText={largeHudText}
+        slimHudFade={slimHudFade}
+        simpleHud={simpleHud}
+        showTouchControls={showTouchControls}
+        rtaMode={rtaMode}
+        activeGadget={activeGadget}
+        activeLetter={activeLetter}
+        viewfinderActive={viewfinderActive}
+        isMapOpen={isMapOpen}
+        capturedPhotoCount={capturedPhotos.length}
+        filmRemaining={filmRemaining}
+        filmMax={FILM_MAX_PER_NIGHT}
+        filmUnlimited={filmUnlimited}
+        isMusicPlaying={isMusicPlaying}
+        musicMuted={musicMuted}
+        bgmMode={bgmMode}
+        bgmVolume={bgmVolume}
+        autoDuckOn={autoDuckOn}
+        duckingActive={
+          Boolean(radioLine) ||
+          spotlightVisible ||
+          isGameMenuOpen ||
+          pressClimaxActive
         }
-        ducked={
-          autoDuckOn &&
-          (Boolean(radioLine) || spotlightVisible || isGameMenuOpen)
-        }
+        isSoundTestOpen={isSoundTestOpen}
+        testBgmRate={testBgmRate}
+        onQuickRetry={handleQuickRetry}
+        onOpenGadgetPalette={handleOpenGadgetPalette}
+        onCycleLetter={cycleLetter}
+        onToggleViewfinder={handleToggleViewfinder}
+        onOpenPhotoGallery={handleOpenPhotoGallery}
+        onToggleMap={toggleDungeonMap}
+        onOpenMenu={handleOpenMenu}
       />
-
-      {/* Milestone 3 / Sprint 3.2 — Ultra-Minimal 5-Element "Prison Tabloid" Top HUD Bar (<= 12% Screen!) */}
-      {gameState.status === 'PLAYING' && !hideHud && (
-        <TabloidTopHudBar
-          lang={lang}
-          playMode={playMode}
-          level={gameState.level}
-          totalLevels={TOTAL_LEVELS}
-          infiniteFloor={infiniteFloor}
-          timer={gameState.timer ?? 0}
-          lives={gameState.lives ?? 0}
-          stats={stats}
-          showFps={showFps}
-          fpsValue={fpsValue}
-          largeHudText={largeHudText}
-          slimHudFade={slimHudFade}
-          simpleHud={simpleHud}
-          showTouchControls={showTouchControls}
-          rtaMode={rtaMode}
-          gadgetPillLabel={gadgetPillLabel}
-          activeLetter={activeLetter}
-          viewfinderActive={viewfinderActive}
-          isMapOpen={isMapOpen}
-          capturedPhotoCount={capturedPhotos.length}
-          filmRemaining={filmRemaining}
-          filmMax={FILM_MAX_PER_NIGHT}
-          filmUnlimited={filmUnlimited}
-          onQuickRetry={() => {
-            gameAudio.playCrispClick();
-            startRun(
-              gameStateRef.current.level,
-              levelStartScoreRef.current,
-              undefined,
-              true,
-            );
-          }}
-          onOpenGadgetPalette={() => {
-            gameAudio.playCrispClick();
-            setIsGadgetPaletteOpen(true);
-          }}
-          onCycleLetter={cycleLetter}
-          onToggleViewfinder={() => {
-            gameAudio.playCrispClick();
-            setViewfinderActive((v) => !v);
-          }}
-          onOpenPhotoGallery={() => {
-            gameAudio.playCrispClick();
-            setIsPhotoGalleryOpen(true);
-          }}
-          onToggleMap={toggleDungeonMap}
-          onOpenMenu={() => {
-            gameAudio.playCrispClick();
-            setPauseTab('main');
-            setIsGameMenuOpen(true);
-          }}
-        />
-      )}
 
       {/* 3D Canvas Container */}
       <div className="flex-1 w-full min-h-0 relative overflow-hidden">
         <Game
-          key={gameKey}
+          runKey={gameKey}
           gameLevel={gameState.level}
           setGameState={setGameState}
           exitChat={exitChat}
@@ -3374,6 +3825,7 @@ export default function App() {
           externalInputRef={sharedInputRef}
           touchRef={touchRef}
           isPaused={isPaused}
+          isTitleShowcase={isTitleShowcase}
           showWorldLabels={showWorldLabels}
           usingTouch={showTouchControls}
           balancedLoadout={balancedLoadout}
@@ -3390,6 +3842,21 @@ export default function App() {
           playMode={playMode}
           difficulty={difficulty}
           challenges={challenges}
+          activeMutators={activeMutators}
+          roguePerks={roguePerks}
+          onShowcaseCamChange={handleShowcaseCamChange}
+          onKimeKoma={handleKimeKoma}
+          onSpeedlineFlash={handleSpeedlineFlash}
+          onLiveWipe={handleLiveWipe}
+          onBulletTimePctChange={setBulletTimePct}
+          onIntroTargetChange={setIntroTargetLabel}
+          sayCheeseRequestRef={sayCheeseRequestRef}
+          onCastPhotoProgressChange={handleCastPhotoProgress}
+          onCornerPeekChange={setCornerPeekActive}
+          onPeepholeChange={setPeepholeActive}
+          onBreathSteadyChange={setBreathSteady}
+          cameraLensFilter={cameraLensFilter}
+          handItemMode={handItemMode}
           lowGraphicsMode={lowGraphicsMode}
           ecoMode={ecoMode}
           colorblindMode={colorblindMode}
@@ -3426,8 +3893,14 @@ export default function App() {
           cameraRecenterRequestRef={cameraRecenterRequestRef}
           viewfinderActive={viewfinderActive}
           viewfinderZoomRef={viewfinderZoomRef}
-          onViewfinderZoomChange={setViewfinderZoom}
+          selfieMode={selfieMode}
+          selfiePose={selfiePose}
+          onGoldenLensSecChange={setGoldenLensSec}
+          cctvCamIndex={cctvCamIndex}
+          fakeAlarmRequestRef={fakeAlarmRequestRef}
+          onViewfinderZoomChange={handleViewfinderZoomChange}
           shutterRequestRef={shutterRequestRef}
+          burstShutterRequestRef={burstShutterRequestRef}
           filmRemainingRef={filmRemainingRef}
           filmUnlimited={filmUnlimited}
           capturedPhotos={capturedPhotos}
@@ -3435,6 +3908,7 @@ export default function App() {
           onRefillFilm={handleRefillFilm}
           onViewfinderEval={setViewfinderEval}
           onPhotoCaptured={handlePhotoCaptured}
+          onBurstProgressChange={setBurstProgress}
           playerBodyType={playerBodyType}
           playerCosplay={playerCosplay}
           upgradesRef={upgradesRef}
@@ -3459,7 +3933,10 @@ export default function App() {
           onCycleGadget={cycleGadget}
           onCycleLetter={cycleLetter}
           onCycleCamera={cycleCamera}
-          onStatsSync={setStats}
+          onToggleViewfinder={handleToggleViewfinder}
+          onToggleMap={toggleDungeonMap}
+          onOpenMenu={handleOpenMenu}
+          onStatsSync={handleStatsSync}
           onLaunchBeatChange={setLaunchBeat}
           onDamageFlash={triggerDamageFlash}
           onScoopFlash={triggerScoopFlash}
@@ -3513,33 +3990,62 @@ export default function App() {
             );
           })()}
 
-        {/* Rival Paparazzi Quick-Draw Shutter Duel Interactive Banner */}
-        {stats.duelActive &&
-          gameState.status === 'PLAYING' &&
-          !isGameMenuOpen && (
-            <div className="absolute inset-x-4 top-20 flex justify-center z-30">
-              <button
-                type="button"
-                onClick={() => {
-                  duelWinRequestRef.current += 1;
-                }}
-                className="px-5 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500 text-stone-950 border-4 border-white shadow-2xl animate-pulse flex flex-col items-center gap-0.5 pointer-events-auto">
-                <span className="text-sm sm:text-base font-black">
-                  {t.duelTitle} ({stats.duelTimer}s)
-                </span>
-                <span className="text-xs font-extrabold">{t.duelCta}</span>
-              </button>
-            </div>
-          )}
-
-        {/* Stage 4 Helicopter Liftoff & Confetti Parade Celebration Banner */}
-        {stats.celebrationActive && gameState.status === 'PLAYING' && (
-          <div className="absolute inset-x-4 top-12 flex justify-center pointer-events-none z-30">
-            <div className="px-5 py-2 rounded-2xl bg-gradient-to-r from-rose-600 via-amber-400 to-emerald-500 text-stone-950 border-2 border-white text-sm sm:text-lg font-black shadow-2xl animate-bounce text-center">
-              {t.paradeBanner}
-            </div>
-          </div>
-        )}
+        {/* Idea #2 — Isolated High-Frequency Playing HUD Overlays (Salute, CCTV, Duel, Stamp, Radar, TouchControls) */}
+        <LivePlayingOverlays
+          status={gameState.status}
+          isPaused={isPaused}
+          isGameMenuOpen={isGameMenuOpen}
+          isHowToPlayOpen={isHowToPlayOpen}
+          isAlbumOpen={isAlbumOpen}
+          hideHud={hideHud}
+          simpleHud={simpleHud}
+          showFirstGuide={showFirstGuide}
+          showRadar={showRadar}
+          edgeArrowOn={edgeArrowOn}
+          damageFlash={damageFlash}
+          showTouchControls={showTouchControls}
+          viewfinderActive={viewfinderActive}
+          cctvCamIndex={cctvCamIndex}
+          stageCameraCount={currentStage.cameras.length}
+          level={gameState.level}
+          playMode={playMode}
+          lang={lang}
+          radioLine={radioLine}
+          trophyToast={trophyToast}
+          activeGadget={activeGadget}
+          activeLetter={activeLetter}
+          handItemMode={handItemMode}
+          cameraPreset={cameraPreset}
+          shoulderSide={shoulderSide}
+          capturedPhotoCount={capturedPhotos.length}
+          filmRemaining={filmRemaining}
+          filmMax={FILM_MAX_PER_NIGHT}
+          filmUnlimited={filmUnlimited}
+          touchRef={touchRef}
+          touchBtnSize={touchBtnSize}
+          touchLayoutPreset={touchLayoutPreset}
+          leftHanded={leftHanded}
+          fixedStickMode={fixedStickMode}
+          touchOpacity={touchOpacity}
+          onSaluteTap={handleSaluteOrPose}
+          onDuelTap={handleDuelTap}
+          onOpenCctv={handleOpenCctv}
+          onStepCctv={handleStepCctv}
+          onCloseCctv={handleCloseCctv}
+          onTriggerFakeAlarm={handleTriggerFakeAlarm}
+          onSelectHotbar={selectHotbarSlot}
+          onFlash={handleTriggerFlash}
+          onRoll={handleTriggerRoll}
+          onWhistle={handleTriggerWhistle}
+          onPose={handleSaluteOrPose}
+          onCycleCamera={cycleCamera}
+          onSwapShoulder={handleSwapShoulder}
+          onOpenGadgetPalette={handleOpenGadgetPalette}
+          onCycleLetter={cycleLetter}
+          onOpenPhotoGallery={handleOpenPhotoGallery}
+          onToggleMap={toggleDungeonMap}
+          onOpenCameraViewfinder={handleOpenCameraViewfinder}
+        />
 
         {/* Newly Unlocked Achievement Trophy Toast (only standalone outside Playing; stacked inside Playing!) */}
         {trophyToast && gameState.status !== 'PLAYING' && (
@@ -3580,107 +4086,31 @@ export default function App() {
           </button>
         )}
 
-        {/* Milestone 3: Non-Blocking Top-Left "EXTRA / 号外" Tabloid Stamp (ZERO forward-sightline obstruction!) */}
-        {gameState.status === 'PLAYING' &&
-          !hideHud &&
+        {/* v8.8 Unified Animated Interactive Tutorial & Sandbox Dojo Panel! (+ v9.1 Idea #7 S+ Challenge) */}
+        {playMode === 'dojo' &&
+          gameState.status === 'PLAYING' &&
+          !isPaused &&
           !viewfinderActive &&
-          !isGameMenuOpen &&
-          !isHowToPlayOpen &&
-          !isAlbumOpen && (
-            <>
-              <TabloidBreakingStamp
-                lang={lang}
-                headline={stats.lastHeadline}
-                happening={stats.activeHappening}
-                radioLine={simpleHud ? '' : radioLine}
-                trophyToast={trophyToast}
-                showTouchControls={showTouchControls}
-              />
-
-              {/* Zero-Modal Night 1 Micro-Onboarding Strip (auto-advances across 3 live beats!) */}
-              {showFirstGuide &&
-                gameState.level === 1 &&
-                playMode === 'story' &&
-                !simpleHud && (
-                  <FirstNightMicroGuide
-                    lang={lang}
-                    stageScoop={stats.stageScoop}
-                    mailboxUnlocked={stats.mailboxUnlocked}
-                    usingTouch={showTouchControls}
-                  />
-                )}
-
-              {/* Contextual Action Prompt — shown ONLY when an interactive target is directly in range */}
-              {(stats.nearGimmickLabel || stats.nearbyPrompt) && (
-                <div
-                  className={`absolute ${
-                    showTouchControls ? 'bottom-52 sm:bottom-6' : 'bottom-4'
-                  } inset-x-4 flex justify-center pointer-events-none z-15`}>
-                  <span
-                    className={`max-w-[90%] truncate px-3 py-1 rounded-full border text-[11px] font-black shadow-lg backdrop-blur-sm ${
-                      stats.liveSnapReady
-                        ? 'bg-gradient-to-r from-rose-600 to-amber-500 border-yellow-200 text-white animate-pulse'
-                        : stats.nearGimmickLabel
-                          ? 'bg-[#0d1021]/92 border-cyan-300 text-cyan-100'
-                          : 'bg-[#0d1021]/90 border-amber-400/75 text-[#f6eedc]'
-                    }`}>
-                    {showTouchControls
-                      ? (stats.nearGimmickLabel || stats.nearbyPrompt)
-                          .replace(/\s*\(Space\)/gi, '')
-                          .replace(/Space\/J[:：]?\s*/gi, '')
-                          .replace(/E\/K[:：]?\s*/gi, '')
-                      : stats.nearGimmickLabel || stats.nearbyPrompt}
-                  </span>
-                </div>
-              )}
-
-              {/* Slim Bottom-Left Desktop Tactical Action Dock (hidden on Touch & Simple HUD) */}
-              {!showTouchControls && !simpleHud && (
-                <DesktopTacticalDock
-                  lang={lang}
-                  stats={stats}
-                  cameraPreset={cameraPreset}
-                  shoulderSide={shoulderSide}
-                  onFlash={() => {
-                    flashRequestRef.current += 1;
-                  }}
-                  onRoll={() => {
-                    rollRequestRef.current += 1;
-                  }}
-                  onWhistle={() => {
-                    whistleRequestRef.current += 1;
-                  }}
-                  onPose={() => {
-                    poseRequestRef.current += 1;
-                  }}
-                  onCycleCamera={cycleCamera}
-                  onSwapShoulder={() => {
-                    gameAudio.playCrispClick();
-                    setShoulderSide((s) => (s === 1 ? -1 : 1));
-                  }}
-                />
-              )}
-            </>
+          !hideHud && (
+            <AnimatedTutorialPanel
+              lang={lang}
+              photoCount={stagePhotos.length}
+              bestPhotoScore={stagePhotos.reduce((m, p) => Math.max(m, p.score), 0)}
+              showSandboxTools={showTelemetryHud}
+              onToggleSandboxTools={() => {
+                gameAudio.playCrispClick();
+                setShowTelemetryHud((v) => {
+                  const next = !v;
+                  setShowVisionRays(next);
+                  return next;
+                });
+              }}
+              onOpenCamera={handleOpenCameraViewfinder}
+              onExitDojo={quitToMenu}
+            />
           )}
 
-        {/* Live Paparazzi Camera Viewfinder Frame when Best-Shot Drama is in Lens! */}
-        {gameState.status === 'PLAYING' &&
-          stats.liveSnapReady &&
-          !isGameMenuOpen &&
-          !isHowToPlayOpen &&
-          !isAlbumOpen && (
-            <div className="absolute inset-6 sm:inset-12 pointer-events-none z-10">
-              <div className="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-yellow-300" />
-              <div className="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-yellow-300" />
-              <div className="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-yellow-300" />
-              <div className="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-yellow-300" />
-              <div className="absolute top-1.5 right-2 px-2 py-0.5 rounded bg-rose-600/90 text-white text-[10px] font-black tracking-wider">
-                ● REC {Math.round(stats.liveSnapQuality * 100)}%
-              </div>
-            </div>
-          )}
-
-        {/* Sprint 0.2 Real-Time Frame Telemetry & Action Gym Control HUD */}
+        {/* Sprint 0.2 Real-Time Frame Telemetry & Unified Sandbox Lab HUD */}
         {(showTelemetryHud || playMode === 'action_gym') &&
           gameState.status === 'PLAYING' &&
           !isPaused &&
@@ -3688,7 +4118,7 @@ export default function App() {
             <Suspense fallback={null}>
               <TelemetryHud
                 lang={lang}
-                isGymMode={playMode === 'action_gym'}
+                isGymMode={playMode === 'action_gym' || playMode === 'dojo'}
                 showVisionRays={showVisionRays}
                 cameraPreset={cameraPreset}
                 telemetryRef={telemetryRef}
@@ -3739,48 +4169,6 @@ export default function App() {
             </Suspense>
           )}
 
-        {/* Safe-Zone Floor Radar (respects user Radar ON/OFF toggle) */}
-        {showRadar &&
-          !hideHud &&
-          !viewfinderActive &&
-          gameState.status === 'PLAYING' &&
-          !isGameMenuOpen &&
-          !isHowToPlayOpen &&
-          !isAlbumOpen &&
-          stats.radarBlips.length > 0 && (
-            <FloorRadar
-              blips={stats.radarBlips}
-              mailboxUnlocked={stats.mailboxUnlocked}
-              className={
-                showTouchControls
-                  ? 'absolute top-14 left-2 w-20 h-20 z-10 [@media(max-height:430px)]:hidden'
-                  : 'absolute bottom-4 right-4 w-28 h-28 z-10'
-              }
-            />
-          )}
-
-        {/* Off-Screen Target Direction Edge Arrow */}
-        {edgeArrowOn &&
-          gameState.status === 'PLAYING' &&
-          !isPaused &&
-          stats.offscreenArrowAngle !== null && (
-            <div
-              className="absolute pointer-events-none z-15 -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950/90 border-2 border-amber-300 text-amber-200 text-[10px] font-black shadow-lg"
-              style={{
-                left: `${50 + Math.cos(stats.offscreenArrowAngle) * 38}%`,
-                top: `${50 + Math.sin(stats.offscreenArrowAngle) * 34}%`,
-              }}>
-              <span
-                className="inline-block text-xs leading-none"
-                style={{
-                  transform: `rotate(${(stats.offscreenArrowAngle * 180) / Math.PI}deg)`,
-                }}>
-                ➤
-              </span>
-              <span>{stats.offscreenArrowLabel}</span>
-            </div>
-          )}
-
         {/* Non-Blocking Corner Tabloid Shutter Stamp (Sprint 3.2) */}
         {shutterFlash &&
           gameState.status === 'PLAYING' &&
@@ -3798,8 +4186,80 @@ export default function App() {
             />
           )}
 
+        {/* v8.4 0.28s Crisp Radial Manga Speedline Impact Flash! */}
+        {gameState.status === 'PLAYING' &&
+          speedlineFlash &&
+          !softFlashMode &&
+          !isPaused &&
+          !isGameMenuOpen && (
+            <MangaSpeedlineFlash
+              id={speedlineFlash.id}
+              tone={speedlineFlash.tone}
+            />
+          )}
+
+        {/* v8.5 Idea #2: Off-Screen Chaos Live CCTV "Field Wipe" PiP Toast */}
+        {gameState.status === 'PLAYING' &&
+          liveWipe &&
+          !viewfinderActive &&
+          !isPaused &&
+          !isGameMenuOpen && <LiveWipePipToast event={liveWipe} />}
+
+        {/* v8.4 Instant Glossy Polaroid / Cheki Fly-In right after snapping a [P] photo! */}
+        {gameState.status === 'PLAYING' &&
+          polaroidToast &&
+          !viewfinderActive &&
+          !isPaused &&
+          !isGameMenuOpen && (
+            <InstantPolaroidFlyIn photo={polaroidToast} lang={lang} />
+          )}
+
+        {/* v8.0 0.85s Persona/Manga Slanted "KIME-KOMA" Impact Cut-In Slash! */}
+        {gameState.status === 'PLAYING' &&
+          kimeKoma &&
+          !isPaused &&
+          !isGameMenuOpen && <KimeKomaSlashOverlay event={kimeKoma} />}
+
+        {/* Steam Polish: Full-Width Dramatic Boss Appearance Alert Animation! */}
+        {gameState.status === 'PLAYING' &&
+          bossEntranceAlert &&
+          !isPaused &&
+          !isGameMenuOpen && (
+            <BossAlertOverlay
+              bossName={bossEntranceAlert.name}
+              bossRoleTitle={bossEntranceAlert.roleTitle}
+              variant="approach"
+              lang={lang}
+            />
+          )}
+
+        {/* Commercial Polish #3: Non-Blocking 1.5s Cinematic Night Intro Title Card (Jazz Entry!) */}
+        {gameState.status === 'PLAYING' &&
+          nightIntroCard &&
+          !bossEntranceAlert &&
+          !isPaused &&
+          !isGameMenuOpen && (
+            <div className="absolute top-16 inset-x-4 flex justify-center pointer-events-none z-30 select-none">
+              <div
+                style={{animation: 'prStampPop 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards'}}
+                className="px-5 py-2 rounded-2xl bg-[#0d1021]/90 backdrop-blur-md border-2 border-amber-400/90 shadow-[0_14px_40px_rgba(0,0,0,0.75)] flex flex-col items-center text-center gap-0.5">
+                <div className="flex items-center gap-2 text-[10px] font-mono font-black tracking-[0.18em] text-amber-300">
+                  <span>{nightIntroCard.nightLabel}</span>
+                  <span className="px-1.5 py-0.2 rounded bg-rose-600/90 text-white tracking-normal">
+                    {nightIntroCard.moodLabel}
+                  </span>
+                </div>
+                <div
+                  className="text-base sm:text-lg font-black text-[#f6eedc] tracking-tight"
+                  style={{fontFamily: TABLOID_TOKENS.fonts.headline}}>
+                  {nightIntroCard.title}
+                </div>
+              </div>
+            </div>
+          )}
+
         {/* Launch Beat Ribbon (positioned off-center so player character is never blocked!) */}
-        {gameState.status === 'PLAYING' && launchBeat && !isGameMenuOpen && (
+        {gameState.status === 'PLAYING' && launchBeat && !nightIntroCard && !isGameMenuOpen && (
           <div className="absolute top-16 inset-x-4 flex justify-center pointer-events-none z-20">
             <div className="px-5 py-1.5 rounded-full bg-slate-950/90 border-2 border-amber-400 text-amber-300 text-lg sm:text-xl font-black tracking-wider shadow-2xl">
               {launchBeat}
@@ -3816,172 +4276,22 @@ export default function App() {
           />
         )}
 
-        {/* Alert / Blackout / Rose Smoke / Viral 2.0x Golden Speedlines Vignette */}
-        {(damageFlash ||
-          stats.alertCount > 0 ||
-          stats.blackoutTimer > 0 ||
-          stats.inSmokeCloud ||
-          stats.comboMult >= 2.0) &&
-          gameState.status === 'PLAYING' && (
-            <div
-              className={`absolute inset-0 pointer-events-none z-10 transition-opacity duration-200 ${
-                damageFlash
-                  ? 'border-8 border-red-500/80 bg-red-600/25'
-                  : stats.alertCount > 0
-                    ? 'border-4 border-red-500/45'
-                    : stats.inSmokeCloud
-                      ? 'border-4 border-pink-400/60 bg-pink-500/15'
-                      : stats.comboMult >= 2.0
-                        ? 'border-4 border-amber-300/75 shadow-[inset_0_0_48px_rgba(250,204,21,0.35)]'
-                        : 'border-4 border-fuchsia-400/40'
-              }`}
-            />
-          )}
-
-        {/* Two-Thumb Mobile Touch Controls + Safe Top-Edge Quick Utility Bar (ZERO stick collision in portrait & landscape!) */}
-        {showTouchControls &&
-          !viewfinderActive &&
-          gameState.status === 'PLAYING' &&
-          !isGameMenuOpen &&
-          !isHowToPlayOpen &&
-          !isAlbumOpen && (
-            <>
-              {/* Minimalist 4-Pill Mobile Top Quick Utility Strip (down from 9 buttons -> crystal clear SP view!) */}
-              {!hideHud && (
-                <div className="absolute top-1.5 inset-x-2 z-30 flex items-center justify-between gap-1 pointer-events-none">
-                  <div className="flex items-center gap-1 pointer-events-auto">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        gameAudio.playCrispClick();
-                        setIsGadgetPaletteOpen(true);
-                      }}
-                      className="min-h-[32px] px-2.5 py-0.5 rounded-full bg-[#0d1021]/88 border border-amber-400/80 text-amber-200 text-[10px] font-black shadow-md">
-                      {gadgetPillLabel} ▾
-                    </button>
-                    <button
-                      type="button"
-                      onClick={cycleLetter}
-                      className="min-h-[32px] px-2.5 py-0.5 rounded-full bg-[#0d1021]/88 border border-pink-400/80 text-pink-200 text-[10px] font-black shadow-md">
-                      {activeLetter === 'love'
-                        ? t.letterLove
-                        : activeLetter === 'extort'
-                          ? t.letterExtort
-                          : activeLetter === 'bribe_deal'
-                            ? t.letterBribe
-                            : activeLetter === 'gossip'
-                              ? t.letterGossip
-                              : activeLetter === 'fan_mail'
-                                ? t.letterFanMail
-                                : activeLetter === 'breakup'
-                                  ? t.letterBreakup
-                                  : t.letterPromo}
-                    </button>
-                  </div>
-                  <div className="flex items-center gap-1 pointer-events-auto">
-                    {capturedPhotos.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          gameAudio.playCrispClick();
-                          setIsPhotoGalleryOpen(true);
-                        }}
-                        aria-label={lang === 'en' ? 'Captured Photo Gallery' : '撮影アルバム'}
-                        className="min-w-[32px] min-h-[32px] px-2 rounded-full border border-indigo-300 bg-indigo-950/90 text-indigo-100 text-[10px] font-black shadow-md">
-                        🖼️{capturedPhotos.length}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={toggleDungeonMap}
-                      aria-label={lang === 'en' ? 'Dungeon Map' : 'ダンジョン全体図'}
-                      className="min-w-[32px] min-h-[32px] px-2 rounded-full border border-cyan-300 bg-[#0d1021]/88 text-cyan-200 text-[10px] font-black shadow-md">
-                      🗺️
-                    </button>
-                  </div>
-                </div>
-              )}
-              <TouchControlsOverlay
-                touchRef={touchRef}
-                snacks={stats.snacks}
-                roses={stats.roses}
-                bananas={stats.bananas}
-                waxes={stats.waxes}
-                smokes={stats.smokes}
-                firecrackers={stats.firecrackers}
-                paperPlanes={stats.paperPlanes}
-                holos={stats.holos}
-                magnets={stats.magnets}
-                megaphones={stats.megaphones}
-                springBoots={stats.springBoots}
-                cloaks={stats.cloaks}
-                peppers={stats.peppers}
-                rubberChickens={stats.rubberChickens}
-                bubbleMachines={stats.bubbleMachines}
-                whoopees={stats.whoopees}
-                confettis={stats.confettis}
-                discoBalls={stats.discoBalls}
-                grapples={stats.grapples}
-                mirrorShields={stats.mirrorShields}
-                decoys={stats.decoys}
-                activeGadget={activeGadget}
-                nearNpc={stats.nearNpc}
-                nearHideSpot={stats.nearHideSpot}
-                nearBreaker={stats.nearBreaker}
-                nearMic={stats.nearMic}
-                nearSafe={stats.nearSafe}
-                nearDuct={stats.nearDuct}
-                nearCardboardBox={stats.nearCardboardBox}
-                inCardboardBox={stats.inCardboardBox}
-                nearTunnel={stats.nearTunnel}
-                nearEavesdrop={stats.nearEavesdrop}
-                nearPiano={stats.nearPiano}
-                nearGimmick={stats.nearGimmick}
-                nearAnimal={stats.nearAnimal}
-                nearChicken={stats.nearChicken}
-                nearGraffiti={stats.nearGraffiti}
-                liveSnapReady={stats.liveSnapReady}
-                isHiding={stats.isHiding}
-                flashReady={stats.flashReady}
-                flashCooldown={stats.flashCooldown}
-                rollCooldown={stats.rollCooldown}
-                whistleCooldown={stats.whistleCooldown}
-                poseCooldown={stats.poseCooldown}
-                filmRemaining={filmRemaining}
-                filmUnlimited={filmUnlimited}
-                cameraPreset={cameraPreset}
-                shoulderSide={shoulderSide}
-                onOpenCamera={() => {
-                  gameAudio.playCrispClick();
-                  setIsMapOpen(false);
-                  setViewfinderZoom(1.35);
-                  viewfinderZoomRef.current = 1.35;
-                  setViewfinderActive(true);
-                }}
-                onTriggerFlash={() => {
-                  flashRequestRef.current += 1;
-                }}
-                onTriggerRoll={() => {
-                  rollRequestRef.current += 1;
-                }}
-                onTriggerWhistle={() => {
-                  whistleRequestRef.current += 1;
-                }}
-                onTriggerPose={() => {
-                  poseRequestRef.current += 1;
-                }}
-                onCycleCamera={cycleCamera}
-                onSwapShoulder={() => {
-                  gameAudio.playCrispClick();
-                  setShoulderSide((s) => (s === 1 ? -1 : 1));
-                }}
-                buttonSize={touchBtnSize}
-                leftHanded={leftHanded}
-                fixedStick={fixedStickMode}
-                touchOpacity={touchOpacity}
-                lang={lang}
-              />
-            </>
+        {/* v8.6 Idea #10: Stage-Start 0.95s Telephoto Target Intro Pill (auto-dismisses or skips on any move!) */}
+        {gameState.status === 'PLAYING' &&
+          introTargetLabel &&
+          !isPaused &&
+          !viewfinderActive && (
+            <div className="fixed inset-0 z-25 pointer-events-none select-none flex flex-col items-center justify-between py-14 px-4">
+              <div className="px-4 py-1.5 rounded-full bg-slate-950/90 border-2 border-amber-300 text-amber-200 text-xs sm:text-sm font-black shadow-2xl tracking-wide animate-pulse">
+                🎬 {introTargetLabel}
+              </div>
+              <div className="w-28 h-28 rounded-full border-2 border-amber-300/70 flex items-center justify-center">
+                <div className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-black/60 text-slate-200 text-[10px] font-bold">
+                {lang === 'en' ? 'Move to skip intro' : '移動キーで即スキップ'}
+              </span>
+            </div>
           )}
 
         {/* Sprint 1.4 Real 3D Optical Camera Viewfinder Overlay */}
@@ -3999,16 +4309,33 @@ export default function App() {
               filmMax={FILM_MAX_PER_NIGHT}
               filmUnlimited={filmUnlimited}
               latestPhoto={latestCapturedPhoto}
+              burstProgress={burstProgress}
+              bulletTimePct={bulletTimePct}
+              lensFilter={cameraLensFilter}
+              onCycleLensFilter={cycleLensFilter}
+              onSayCheese={triggerSayCheese}
+              selfieMode={selfieMode}
+              onToggleSelfie={toggleSelfieMode}
+              selfiePose={selfiePose}
+              onCycleSelfiePose={cycleSelfiePose}
+              selfTimerSec={selfTimerSec}
+              onStartSelfTimer={startViewfinderSelfTimer}
+              goldenLensSec={goldenLensSec}
+              cornerPeekActive={cornerPeekActive}
+              peepholeActive={peepholeActive}
+              breathSteady={breathSteady}
+              castPhotographedCount={castPhotoProgress.done}
+              castTotalCount={castPhotoProgress.total}
+              bestStagePhotoScore={stagePhotos.reduce((m, p) => Math.max(m, p.score), 0)}
+              isNewBestShot={isNewBestShot}
               usingTouch={showTouchControls}
               touchRef={touchRef}
               leftHanded={leftHanded}
               fixedStick={fixedStickMode}
               touchOpacity={touchOpacity}
-              onChangeZoom={(nextZ) => {
-                setViewfinderZoom(nextZ);
-                viewfinderZoomRef.current = nextZ;
-              }}
+              onChangeZoom={handleViewfinderZoomChange}
               onShutter={triggerViewfinderShutter}
+              onBurstShutter={triggerBurstShutter}
               onOpenGallery={() => {
                 gameAudio.playCrispClick();
                 setIsPhotoGalleryOpen(true);
@@ -4035,16 +4362,24 @@ export default function App() {
           )}
       </div>
 
-      {/* MILESTONE 3 / SPRINT 3.3 — CLEAN "PRISON TABLOID" LIVE-3D TITLE OVERLAY */}
+      {/* v8.0 OPENING SCREEN — AUTHENTIC 4-CHANNEL WALL-CORNER CCTV ZAPPING + LEFT EDITORIAL NOIR MENU! */}
       {gameState.status === 'START' && !autoStartPending && (
-        <div className="fixed inset-0 z-40 bg-gradient-to-b from-[#0d1021]/65 via-[#0d1021]/30 to-[#0d1021]/85 flex items-center justify-center p-3">
+        <>
+          <OpeningCctvHud
+            camIndex={showcaseCamIdx}
+            glitching={showcaseGlitch}
+            stageDisplayName={stageDisplayName}
+            chosenStartStage={chosenStartStage}
+            lang={lang}
+          />
+        <div className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center md:justify-start md:pl-7 lg:pl-12 p-3 bg-gradient-to-r from-[#080a16]/90 via-[#080a16]/45 to-transparent">
           <div
             data-playground-modal="true"
-            className={`w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center ${TABLOID_TOKENS.surfaces.modalCard} p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5`}>
+            className={`pointer-events-auto w-full max-w-md md:max-w-[405px] max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center md:items-stretch bg-[#0d1021]/88 backdrop-blur-md border-2 border-amber-400/75 rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.75)] p-5 [@media(max-height:450px)]:p-3 gap-3 [@media(max-height:450px)]:gap-1.5`}>
             {/* Top Editorial Masthead Strip */}
-            <div className="w-full flex items-center justify-between gap-2 border-b border-amber-400/30 pb-1.5">
-              <span className="px-2 py-0.5 rounded bg-rose-600 text-[#f6eedc] text-[10px] font-black tracking-widest">
-                {lang === 'en' ? 'MORNING EDITION' : '朝刊特報'} • v7.26
+            <div className="w-full flex items-center justify-between gap-2 border-b border-amber-400/35 pb-1.5">
+              <span className="px-2 py-0.5 rounded bg-gradient-to-r from-rose-600 to-amber-500 text-stone-950 text-[10px] font-black tracking-widest shadow">
+                {lang === 'en' ? 'DOPAMINE EDITION' : '令和バズ特報'} • v9.5
               </span>
               <div className="flex items-center gap-1.5 text-[10px] font-black">
                 <span className="text-amber-300">
@@ -4053,21 +4388,27 @@ export default function App() {
                 <span className="text-pink-300">★{pressStars}</span>
                 <button
                   type="button"
+                  onMouseEnter={() => gameAudio.playHoverMicroTone()}
                   onClick={toggleLanguage}
-                  className="px-2 py-0.5 rounded-md bg-slate-800/90 hover:bg-slate-700 border border-amber-400/60 text-[#f6eedc] text-[10px] font-black">
+                  className="px-2 py-0.5 rounded-md bg-slate-800/90 hover:bg-slate-700 border border-amber-400/60 text-[#f6eedc] text-[10px] font-black transition-transform active:scale-95">
                   🌐 {lang === 'ja' ? 'EN' : '日本語'}
                 </button>
               </div>
             </div>
 
             {/* Dramatic Newspaper Masthead Title */}
-            <div className="flex flex-col items-center gap-1 text-center">
+            <div className="flex flex-col items-center md:items-start gap-1 text-center md:text-left">
+              <div className="text-[10px] font-black tracking-[0.2em] text-amber-300/90 uppercase [@media(max-height:450px)]:hidden">
+                {lang === 'en'
+                  ? '★ THE MIDNIGHT STEALTH TABLOID ★'
+                  : '★ 深夜の潜入・恋文・特ダネ劇画アクション ★'}
+              </div>
               <h1
-                className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl font-black text-[#f6eedc] tracking-tight drop-shadow-[0_3px_12px_rgba(245,158,11,0.35)] leading-tight"
+                className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl font-black text-[#f6eedc] tracking-tight drop-shadow-[0_4px_16px_rgba(245,158,11,0.45)] leading-tight"
                 style={{fontFamily: TABLOID_TOKENS.fonts.headline}}>
                 {t.gameTitle}
               </h1>
-              <p className="text-amber-200/90 text-xs font-bold leading-snug line-clamp-1 [@media(max-height:450px)]:hidden">
+              <p className="text-amber-100/85 text-xs font-bold leading-snug line-clamp-2 [@media(max-height:450px)]:hidden">
                 {t.startDesc}
               </p>
               {/* Active Mode / Rule Chips (ONLY rendered when non-default so normal start is ultra-clean!) */}
@@ -4118,20 +4459,44 @@ export default function App() {
                       🏅{challenges.length}
                     </span>
                   )}
+                  {mutatorBadgeText && (
+                    <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-rose-400 text-stone-950">
+                      {mutatorBadgeText}
+                    </span>
+                  )}
                 </div>
               )}
+              {playMode === 'story' &&
+                difficulty === 'normal' &&
+                !mirrorMode &&
+                !nightmareMode &&
+                challenges.length === 0 &&
+                mutatorBadgeText && (
+                  <div className="flex items-center justify-center gap-1 pt-0.5 text-[10px] font-black">
+                    <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-rose-400 text-stone-950">
+                      {mutatorBadgeText}
+                    </span>
+                  </div>
+                )}
             </div>
 
-            {/* 2 Primary Action CTAs: Giant START HEIST + Stages & Modes Drawer */}
+            {/* v8.6 Idea #8: 1-Click Quick Deploy (Auto-Remembers Progress & Shows Latest Unlocked Night!) */}
             <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
               <button
                 type="button"
+                onMouseEnter={() => gameAudio.playHoverMicroTone()}
                 onClick={initGame}
                 autoFocus
                 data-testid="start-button"
-                className={`w-full min-h-[52px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl text-base sm:text-lg [@media(max-height:450px)]:text-sm flex items-center justify-center gap-2 ${TABLOID_TOKENS.buttons.primaryCta}`}>
+                className={`w-full min-h-[54px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-xl text-base sm:text-lg [@media(max-height:450px)]:text-sm flex items-center justify-center gap-2 transition-all hover:scale-[1.02] active:scale-[0.98] ${TABLOID_TOKENS.buttons.primaryCta}`}>
                 <Play size={20} />
-                <span>{t.startBtn}</span>
+                <span>
+                  {playMode === 'story' && chosenStartStage > 1
+                    ? lang === 'en'
+                      ? `CONTINUE NIGHT ${chosenStartStage}`
+                      : `第${chosenStartStage}夜へ即潜入!!`
+                    : t.startBtn}
+                </span>
                 {playMode === 'story' && (
                   <span className="px-1.5 py-0.5 rounded bg-stone-950/20 text-xs font-mono">
                     N{chosenStartStage}
@@ -4140,36 +4505,58 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onMouseEnter={() => gameAudio.playHoverMicroTone()}
                 onClick={() => {
                   gameAudio.playCrispClick();
                   setTitleDrawerOpen((v) => !v);
                 }}
-                className={`w-full min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 ${TABLOID_TOKENS.buttons.secondaryCta}`}>
+                className={`w-full min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 transition-all hover:scale-[1.01] active:scale-[0.98] ${TABLOID_TOKENS.buttons.secondaryCta}`}>
                 <span>🎛️</span>
                 <span>
                   {lang === 'en'
-                    ? `Stages & Modes (N1–20) ${titleDrawerOpen ? '▲' : '▼'}`
-                    : `ステージ・モード選択 (全20夜) ${titleDrawerOpen ? '▲' : '▼'}`}
+                    ? `Stages, Daily & Custom Rules ${titleDrawerOpen ? '▲' : '▼'}`
+                    : `ステージ・デイリー・カスタム夜 ${titleDrawerOpen ? '▲' : '▼'}`}
                 </span>
               </button>
             </div>
 
-            {/* Symmetrical Bottom 3-Hub Bar (Archive / Dress-Up / 3D Studio) */}
-            <div className="w-full grid grid-cols-3 gap-2">
+            {/* Wave 3 #9: Compact 1-Tap Daily Scoop Challenge Strip (Hidden in tiny <=450px landscape!) */}
+            <button
+              type="button"
+              onClick={startDailyChallengeRun}
+              className="w-full px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-950/90 via-rose-950/85 to-amber-950/90 hover:brightness-110 border border-amber-400/75 text-left flex items-center justify-between gap-2 shadow-lg [@media(max-height:450px)]:hidden">
+              <div className="min-w-0">
+                <div className="text-[10px] font-black text-amber-300 truncate">
+                  📅{' '}
+                  {lang === 'en'
+                    ? `DAILY SCOOP (${dailyChallenge.dateKey}) • N${dailyChallenge.level}`
+                    : `本日のデイリー特ダネ (${dailyChallenge.dateKey}) • 第${dailyChallenge.level}夜`}
+                </div>
+                <div className="text-[11px] font-black text-white truncate">
+                  {lang === 'en'
+                    ? dailyChallenge.codeNameEn
+                    : dailyChallenge.codeNameJa}
+                </div>
+              </div>
+              <span className="shrink-0 px-2 py-1 rounded-lg bg-amber-400 text-stone-950 text-[10px] font-black">
+                ×{dailyChallenge.multiplier.toFixed(2)} ▶
+              </span>
+            </button>
+
+            {/* Decluttered Steam-Style 3-Button Hub (Archive & Style / Guide / Collapsible Extras) */}
+            <div className="w-full grid grid-cols-3 gap-1.5">
               <button
                 type="button"
+                onMouseEnter={() => gameAudio.playHoverMicroTone()}
                 onClick={() => {
                   gameAudio.playCrispClick();
                   setArchiveTab('album');
                   setIsAlbumOpen(true);
                 }}
-                className={`relative min-h-[48px] px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 ${TABLOID_TOKENS.buttons.hubCard}`}>
-                <span className="text-base leading-none">📚</span>
-                <span className="text-[10px] sm:text-[11px] truncate">
-                  {lang === 'en' ? 'Archive' : 'アーカイブ'}
-                </span>
-                <span className="text-[9px] text-amber-300/90 font-mono">
-                  {albumCount}/{albumTotal}
+                className={`relative min-h-[44px] px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 ${TABLOID_TOKENS.buttons.hubCard}`}>
+                <span className="text-sm leading-none">📚</span>
+                <span className="text-[10px] truncate">
+                  {lang === 'en' ? 'Archive & Style' : '図鑑・着せ替え'}
                 </span>
                 {hasClaimableSeason && (
                   <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-300 animate-ping" />
@@ -4177,643 +4564,408 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setArchiveTab('style');
-                  setIsAlbumOpen(true);
-                }}
-                className={`min-h-[48px] px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 ${TABLOID_TOKENS.buttons.hubCard}`}>
-                <span className="text-base leading-none">👗</span>
-                <span className="text-[10px] sm:text-[11px] truncate">
-                  {lang === 'en' ? 'Dress-Up' : '着せ替え'}
-                </span>
-                <span className="text-[9px] text-pink-300/90 truncate max-w-full">
-                  {lang === 'en' ? activeOutfitMeta.nameEn : activeOutfitMeta.nameJa}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setIsStudioOpen(true);
-                }}
-                className={`min-h-[48px] px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 ${TABLOID_TOKENS.buttons.hubCard}`}>
-                <span className="text-base leading-none">📷</span>
-                <span className="text-[10px] sm:text-[11px] truncate">
-                  {lang === 'en' ? '3D Studio' : '3Dスタジオ'}
-                </span>
-                <span className="text-[9px] text-sky-300/90">
-                  {lang === 'en' ? '7 Cast' : '最大7体'}
-                </span>
-              </button>
-            </div>
-
-            {/* Compact Single-Row Secondary Utility Bar (Daily / Dojo / Action Gym / Guide) */}
-            <div className="w-full grid grid-cols-4 gap-1.5 [@media(max-height:450px)]:hidden">
-              <button
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setIsDailyOpen(true);
-                }}
-                className={`min-h-[34px] px-1 py-1 rounded-lg border text-[10px] font-black truncate ${
-                  canClaimDaily
-                    ? 'bg-amber-400 text-stone-950 border-white animate-pulse'
-                    : 'bg-slate-900/80 text-amber-200 border-slate-700'
-                }`}>
-                📅 {lang === 'en' ? 'Daily' : 'デイリー'}
-              </button>
-              <button
-                type="button"
-                onClick={startDojo}
-                className="min-h-[34px] px-1 py-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-700 text-emerald-200 text-[10px] font-black truncate">
-                🎓 {lang === 'en' ? 'Dojo' : '15秒道場'}
-              </button>
-              <button
-                type="button"
-                onClick={startActionGym}
-                className="min-h-[34px] px-1 py-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-700 text-teal-200 text-[10px] font-black truncate">
-                🧪 {lang === 'en' ? 'Gym' : '検証ジム'}
-              </button>
-              <button
-                type="button"
+                onMouseEnter={() => gameAudio.playHoverMicroTone()}
                 onClick={() => {
                   gameAudio.playCrispClick();
                   setIsHowToPlayOpen(true);
                 }}
-                className="min-h-[34px] px-1 py-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-700 text-[#f6eedc] text-[10px] font-black truncate">
-                ❓ {lang === 'en' ? 'Guide' : '遊び方'}
+                className={`min-h-[44px] px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 ${TABLOID_TOKENS.buttons.hubCard}`}>
+                <span className="text-sm leading-none">❓</span>
+                <span className="text-[10px] truncate">
+                  {lang === 'en' ? 'How to Play' : '遊び方ガイド'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onMouseEnter={() => gameAudio.playHoverMicroTone()}
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setTitleExtrasOpen((v) => !v);
+                }}
+                className={`relative min-h-[44px] px-2 py-1.5 flex flex-col items-center justify-center gap-0.5 ${TABLOID_TOKENS.buttons.hubCard}`}>
+                <span className="text-sm leading-none">✨</span>
+                <span className="text-[10px] truncate">
+                  {lang === 'en'
+                    ? `Extras ${titleExtrasOpen ? '▲' : '▼'}`
+                    : `おまけ ${titleExtrasOpen ? '▲' : '▼'}`}
+                </span>
+                {canClaimDaily && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-400 animate-ping" />
+                )}
               </button>
             </div>
 
-            {/* Expandable Stages, Modes, Modifiers & Extras Drawer (keeps default Title screen clean!) */}
-            {titleDrawerOpen && (
-              <div className="w-full pt-2 border-t border-amber-400/30 space-y-2">
-                <div className="w-full grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setTitleTab('play');
-                    }}
-                    className={`min-h-[34px] py-1 rounded-lg border text-xs font-black ${
-                      titleTab === 'play'
-                        ? 'bg-amber-400 text-stone-950 border-white'
-                        : 'bg-slate-800 text-slate-300 border-slate-600'
-                    }`}>
-                    {t.titleTabPlay}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setTitleTab('setup');
-                    }}
-                    className={`min-h-[34px] py-1 rounded-lg border text-xs font-black ${
-                      titleTab === 'setup'
-                        ? 'bg-sky-400 text-stone-950 border-white'
-                        : 'bg-slate-800 text-slate-300 border-slate-600'
-                    }`}>
-                    {t.titleTabMode}
-                  </button>
-                </div>
-
-                {titleTab === 'play' ? (
-              <div className="w-full flex flex-col items-center gap-1.5">
-                {playMode === 'puzzle_stealth' ? (
-                  <div className="w-full space-y-1">
-                    <div className="text-[10px] font-black text-emerald-300 text-center">
-                      {t.puzzleSelectLabel} ({clearedPuzzles.length}/{STEALTH_PUZZLES.length})
-                    </div>
-                    <div className="space-y-1">
-                      {STEALTH_PUZZLES.map((pz) => {
-                        const sel = activePuzzleId === pz.id;
-                        const done = clearedPuzzles.includes(pz.id);
-                        return (
-                          <button
-                            key={pz.id}
-                            type="button"
-                            onClick={() => {
-                              gameAudio.playCrispClick();
-                              setActivePuzzleId(pz.id);
-                            }}
-                            className={`w-full p-1.5 rounded-lg border text-left text-[10px] font-black flex items-center justify-between gap-2 ${
-                              sel
-                                ? 'bg-emerald-400 text-stone-950 border-white shadow'
-                                : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
-                            }`}>
-                            <div className="min-w-0">
-                              <div className="truncate">
-                                {pz.icon} {lang === 'en' ? pz.titleEn : pz.titleJa}
-                              </div>
-                              <div className="text-[9px] opacity-85 truncate">
-                                {lang === 'en' ? pz.ruleEn : pz.ruleJa}
-                              </div>
-                            </div>
-                            <span className="shrink-0">
-                              {done ? '✅' : `${pz.timeLimit}s`}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                {/* Paginated 2-Row Stage Grid (N1–N10 / N11–N20) so START button fits SP portrait! */}
-                <div className="w-full flex items-center justify-between gap-1 text-[10px] font-black text-slate-300">
-                  <span className="truncate">
-                    {playMode === 'weekly_seed'
-                      ? `📅 ${weeklySeed.weekLabel} • N${weeklySeed.stageLevel}`
-                      : t.stageSelectLabel}
-                  </span>
-                  <div className="flex gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        gameAudio.playCrispClick();
-                        setStagePage(0);
-                      }}
-                      className={`px-1.5 py-0.5 rounded border text-[9px] font-black ${
-                        stagePage === 0
-                          ? 'bg-amber-400 text-stone-950 border-white'
-                          : 'bg-slate-800 text-slate-300 border-slate-600'
-                      }`}>
-                      N1–10
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        gameAudio.playCrispClick();
-                        setStagePage(1);
-                      }}
-                      className={`px-1.5 py-0.5 rounded border text-[9px] font-black ${
-                        stagePage === 1
-                          ? 'bg-amber-400 text-stone-950 border-white'
-                          : 'bg-slate-800 text-slate-300 border-slate-600'
-                      }`}>
-                      EX11–20
-                    </button>
-                  </div>
-                </div>
-                <div className="w-full grid grid-cols-5 gap-1">
-                  {STAGES.slice(stagePage * 10, stagePage * 10 + 10).map((st) => {
-                    const unlocked =
-                      playMode === 'free_chaos' ||
-                      playMode === 'boss_rush' ||
-                      playMode === 'boss_gauntlet' ||
-                      playMode === 'sprint_60' ||
-                      playMode === 'tag_60' ||
-                      playMode === 'paparazzi_safari' ||
-                      playMode === 'infinite_dungeon' ||
-                      st.level <= maxUnlockedStage;
-                    const active =
-                      playMode === 'weekly_seed'
-                        ? st.level === weeklySeed.stageLevel
-                        : playMode === 'boss_rush' || playMode === 'boss_gauntlet'
-                          ? false
-                          : chosenStartStage === st.level;
-                    const rec = stageRecords[st.level];
-                    return (
-                      <button
-                        key={st.level}
-                        type="button"
-                        disabled={!unlocked || playMode === 'weekly_seed'}
-                        onClick={() => {
-                          gameAudio.playCrispClick();
-                          setChosenStartStage(st.level);
-                          setGameState((prev) =>
-                            prev.status === 'START' ? {...prev, level: st.level} : prev,
-                          );
-                        }}
-                        className={`min-h-[38px] py-1 px-0.5 rounded-lg border text-[10px] font-black transition-all flex flex-col items-center justify-center leading-tight ${
-                          active
-                            ? 'bg-amber-400 text-stone-950 border-white shadow'
-                            : unlocked
-                              ? 'bg-slate-800 hover:bg-slate-700 text-amber-200 border-slate-600'
-                              : 'bg-slate-950/70 text-slate-600 border-slate-800 cursor-not-allowed'
-                        }`}>
-                        <span>
-                          {unlocked ? `N${st.level}` : `🔒${st.level}`}
-                          {rec ? `[${rec.rank}]` : ''}
-                        </span>
-                        {rec && (
-                          <span className="text-[9px] opacity-85">
-                            {rec.bestTimeSec}s
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-                  </>
-                )}
-              </div>
-            ) : (
-              <div className="w-full space-y-1.5">
-                {/* 4 Play Modes: Story / Free Chaos / Weekly Seed / Endless Boss Rush */}
-                <div className="w-full grid grid-cols-2 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setPlayMode('story');
-                    }}
-                    className={`py-1 px-1 rounded-lg border text-[10px] font-black ${
-                      playMode === 'story'
-                        ? 'bg-pink-500 text-slate-950 border-pink-200'
-                        : 'bg-slate-800 text-slate-300 border-slate-600'
-                    }`}>
-                    {t.modeStory}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setPlayMode('free_chaos');
-                    }}
-                    className={`py-1 px-1 rounded-lg border text-[10px] font-black ${
-                      playMode === 'free_chaos'
-                        ? 'bg-cyan-400 text-slate-950 border-white'
-                        : 'bg-slate-800 text-slate-300 border-slate-600'
-                    }`}>
-                    {t.modeFree}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setPlayMode('weekly_seed');
-                    }}
-                    className={`py-1 px-1 rounded-lg border text-[10px] font-black ${
-                      playMode === 'weekly_seed'
-                        ? 'bg-amber-400 text-stone-950 border-white'
-                        : 'bg-slate-800 text-slate-300 border-slate-600'
-                    }`}>
-                    {t.modeWeekly}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setPlayMode('boss_rush');
-                    }}
-                    className={`py-1 px-1 rounded-lg border text-[10px] font-black ${
-                      playMode === 'boss_rush'
-                        ? 'bg-gradient-to-r from-rose-500 to-orange-400 text-stone-950 border-white'
-                        : 'bg-slate-800 text-rose-200 border-rose-500/60'
-                    }`}>
-                    {t.modeBossRush}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setPlayMode('sprint_60');
-                    }}
-                    className={`py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                      playMode === 'sprint_60'
-                        ? 'bg-gradient-to-r from-sky-400 to-emerald-400 text-stone-950 border-white'
-                        : 'bg-slate-800 text-sky-200 border-sky-500/60'
-                    }`}>
-                    {t.modeSprint60}
-                    {sprintBest > 0 ? ` (${sprintBest})` : ''}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setPlayMode('tag_60');
-                    }}
-                    className={`py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                      playMode === 'tag_60'
-                        ? 'bg-gradient-to-r from-red-500 to-amber-400 text-stone-950 border-white'
-                        : 'bg-slate-800 text-rose-200 border-rose-500/60'
-                    }`}>
-                    {t.modeTag60}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setPlayMode('infinite_dungeon');
-                    }}
-                    className={`py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                      playMode === 'infinite_dungeon'
-                        ? 'bg-gradient-to-r from-fuchsia-500 via-purple-400 to-cyan-400 text-stone-950 border-white'
-                        : 'bg-slate-800 text-fuchsia-200 border-fuchsia-500/70'
-                    }`}>
-                    {t.modeInfinite}
-                    {infiniteBestFloor > 0 ? ` B${infiniteBestFloor}F` : ''}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setPlayMode('puzzle_stealth');
-                      setTitleTab('play');
-                    }}
-                    className={`py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                      playMode === 'puzzle_stealth'
-                        ? 'bg-emerald-400 text-stone-950 border-white'
-                        : 'bg-slate-800 text-emerald-200 border-emerald-500/70'
-                    }`}>
-                    {t.modePuzzle} ({clearedPuzzles.length}/5)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setPlayMode('paparazzi_safari');
-                    }}
-                    className={`py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                      playMode === 'paparazzi_safari'
-                        ? 'bg-teal-300 text-stone-950 border-white'
-                        : 'bg-slate-800 text-teal-200 border-teal-500/70'
-                    }`}>
-                    {t.modeSafari}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setPlayMode('boss_gauntlet');
-                    }}
-                    className={`py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                      playMode === 'boss_gauntlet'
-                        ? 'bg-gradient-to-r from-amber-400 to-rose-500 text-stone-950 border-white'
-                        : 'bg-slate-800 text-amber-200 border-amber-500/70'
-                    }`}>
-                    {t.modeBossGauntlet}
-                  </button>
-                </div>
-                {/* Difficulty Selector */}
-                <div className="w-full grid grid-cols-3 gap-1">
-                  {(
-                    [
-                      ['casual', t.diffCasual, 'bg-emerald-500 text-slate-950 border-emerald-200'],
-                      ['normal', t.diffNormal, 'bg-amber-400 text-slate-950 border-yellow-100'],
-                      ['hell', t.diffHell, 'bg-rose-600 text-white border-amber-300'],
-                    ] as const
-                  ).map(([dId, dLbl, activeCls]) => (
-                    <button
-                      key={dId}
-                      type="button"
-                      onClick={() => {
-                        gameAudio.playCrispClick();
-                        setDifficulty(dId);
-                      }}
-                      className={`py-1 px-1 rounded-lg border text-[10px] font-black ${
-                        difficulty === dId
-                          ? activeCls
-                          : 'bg-slate-800 text-slate-300 border-slate-600'
-                      }`}>
-                      {dLbl}
-                    </button>
-                  ))}
-                </div>
-                {/* Optional Challenge Modifiers (+Press Stars & Gold Stamp!) */}
-                <div className="space-y-0.5">
-                  <div className="text-[9px] font-black text-amber-200/90">
-                    {t.challengeTitle}
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
-                    {CHALLENGE_MODIFIERS.map((cm) => {
-                      const on = challenges.includes(cm.id);
-                      return (
-                        <button
-                          key={cm.id}
-                          type="button"
-                          onClick={() => {
-                            gameAudio.playCrispClick();
-                            setChallenges((prev) =>
-                              prev.includes(cm.id)
-                                ? prev.filter((x) => x !== cm.id)
-                                : [...prev, cm.id],
-                            );
-                          }}
-                          className={`py-1 px-1 rounded-lg border text-[9px] font-black truncate ${
-                            on
-                              ? 'bg-amber-400 text-stone-950 border-white shadow'
-                              : 'bg-slate-800 text-slate-300 border-slate-600'
-                          }`}>
-                          {cm.icon} {lang === 'en' ? cm.nameEn : cm.nameJa}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                {/* Full 10-Night RTA Speedrun Stopwatch Toggle */}
+            {/* Expandable Extras Bar — v8.8 Unified 3-Button Row (Dojo + Gym Consolidated!) */}
+            {titleExtrasOpen && (
+              <div className="w-full grid grid-cols-3 gap-1.5 pt-0.5">
                 <button
                   type="button"
                   onClick={() => {
                     gameAudio.playCrispClick();
-                    setRtaMode((v) => !v);
+                    setIsStudioOpen(true);
                   }}
-                  className={`w-full py-1 px-2 rounded-lg border text-[10px] font-black flex items-center justify-between ${
-                    rtaMode
-                      ? 'bg-emerald-400 text-stone-950 border-white shadow'
-                      : 'bg-slate-800 text-emerald-200 border-emerald-500/60'
-                  }`}>
-                  <span>{t.rtaToggle}</span>
-                  <span>
-                    {rtaMode ? 'ON' : 'OFF'}
-                    {rtaBestSec > 0 ? ` • BEST ${formatTime(rtaBestSec)}` : ''}
-                  </span>
+                  className="min-h-[36px] px-1.5 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-sky-500/60 text-sky-200 text-[10px] font-black truncate">
+                  📷 {lang === 'en' ? '3D Studio' : '3Dスタジオ'}
                 </button>
-                {/* Seasonal Festival Theme Switcher (Sakura / Halloween / Xmas / Summer Fireworks) */}
-                <div className="space-y-0.5">
-                  <div className="text-[9px] font-black text-pink-200/90">
-                    🎉 {t.seasonLabel}
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsDailyOpen(true);
+                  }}
+                  className={`min-h-[36px] px-1.5 py-1 rounded-lg border text-[10px] font-black truncate ${
+                    canClaimDaily
+                      ? 'bg-amber-400 text-stone-950 border-white animate-pulse'
+                      : 'bg-slate-900/90 text-amber-200 border-slate-700'
+                  }`}>
+                  📅 {lang === 'en' ? 'Stamps' : 'スタンプ'}
+                </button>
+                <button
+                  type="button"
+                  onClick={startDojo}
+                  className="min-h-[36px] px-1.5 py-1 rounded-lg bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-400/70 text-emerald-200 text-[10px] font-black truncate">
+                  🎓 {lang === 'en' ? 'Tutorial Lab' : '道場＆検証'}
+                </button>
+              </div>
+            )}
+
+            {/* v9.3 Idea #9: Pinned Best Scoop Polaroid Showcase Frame on Title Sidebar! */}
+            {(() => {
+              const pinned =
+                capturedPhotos.find((p) => p.pinnedTitle) ??
+                capturedPhotos.find((p) => p.favorite) ??
+                null;
+              if (!pinned) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsPhotoGalleryOpen(true);
+                  }}
+                  className="w-full p-1.5 rounded-xl bg-[#fdfaf3] text-stone-950 border-2 border-amber-400/90 shadow-lg flex items-center gap-2.5 text-left hover:scale-[1.01] transition-transform [@media(max-height:520px)]:hidden">
+                  <img
+                    src={pinned.dataUrl}
+                    alt={pinned.headline}
+                    className="w-16 h-12 rounded object-cover border border-stone-800 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[9px] font-black text-rose-700 flex items-center justify-between gap-1">
+                      <span>
+                        📌 {lang === 'en' ? 'EDITOR’S PICK' : '編集部イチオシ額縁'}
+                      </span>
+                      <span className="px-1 rounded bg-stone-900 text-amber-300 font-mono">
+                        {pinned.rank} +{pinned.score}pt
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-extrabold text-stone-800 truncate">
+                      {pinned.headline}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-5 gap-1">
-                    {(
-                      [
-                        ['none', t.seasonNone],
-                        ['sakura', t.seasonSakura],
-                        ['halloween', t.seasonHalloween],
-                        ['christmas', t.seasonChristmas],
-                        ['summer', t.seasonSummer],
-                      ] as const
-                    ).map(([sId, sLbl]) => (
+                </button>
+              );
+            })()}
+
+          </div>
+        </div>
+
+        {/* v8.1 Zero-Scroll Wide 2-Column Stage & Custom Rules Modal (replaces tall narrow web-form drawer!) */}
+        {titleDrawerOpen && (
+          <MenuOverlay
+            tone="neutral"
+            zIndex={45}
+            maxWidthClass="max-w-4xl"
+            onBackdropClick={() => setTitleDrawerOpen(false)}>
+            <div className="w-full max-h-[calc(100dvh-16px)] overflow-y-auto bg-[#0f1326] border-2 border-amber-400/90 rounded-2xl p-4 gap-3 flex flex-col shadow-2xl">
+              <div className="flex items-center justify-between gap-2 border-b border-amber-400/30 pb-1.5">
+                <h2 className="text-sm sm:text-base font-black text-amber-300">
+                  🎛️{' '}
+                  {lang === 'en'
+                    ? 'Stage, Mode & Custom Night Setup'
+                    : 'ステージ・モード・カスタム夜設定'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setTitleDrawerOpen(false);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-black text-slate-200">
+                  ✕
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* LEFT COLUMN: 20-Night Stage Grid + Game Modes */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[10px] font-black text-amber-200">
+                    <span>{t.stageSelectLabel}</span>
+                    <div className="flex gap-1">
                       <button
-                        key={sId}
                         type="button"
                         onClick={() => {
                           gameAudio.playCrispClick();
-                          setSeasonTheme(sId);
-                          saveSeasonTheme(sId);
+                          setStagePage(0);
                         }}
-                        className={`py-1 px-0.5 rounded-lg border text-[9px] font-black truncate ${
-                          seasonTheme === sId
-                            ? 'bg-pink-400 text-stone-950 border-white shadow'
+                        className={`px-2 py-0.5 rounded border text-[9px] font-black ${
+                          stagePage === 0
+                            ? 'bg-amber-400 text-stone-950 border-white'
                             : 'bg-slate-800 text-slate-300 border-slate-600'
                         }`}>
-                        {sLbl}
+                        N1–10
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playCrispClick();
+                          setStagePage(1);
+                        }}
+                        className={`px-2 py-0.5 rounded border text-[9px] font-black ${
+                          stagePage === 1
+                            ? 'bg-amber-400 text-stone-950 border-white'
+                            : 'bg-slate-800 text-slate-300 border-slate-600'
+                        }`}>
+                        EX11–20
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {STAGES.slice(stagePage * 10, stagePage * 10 + 10).map((st) => {
+                      const unlocked =
+                        playMode !== 'story' || st.level <= maxUnlockedStage;
+                      const active = chosenStartStage === st.level;
+                      const rec = stageRecords[st.level];
+                      return (
+                        <button
+                          key={st.level}
+                          type="button"
+                          disabled={!unlocked}
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setChosenStartStage(st.level);
+                            setGameState((prev) =>
+                              prev.status === 'START' ? {...prev, level: st.level} : prev,
+                            );
+                          }}
+                          className={`min-h-[38px] py-1 px-0.5 rounded-lg border text-[10px] font-black flex flex-col items-center justify-center leading-tight ${
+                            active
+                              ? 'bg-amber-400 text-stone-950 border-white shadow'
+                              : unlocked
+                                ? 'bg-slate-800 hover:bg-slate-700 text-amber-200 border-slate-600'
+                                : 'bg-slate-950/70 text-slate-600 border-slate-800 cursor-not-allowed'
+                          }`}>
+                          <span>
+                            {unlocked ? `N${st.level}` : `🔒${st.level}`}
+                            {rec ? `[${rec.rank}]` : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Clean 2x4 Mode Selector Grid */}
+                  <div className="text-[10px] font-black text-sky-300 pt-1">
+                    {lang === 'en' ? '🎮 Play Mode' : '🎮 プレイモード'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        ['story', t.modeStory, 'bg-pink-500 text-slate-950 border-pink-200'],
+                        ['free_chaos', t.modeFree, 'bg-cyan-400 text-slate-950 border-white'],
+                        ['boss_rush', t.modeBossRush, 'bg-gradient-to-r from-rose-500 to-orange-400 text-stone-950 border-white'],
+                        ['infinite_dungeon', t.modeInfinite, 'bg-gradient-to-r from-fuchsia-500 to-cyan-400 text-stone-950 border-white'],
+                        ['sprint_60', t.modeSprint60, 'bg-sky-400 text-stone-950 border-white'],
+                        ['tag_60', t.modeTag60, 'bg-red-500 text-white border-amber-300'],
+                        ['paparazzi_safari', t.modeSafari, 'bg-teal-300 text-stone-950 border-white'],
+                        ['puzzle_stealth', `${t.modePuzzle} (${clearedPuzzles.length}/5)`, 'bg-emerald-400 text-stone-950 border-white'],
+                      ] as const
+                    ).map(([mId, mLbl, actCls]) => (
+                      <button
+                        key={mId}
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playCrispClick();
+                          setPlayMode(mId);
+                        }}
+                        className={`min-h-[32px] py-1 px-1.5 rounded-lg border text-[10px] font-black truncate ${
+                          playMode === mId
+                            ? actCls
+                            : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-600'
+                        }`}>
+                        {mLbl}
                       </button>
                     ))}
                   </div>
                 </div>
-                {/* Mirror-Flip, Pitch-Dark Nightmare, Loadout Mode & Daily Fortune Omikuji */}
-                <div className="space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setBalancedLoadout((v) => !v);
-                    }}
-                    className={`w-full min-h-[36px] py-1 px-2 rounded-lg border text-[10px] font-black flex items-center justify-between ${
-                      balancedLoadout
-                        ? 'bg-emerald-400 text-stone-950 border-white shadow'
-                        : 'bg-slate-800 text-emerald-200 border-emerald-500/60'
-                    }`}>
-                    <span className="truncate">
-                      {lang === 'en'
-                        ? '🎒 Starter Kit: Core Stealth (Unlock via Shop)'
-                        : '🎒 道具モード：シンプル開始（裏店で段階解放）'}
+
+                {/* RIGHT COLUMN: Difficulty + 4 Custom Night Mutators + Compact Extras */}
+                <div className="space-y-2">
+                  <div className="text-[10px] font-black text-amber-200">
+                    {lang === 'en' ? '🔥 Difficulty' : '🔥 難易度'}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        ['casual', t.diffCasual, 'bg-emerald-500 text-slate-950 border-emerald-200'],
+                        ['normal', t.diffNormal, 'bg-amber-400 text-slate-950 border-yellow-100'],
+                        ['hell', t.diffHell, 'bg-rose-600 text-white border-amber-300'],
+                      ] as const
+                    ).map(([dId, dLbl, activeCls]) => (
+                      <button
+                        key={dId}
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playCrispClick();
+                          setDifficulty(dId);
+                        }}
+                        className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black ${
+                          difficulty === dId
+                            ? activeCls
+                            : 'bg-slate-800 text-slate-300 border-slate-600'
+                        }`}>
+                        {dLbl}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Custom Night Mutators (Live Multiplier!) */}
+                  <div className="flex items-center justify-between text-[10px] font-black text-rose-200 pt-0.5">
+                    <span>
+                      🎛️ {lang === 'en' ? 'Custom Night Rules' : 'カスタム夜ルール'}
                     </span>
-                    <span className="shrink-0">
-                      {balancedLoadout
-                        ? lang === 'en'
-                          ? 'CORE'
-                          : 'シンプル'
-                        : lang === 'en'
-                          ? 'FULL 21'
-                          : '全21種'}
+                    <span className="px-1.5 py-0.5 rounded bg-amber-400 text-stone-950 font-mono text-[9px]">
+                      ×{mutatorMult.toFixed(2)}
                     </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setMirrorMode((v) => !v);
-                    }}
-                    className={`w-full min-h-[36px] py-1 px-2 rounded-lg border text-[10px] font-black flex items-center justify-between ${
-                      mirrorMode
-                        ? 'bg-fuchsia-400 text-stone-950 border-white shadow'
-                        : 'bg-slate-800 text-fuchsia-200 border-fuchsia-500/60'
-                    }`}>
-                    <span className="truncate">{t.mirrorToggle}</span>
-                    <span className="shrink-0">{mirrorMode ? 'ON' : 'OFF'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setNightmareMode((v) => !v);
-                    }}
-                    className={`w-full py-1 px-2 rounded-lg border text-[10px] font-black flex items-center justify-between ${
-                      nightmareMode
-                        ? 'bg-amber-400 text-stone-950 border-white shadow'
-                        : 'bg-slate-800 text-amber-200 border-amber-500/60'
-                    }`}>
-                    <span className="truncate">{t.nightmareToggle}</span>
-                    <span className="shrink-0">{nightmareMode ? 'ON' : 'OFF'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (omikuji) return;
-                      const drawn = drawDailyOmikuji();
-                      setOmikuji(drawn);
-                      gameAudio.playLevelUpStinger();
-                      if (drawn.luck === 'shokichi') {
-                        setPressStars((p) => {
-                          const ns = p + 15;
-                          savePressStars(ns);
-                          return ns;
-                        });
-                      }
-                    }}
-                    className={`w-full py-1 px-2 rounded-lg border text-[10px] font-black truncate ${
-                      omikuji
-                        ? 'bg-emerald-950/90 border-emerald-400 text-emerald-200'
-                        : 'bg-gradient-to-r from-rose-500 to-amber-400 text-stone-950 border-white shadow'
-                    }`}>
-                    {omikuji
-                      ? omikuji.luck === 'daikichi'
-                        ? t.omikujiDaikichi
-                        : omikuji.luck === 'chukichi'
-                          ? t.omikujiChukichi
-                          : t.omikujiShokichi
-                      : t.omikujiBtn}
-                  </button>
-                </div>
-                {/* Custom Reporter Pen Name & Newspaper Title Inputs */}
-                <div className="grid grid-cols-2 gap-1">
-                  <input
-                    type="text"
-                    value={penName}
-                    maxLength={18}
-                    onChange={(e) => {
-                      setPenName(e.target.value);
-                      savePenName(e.target.value);
-                    }}
-                    placeholder={t.penNamePlaceholder}
-                    className="min-w-0 px-2 py-1 rounded-lg bg-slate-950 border border-slate-600 text-white text-[10px] font-bold select-text"
-                  />
-                  <input
-                    type="text"
-                    value={paperName}
-                    maxLength={20}
-                    onChange={(e) => {
-                      setPaperName(e.target.value);
-                      savePaperName(e.target.value);
-                    }}
-                    placeholder={t.paperNamePlaceholder}
-                    className="min-w-0 px-2 py-1 rounded-lg bg-slate-950 border border-amber-500/60 text-amber-100 text-[10px] font-bold select-text"
-                  />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {CUSTOM_MUTATORS.map((mut) => {
+                      const on = activeMutators.includes(mut.id);
+                      return (
+                        <button
+                          key={mut.id}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setActiveMutators((prev) =>
+                              prev.includes(mut.id)
+                                ? prev.filter((x) => x !== mut.id)
+                                : [...prev, mut.id],
+                            );
+                          }}
+                          className={`p-1.5 rounded-lg border text-left transition-all ${
+                            on
+                              ? 'bg-gradient-to-r from-amber-400 to-rose-400 text-stone-950 border-white shadow'
+                              : 'bg-slate-800/90 text-slate-200 border-slate-600 hover:bg-slate-700'
+                          }`}>
+                          <div className="text-[10px] font-black truncate">
+                            {mut.icon} {lang === 'en' ? mut.labelEn : mut.labelJa}
+                          </div>
+                          <div className="text-[9px] opacity-85 truncate">
+                            {lang === 'en' ? mut.descEn : mut.descJa}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Compact Utility Row: Mirror / Dark / Fortune + Sound & Passport */}
+                  <div className="grid grid-cols-3 gap-1 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setMirrorMode((v) => !v);
+                      }}
+                      className={`min-h-[32px] px-1.5 rounded-lg border text-[10px] font-black truncate ${
+                        mirrorMode
+                          ? 'bg-fuchsia-400 text-stone-950 border-white'
+                          : 'bg-slate-800 text-fuchsia-200 border-slate-600'
+                      }`}>
+                      🪞 {lang === 'en' ? 'Mirror' : 'ミラー'} {mirrorMode ? 'ON' : ''}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setNightmareMode((v) => !v);
+                      }}
+                      className={`min-h-[32px] px-1.5 rounded-lg border text-[10px] font-black truncate ${
+                        nightmareMode
+                          ? 'bg-amber-400 text-stone-950 border-white'
+                          : 'bg-slate-800 text-amber-200 border-slate-600'
+                      }`}>
+                      🔦 {lang === 'en' ? 'Dark' : '超暗闇'} {nightmareMode ? 'ON' : ''}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setIsSoundTestOpen(true);
+                      }}
+                      className="min-h-[32px] px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-500/60 text-cyan-200 text-[10px] font-black truncate">
+                      🎵 {lang === 'en' ? 'Sound' : '音箱SE'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1">
+                    <input
+                      id="reporter-pen-name"
+                      name="penName"
+                      type="text"
+                      value={penName}
+                      maxLength={18}
+                      onChange={(e) => {
+                        setPenName(e.target.value);
+                        savePenName(e.target.value);
+                      }}
+                      placeholder={t.penNamePlaceholder}
+                      className="min-w-0 px-2 py-1 rounded-lg bg-slate-950 border border-slate-600 text-white text-[10px] font-bold select-text"
+                    />
+                    <input
+                      id="newspaper-title"
+                      name="paperName"
+                      type="text"
+                      value={paperName}
+                      maxLength={20}
+                      onChange={(e) => {
+                        setPaperName(e.target.value);
+                        savePaperName(e.target.value);
+                      }}
+                      placeholder={t.paperNamePlaceholder}
+                      className="min-w-0 px-2 py-1 rounded-lg bg-slate-950 border border-amber-500/60 text-amber-100 text-[10px] font-bold select-text"
+                    />
+                  </div>
                 </div>
               </div>
-            )}
-                {/* Weather, Sound Box, Passport, Roadmap & Daily Sponsor tucked cleanly inside drawer */}
-                <div className="w-full grid grid-cols-3 gap-1">
-                  <button
-                    type="button"
-                    onClick={cycleWeather}
-                    className="min-h-[34px] px-1.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-200 text-[10px] font-black truncate">
-                    {weatherBadgeLabel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setIsSoundTestOpen(true);
-                    }}
-                    className="min-h-[34px] px-1.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-500/60 text-cyan-200 text-[10px] font-black truncate">
-                    🎵 {lang === 'en' ? 'Sound' : '音箱SE'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setIsPassportOpen(true);
-                    }}
-                    className="min-h-[34px] px-1.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-sky-500/60 text-sky-200 text-[10px] font-black truncate">
-                    🌍 {nightsClearedCount}/20
-                  </button>
-                </div>
-                <div className="w-full flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={openSponsorBreak}
-                    className="flex-1 min-h-[34px] px-2 py-1 rounded-lg bg-amber-950/70 hover:bg-amber-900/70 border border-amber-400/60 text-amber-200 text-[10px] font-black truncate">
-                    {t.sponsorRewardBtn} ({sponsorClaimsToday}/{MAX_SPONSOR_CLAIMS_PER_DAY})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setIsRoadmapOpen(true);
-                    }}
-                    className="shrink-0 min-h-[34px] px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-400 to-rose-400 text-stone-950 text-[10px] font-black">
-                    🏆 {completionPct}%
-                  </button>
-                </div>
+
+              {/* Pinned Bottom Action Row */}
+              <div className="flex items-center gap-2 pt-1 border-t border-amber-400/25">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTitleDrawerOpen(false);
+                    initGame();
+                  }}
+                  className={`flex-1 min-h-[44px] rounded-xl font-black text-sm flex items-center justify-center gap-2 ${TABLOID_TOKENS.buttons.primaryCta}`}>
+                  <Play size={16} />
+                  <span>
+                    {t.startBtn} {playMode === 'story' ? `(N${chosenStartStage})` : ''}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsPassportOpen(true);
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-sky-500/60 text-sky-200 text-xs font-black">
+                  🌍 {nightsClearedCount}/20
+                </button>
               </div>
-            )}
-          </div>
-        </div>
+            </div>
+          </MenuOverlay>
+        )}
+        </>
       )}
 
       {/* CLEAN 3-TAB GAME MENU / PAUSE OVERLAY (Resume always on top, full settings accessible in SP Landscape!) */}
@@ -4821,8 +4973,10 @@ export default function App() {
         <MenuOverlay
           tone="neutral"
           zIndex={40}
+          maxWidthClass={pauseTab === 'settings' ? 'max-w-3xl' : 'max-w-md'}
           onBackdropClick={() => setIsGameMenuOpen(false)}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#181a2f] border-2 border-amber-400/80 rounded-2xl p-4 [@media(max-height:450px)]:p-2.5 gap-2 shadow-2xl">
+          <div
+            className="w-full max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#181a2f] border-2 border-amber-400/80 rounded-2xl p-4 [@media(max-height:450px)]:p-2.5 gap-2 shadow-2xl">
             <div className="w-full flex items-center justify-between gap-2">
               <h2 className="text-base sm:text-xl font-black text-amber-300 leading-tight truncate">
                 {t.menuTitle}
@@ -4965,685 +5119,326 @@ export default function App() {
                     {t.toTitleBtn}
                   </button>
                 </div>
-                <div className="grid grid-cols-3 gap-1">
-                  <button
-                    type="button"
-                    onClick={cycleWeather}
-                    className="py-1.5 px-1.5 rounded-lg bg-slate-800 border border-purple-400/60 text-purple-200 text-[10px] font-black truncate">
-                    {weatherBadgeLabel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={cycleCamera}
-                    className="py-1.5 px-1.5 rounded-lg bg-slate-800 border border-sky-400/60 text-sky-200 text-[10px] font-black truncate">
-                    📷
-                    {cameraPreset === 'wide'
-                      ? t.camWide
-                      : cameraPreset === 'close'
-                        ? t.camClose
-                        : cameraPreset === 'shoulder'
-                          ? t.camShoulder
-                          : cameraPreset === 'first_person'
-                            ? t.camFps
-                            : cameraPreset === 'inspect'
-                              ? t.camInspect
-                              : t.camNormal}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setSimpleHud((v) => !v);
-                    }}
-                    className={`py-1.5 px-1.5 rounded-lg border text-[10px] font-black truncate ${
-                      simpleHud
-                        ? 'bg-emerald-900 border-emerald-400 text-emerald-100'
-                        : 'bg-slate-800 border-slate-500 text-slate-200'
-                    }`}>
-                    {t.simpleHudLabel}{simpleHud ? t.simpleHudOn : t.simpleHudOff}
-                  </button>
-                </div>
               </div>
             )}
 
-            {/* TAB 2: Categorized Controls, Audio & Comfort Settings (works in BOTH portrait & mobile landscape!) */}
+            {/* v8.1 Zero-Scroll 2-Column Clean Settings Tab (Audio + Display | Touch + Gamepad + Tools) */}
             {pauseTab === 'settings' && (
-            <div className="w-full bg-slate-900/85 border border-slate-700 rounded-xl p-2.5 space-y-2">
-              <div className="text-[10px] font-black text-amber-300 border-b border-slate-700 pb-0.5">
-                {lang === 'en' ? '🔊 AUDIO MIXER' : '🔊 音響・ボリューム'}
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-[10px] font-bold text-slate-200">
-                <label className="flex flex-col gap-0.5">
-                  <span className="truncate">
-                    🎵 {t.volBgm}: {bgmVolume}%
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={bgmVolume}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setBgmVolume(v);
-                      if (v > 0 && musicMuted) setMusicMuted(false);
-                    }}
-                    className="w-full accent-amber-400 h-2"
-                  />
-                </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="truncate">
-                    🔊 {t.volSfx}: {sfxVolume}%
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={sfxVolume}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setSfxVolume(v);
-                      if (v > 0 && sfxMuted) {
-                        gameAudio.setMuted(false);
-                        setSfxMuted(false);
-                      }
-                    }}
-                    className="w-full accent-pink-400 h-2"
-                  />
-                </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="truncate">
-                    🌧️ {t.volAmbient}: {ambientVolume}%
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={ambientVolume}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setAmbientVolume(v);
-                      if (v > 0 && sfxMuted) {
-                        gameAudio.setMuted(false);
-                        setSfxMuted(false);
-                      }
-                    }}
-                    className="w-full accent-cyan-400 h-2"
-                  />
-                </label>
-              </div>
-              <div className="text-[10px] font-black text-sky-300 border-b border-slate-700 pb-0.5 pt-1">
-                {lang === 'en' ? '👁️ DISPLAY & ACCESSIBILITY' : '👁️ 表示・見やすさ'}
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setShowRadar((v) => !v);
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black ${
-                    showRadar
-                      ? 'bg-emerald-900/80 border-emerald-400 text-emerald-100'
-                      : 'bg-slate-800 border-slate-600 text-slate-400'
-                  }`}>
-                  {t.optRadar} {showRadar ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setLargeHudText((v) => !v);
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black ${
-                    largeHudText
-                      ? 'bg-sky-900/80 border-sky-400 text-sky-100'
-                      : 'bg-slate-800 border-slate-600 text-slate-400'
-                  }`}>
-                  {t.optLargeText} {largeHudText ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setBalancedLoadout((v) => !v);
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    balancedLoadout
-                      ? 'bg-emerald-400 text-stone-950 border-white'
-                      : 'bg-slate-800 border-slate-600 text-amber-200'
-                  }`}>
-                  🎒{' '}
-                  {balancedLoadout
-                    ? lang === 'en'
-                      ? 'Core Kit'
-                      : 'シンプル道具'
-                    : lang === 'en'
-                      ? 'Full 21'
-                      : '全21種道具'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setLowGraphicsMode((v) => {
-                      const next = !v;
-                      saveLowGraphicsMode(next);
-                      return next;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black ${
-                    lowGraphicsMode
-                      ? 'bg-cyan-500 text-stone-950 border-white'
-                      : 'bg-slate-800 border-slate-600 text-slate-300'
-                  }`}>
-                  ⚡{t.optLowGfx} {lowGraphicsMode ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setColorblindMode((v) => {
-                      const next = !v;
-                      saveColorblindMode(next);
-                      return next;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    colorblindMode
-                      ? 'bg-sky-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  👁️ {t.optColorblind} {colorblindMode ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setTargetGuideEnabled((v) => {
-                      const next = !v;
-                      saveTargetGuideMode(next);
-                      return next;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    targetGuideEnabled
-                      ? 'bg-pink-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  🎯 {t.optGuideLine} {targetGuideEnabled ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setSoftFlashMode((v) => {
-                      const next = !v;
-                      saveSoftFlashMode(next);
-                      return next;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    softFlashMode
-                      ? 'bg-emerald-300 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  🌙 {t.optSoftFlash} {softFlashMode ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setEdgeArrowOn((v) => {
-                      const next = !v;
-                      saveEdgeArrowMode(next);
-                      return next;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    edgeArrowOn
-                      ? 'bg-amber-300 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  ➤ {t.optEdgeArrow} {edgeArrowOn ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setBlindSpotGuideOn((v) => {
-                      const next = !v;
-                      saveBlindSpotGuide(next);
-                      return next;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    blindSpotGuideOn
-                      ? 'bg-cyan-300 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  📐 {t.optBlindSpot} {blindSpotGuideOn ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    const order: LightingTintId[] = [
-                      'default',
-                      'noir_blue',
-                      'sakura_pink',
-                      'golden_hour',
-                      'cyber_neon',
-                      'emerald_matrix',
-                    ];
-                    setLightingTint((prev) => {
-                      const next = order[(order.indexOf(prev) + 1) % order.length];
-                      saveLightingTint(next);
-                      return next;
-                    });
-                  }}
-                  className="min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate bg-slate-800 text-fuchsia-200 border-fuchsia-500/70">
-                  🎨 {t.optLightTint}{' '}
-                  {lightingTint === 'default'
-                    ? lang === 'en'
-                      ? 'Auto'
-                      : '自動'
-                    : lightingTint === 'noir_blue'
-                      ? lang === 'en'
-                        ? 'Noir'
-                        : '藍夜'
-                      : lightingTint === 'sakura_pink'
-                        ? lang === 'en'
-                          ? 'Sakura'
-                          : '夜桜'
-                        : lightingTint === 'golden_hour'
-                          ? lang === 'en'
-                            ? 'Gold'
-                            : '夕陽'
-                          : lightingTint === 'cyber_neon'
-                            ? lang === 'en'
-                              ? 'Cyber'
-                              : '電脳'
-                            : lang === 'en'
-                              ? 'Jade'
-                              : '翡翠'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setShakeLevel((prev) => {
-                      const order: ShakeLevel[] = ['normal', 'low', 'off'];
-                      const next = order[(order.indexOf(prev) + 1) % order.length];
-                      saveShakeLevel(next);
-                      return next;
-                    });
-                  }}
-                  className="min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate bg-slate-800 text-amber-200 border-slate-600">
-                  💥 {t.optShake}{' '}
-                  {shakeLevel === 'normal'
-                    ? lang === 'en'
-                      ? 'Full'
-                      : '標準'
-                    : shakeLevel === 'low'
-                      ? lang === 'en'
-                        ? 'Soft'
-                        : '弱'
-                      : lang === 'en'
-                        ? 'Off'
-                        : '切'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setVisualSfxOn((v) => {
-                      const next = !v;
-                      saveVisualSfxMode(next);
-                      return next;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    visualSfxOn
-                      ? 'bg-yellow-300 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  💬 {t.optVisualSfx} {visualSfxOn ? 'ON' : 'OFF'}
-                </button>
-              </div>
-              <div className="text-[10px] font-black text-pink-300 border-b border-slate-700 pb-0.5 pt-1">
-                {lang === 'en' ? '📱 TOUCH, CONTROLS & PERFORMANCE' : '📱 タッチ操作・快適設定'}
-              </div>
-              <div className="flex items-center justify-between gap-1.5 text-[10px] font-black text-slate-200">
-                <span className="shrink-0">📱 {t.optBtnSize}</span>
-                <div className="grid grid-cols-3 gap-1 flex-1">
-                  {(
-                    [
-                      ['sm', t.btnSizeSm],
-                      ['md', t.btnSizeMd],
-                      ['lg', t.btnSizeLg],
-                    ] as const
-                  ).map(([sz, lbl]) => (
+              <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-2.5 bg-slate-900/85 border border-slate-700 rounded-xl p-2.5">
+                {/* LEFT COLUMN: Audio Mixer + Core Display */}
+                <div className="space-y-2">
+                  <div className="text-[10px] font-black text-amber-300 border-b border-slate-700 pb-0.5">
+                    {lang === 'en' ? '🔊 AUDIO MIXER' : '🔊 音響・ボリューム'}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[10px] font-bold text-slate-200">
+                    <label className="flex flex-col gap-0.5">
+                      <span className="truncate">🎵 {bgmVolume}%</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={bgmVolume}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setBgmVolume(v);
+                          if (v > 0 && musicMuted) setMusicMuted(false);
+                        }}
+                        className="w-full accent-amber-400 h-2"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="truncate">🔊 {sfxVolume}%</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={sfxVolume}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setSfxVolume(v);
+                          if (v > 0 && sfxMuted) {
+                            gameAudio.setMuted(false);
+                            setSfxMuted(false);
+                          }
+                        }}
+                        className="w-full accent-pink-400 h-2"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="truncate">🌧️ {ambientVolume}%</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={ambientVolume}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setAmbientVolume(v);
+                          if (v > 0 && sfxMuted) {
+                            gameAudio.setMuted(false);
+                            setSfxMuted(false);
+                          }
+                        }}
+                        className="w-full accent-cyan-400 h-2"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="text-[10px] font-black text-sky-300 border-b border-slate-700 pb-0.5 pt-0.5">
+                    {lang === 'en' ? '👁️ DISPLAY & COMFORT' : '👁️ 表示・快適設定'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
                     <button
-                      key={sz}
                       type="button"
                       onClick={() => {
                         gameAudio.playCrispClick();
-                        setTouchBtnSize(sz);
-                        saveTouchButtonSize(sz);
+                        setShowRadar((v) => !v);
                       }}
-                      className={`min-h-[34px] py-1 rounded-lg border text-[10px] font-black ${
-                        touchBtnSize === sz
-                          ? 'bg-pink-500 text-stone-950 border-white'
+                      className={`min-h-[34px] py-1 px-1.5 rounded-lg border text-[10px] font-black truncate ${
+                        showRadar
+                          ? 'bg-emerald-900/80 border-emerald-400 text-emerald-100'
+                          : 'bg-slate-800 border-slate-600 text-slate-400'
+                      }`}>
+                      🗺️ {t.optRadar} {showRadar ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setLowGraphicsMode((v) => {
+                          const next = !v;
+                          saveLowGraphicsMode(next);
+                          return next;
+                        });
+                      }}
+                      className={`min-h-[34px] py-1 px-1.5 rounded-lg border text-[10px] font-black truncate ${
+                        lowGraphicsMode
+                          ? 'bg-cyan-500 text-stone-950 border-white'
+                          : 'bg-slate-800 border-slate-600 text-slate-300'
+                      }`}>
+                      ⚡ {t.optLowGfx} {lowGraphicsMode ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setShakeLevel((prev) => {
+                          const order: ShakeLevel[] = ['normal', 'low', 'off'];
+                          const next = order[(order.indexOf(prev) + 1) % order.length];
+                          saveShakeLevel(next);
+                          return next;
+                        });
+                      }}
+                      className="min-h-[34px] py-1 px-1.5 rounded-lg border text-[10px] font-black truncate bg-slate-800 text-amber-200 border-slate-600">
+                      💥 {t.optShake}{' '}
+                      {shakeLevel === 'normal'
+                        ? lang === 'en'
+                          ? 'Full'
+                          : '標準'
+                        : shakeLevel === 'low'
+                          ? lang === 'en'
+                            ? 'Soft'
+                            : '弱'
+                          : lang === 'en'
+                            ? 'Off'
+                            : '切'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setColorblindMode((v) => {
+                          const next = !v;
+                          saveColorblindMode(next);
+                          return next;
+                        });
+                      }}
+                      className={`min-h-[34px] py-1 px-1.5 rounded-lg border text-[10px] font-black truncate ${
+                        colorblindMode
+                          ? 'bg-sky-400 text-stone-950 border-white'
                           : 'bg-slate-800 text-slate-300 border-slate-600'
                       }`}>
-                      {lbl}
+                      👁️ {t.optColorblind} {colorblindMode ? 'ON' : 'OFF'}
                     </button>
-                  ))}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setLeftHanded((v) => {
-                      const next = !v;
-                      saveLeftHandedMode(next);
-                      return next;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    leftHanded
-                      ? 'bg-amber-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  🤚 {t.optLeftHand} {leftHanded ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setFixedStickMode((v) => {
-                      const n = !v;
-                      saveFixedStickMode(n);
-                      return n;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    fixedStickMode
-                      ? 'bg-amber-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  🕹️ {t.optFixedStick} {fixedStickMode ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setTouchOpacity((p) =>
-                      p === 'med' ? 'high' : p === 'high' ? 'low' : 'med',
-                    );
-                  }}
-                  className="min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate bg-slate-800 text-pink-200 border-slate-600">
-                  🫧 {t.optTouchOpacity}{' '}
-                  {touchOpacity === 'low'
-                    ? lang === 'en'
-                      ? 'Low'
-                      : '薄'
-                    : touchOpacity === 'high'
-                      ? lang === 'en'
-                        ? 'High'
-                        : '濃'
-                      : lang === 'en'
-                        ? 'Med'
-                        : '中'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setHapticsOn((v) => {
-                      const next = !v;
-                      saveHapticsEnabled(next);
-                      if (next) triggerHaptic(true, 25);
-                      return next;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    hapticsOn
-                      ? 'bg-emerald-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  📳 {t.optHaptics} {hapticsOn ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setSlimHudFade((v) => {
-                      const next = !v;
-                      saveSlimHudFade(next);
-                      return next;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    slimHudFade
-                      ? 'bg-cyan-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  🏃 {t.optSlimHud} {slimHudFade ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setEcoMode((v) => {
-                      const n = !v;
-                      saveEcoMode(n);
-                      return n;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    ecoMode
-                      ? 'bg-emerald-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  {t.optEcoMode} {ecoMode ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setShowFps((v) => !v);
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    showFps
-                      ? 'bg-cyan-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  {t.optShowFps} {showFps ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setShowTelemetryHud((v) => !v);
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    showTelemetryHud
-                      ? 'bg-teal-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-teal-200 border-slate-600'
-                  }`}>
-                  📊 {lang === 'en' ? 'Telemetry' : '計測HUD'} {showTelemetryHud ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setShowVisionRays((v) => !v);
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    showVisionRays
-                      ? 'bg-cyan-300 text-stone-950 border-white'
-                      : 'bg-slate-800 text-cyan-200 border-slate-600'
-                  }`}>
-                  👁️ {lang === 'en' ? 'LOS Rays' : '視界レイ'} {showVisionRays ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setAutoPauseBlur((v) => {
-                      const n = !v;
-                      saveAutoPauseBlur(n);
-                      return n;
-                    });
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    autoPauseBlur
-                      ? 'bg-sky-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  ⏸️ {t.optAutoPause} {autoPauseBlur ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setHideHud((v) => !v);
-                  }}
-                  className={`min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate ${
-                    hideHud
-                      ? 'bg-fuchsia-400 text-stone-950 border-white'
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
-                  }`}>
-                  {t.optHideHud} {hideHud ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setKeyScheme((k) => (k === 'std' ? 'alt' : 'std'));
-                  }}
-                  className="min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate bg-slate-800 text-amber-200 border-slate-600">
-                  ⌨️ {t.optKeyScheme}{' '}
-                  {keyScheme === 'std' ? (lang === 'en' ? 'Std' : '標準') : 'ZXN'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playConfirmSelect();
-                    setTouchBtnSize('lg');
-                    saveTouchButtonSize('lg');
-                    setSoftFlashMode(true);
-                    saveSoftFlashMode(true);
-                    setEdgeArrowOn(true);
-                    saveEdgeArrowMode(true);
-                    setEcoMode(true);
-                    saveEcoMode(true);
-                  }}
-                  className="col-span-2 min-h-[34px] py-1 px-1 rounded-lg border text-[10px] font-black truncate bg-gradient-to-r from-emerald-500 to-sky-400 text-stone-950 border-white">
-                  {t.presetComfortBtn}
-                </button>
-              </div>
-              {/* Favorite 3-Gadget Pinning Customizer for Fast Mobile/Q Cycling */}
-              <div className="pt-1 border-t border-slate-700/80 space-y-1">
-                <div className="flex items-center justify-between text-[10px] font-black text-amber-200">
-                  <span className="truncate">{t.pinnedGadgetsTitle}</span>
-                  {pinnedGadgets.length > 0 && (
                     <button
                       type="button"
                       onClick={() => {
                         gameAudio.playCrispClick();
-                        setPinnedGadgets([]);
-                        savePinnedGadgets([]);
+                        setSoftFlashMode((v) => {
+                          const next = !v;
+                          saveSoftFlashMode(next);
+                          return next;
+                        });
                       }}
-                      className="shrink-0 px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-600">
-                      {t.pinnedClearBtn}
+                      className={`min-h-[34px] py-1 px-1.5 rounded-lg border text-[10px] font-black truncate ${
+                        softFlashMode
+                          ? 'bg-emerald-300 text-stone-950 border-white'
+                          : 'bg-slate-800 text-slate-300 border-slate-600'
+                      }`}>
+                      🌙 {t.optSoftFlash} {softFlashMode ? 'ON' : 'OFF'}
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setShowFps((v) => !v);
+                      }}
+                      className={`min-h-[34px] py-1 px-1.5 rounded-lg border text-[10px] font-black truncate ${
+                        showFps
+                          ? 'bg-cyan-400 text-stone-950 border-white'
+                          : 'bg-slate-800 text-slate-300 border-slate-600'
+                      }`}>
+                      {t.optShowFps} {showFps ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
                 </div>
-                <div className="grid grid-cols-6 gap-1">
-                  {PINNABLE_GADGETS.map((pg) => {
-                    const pinned = pinnedGadgets.includes(pg.id);
-                    return (
-                      <button
-                        key={pg.id}
-                        type="button"
-                        title={lang === 'en' ? pg.labelEn : pg.labelJa}
-                        onClick={() => {
-                          gameAudio.playCrispClick();
-                          setPinnedGadgets((prev) => {
-                            const next = prev.includes(pg.id)
-                              ? prev.filter((x) => x !== pg.id)
-                              : [...prev, pg.id].slice(-3);
-                            savePinnedGadgets(next);
-                            return next;
-                          });
-                        }}
-                        className={`min-h-[34px] py-1 rounded-lg border text-xs font-black ${
-                          pinned
-                            ? 'bg-amber-400 text-stone-950 border-white shadow'
-                            : 'bg-slate-800 text-slate-300 border-slate-700'
-                        }`}>
-                        {pg.icon}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setIsCheatSheetOpen(true);
-                  }}
-                  className="min-h-[38px] py-1.5 px-1.5 rounded-lg bg-indigo-900/90 hover:bg-indigo-800 border border-indigo-400 text-indigo-100 text-[11px] font-black truncate">
-                  {t.cheatSheetBtn}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    gameAudio.playCrispClick();
-                    setIsSoundTestOpen(true);
-                  }}
-                  className="min-h-[38px] py-1.5 px-1.5 rounded-lg bg-cyan-900/90 hover:bg-cyan-800 border border-cyan-400 text-cyan-100 text-[11px] font-black truncate">
-                  {t.soundTestBtn}
-                </button>
-                <button
-                  type="button"
-                  onClick={startActionGym}
-                  className="min-h-[38px] py-1.5 px-1.5 rounded-lg bg-teal-900/90 hover:bg-teal-800 border border-teal-400 text-teal-100 text-[11px] font-black truncate">
-                  🧪 {lang === 'en' ? 'Gym' : '検証ジム'}
-                </button>
-              </div>
-              </div>
 
+                {/* RIGHT COLUMN: Touch Layout, Gamepad Status & Quick Tools */}
+                <div className="space-y-2">
+                  <div className="text-[10px] font-black text-pink-300 border-b border-slate-700 pb-0.5 flex items-center justify-between gap-2">
+                    <span>{lang === 'en' ? '📱 TOUCH & GAMEPAD' : '📱 タッチ＆パッド'}</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded text-[9px] font-mono ${
+                        gamepadName
+                          ? 'bg-emerald-500/30 border border-emerald-400 text-emerald-200'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}>
+                      🎮 {gamepadName ? (lang === 'en' ? 'CONNECTED' : '接続中') : 'Auto'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1.5 text-[10px] font-black text-slate-200">
+                    <span className="shrink-0">📐 {lang === 'en' ? 'Layout' : '配置'}</span>
+                    <div className="grid grid-cols-3 gap-1 flex-1">
+                      {(
+                        [
+                          ['standard', lang === 'en' ? 'Std' : '標準'],
+                          ['onehand', lang === 'en' ? '1-Hand' : '片手'],
+                          ['tablet', lang === 'en' ? 'Tablet' : '大画面'],
+                        ] as const
+                      ).map(([lp, lbl]) => (
+                        <button
+                          key={lp}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setTouchLayoutPreset(lp);
+                            saveUserPrefs({touchLayoutPreset: lp});
+                          }}
+                          className={`min-h-[32px] py-1 rounded-lg border text-[10px] font-black ${
+                            touchLayoutPreset === lp
+                              ? 'bg-amber-400 text-stone-950 border-white'
+                              : 'bg-slate-800 text-slate-300 border-slate-600'
+                          }`}>
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1.5 text-[10px] font-black text-slate-200">
+                    <span className="shrink-0">📱 {t.optBtnSize}</span>
+                    <div className="grid grid-cols-3 gap-1 flex-1">
+                      {(
+                        [
+                          ['sm', t.btnSizeSm],
+                          ['md', t.btnSizeMd],
+                          ['lg', t.btnSizeLg],
+                        ] as const
+                      ).map(([sz, lbl]) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => {
+                            gameAudio.playCrispClick();
+                            setTouchBtnSize(sz);
+                            saveTouchButtonSize(sz);
+                          }}
+                          className={`min-h-[32px] py-1 rounded-lg border text-[10px] font-black ${
+                            touchBtnSize === sz
+                              ? 'bg-pink-500 text-stone-950 border-white'
+                              : 'bg-slate-800 text-slate-300 border-slate-600'
+                          }`}>
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setLeftHanded((v) => {
+                          const next = !v;
+                          saveLeftHandedMode(next);
+                          return next;
+                        });
+                      }}
+                      className={`min-h-[34px] py-1 px-1.5 rounded-lg border text-[10px] font-black truncate ${
+                        leftHanded
+                          ? 'bg-amber-400 text-stone-950 border-white'
+                          : 'bg-slate-800 text-slate-300 border-slate-600'
+                      }`}>
+                      🤚 {t.optLeftHand} {leftHanded ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setFixedStickMode((v) => {
+                          const n = !v;
+                          saveFixedStickMode(n);
+                          return n;
+                        });
+                      }}
+                      className={`min-h-[34px] py-1 px-1.5 rounded-lg border text-[10px] font-black truncate ${
+                        fixedStickMode
+                          ? 'bg-amber-400 text-stone-950 border-white'
+                          : 'bg-slate-800 text-slate-300 border-slate-600'
+                      }`}>
+                      🕹️ {t.optFixedStick} {fixedStickMode ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setIsCheatSheetOpen(true);
+                      }}
+                      className="min-h-[34px] py-1 px-1 rounded-lg bg-indigo-900/90 hover:bg-indigo-800 border border-indigo-400 text-indigo-100 text-[10px] font-black truncate">
+                      {t.cheatSheetBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setIsSoundTestOpen(true);
+                      }}
+                      className="min-h-[34px] py-1 px-1 rounded-lg bg-cyan-900/90 hover:bg-cyan-800 border border-cyan-400 text-cyan-100 text-[10px] font-black truncate">
+                      {t.soundTestBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={startDojo}
+                      className="min-h-[34px] py-1 px-1 rounded-lg bg-emerald-900/90 hover:bg-emerald-800 border border-emerald-400 text-emerald-100 text-[10px] font-black truncate">
+                      🎓 {lang === 'en' ? 'Tutorial Lab' : '道場＆検証'}
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
 
             {/* TAB 3: Floor Radar + Missing Hints + Live 3x3 Scoop Bingo */}
             {pauseTab === 'info' && (
               <div className="w-full space-y-2">
-                <div className="w-full flex items-center gap-3 bg-slate-900/80 border border-slate-700 rounded-xl p-2">
-                  <FloorRadar
-                    blips={stats.radarBlips}
-                    mailboxUnlocked={stats.mailboxUnlocked}
-                    className="w-20 h-20 shrink-0"
-                  />
-                  <div className="min-w-0 flex-1 space-y-1 text-[11px]">
-                    <div className="font-black text-amber-300 truncate">
-                      {stageDisplayName} ({t.radarTitle})
-                    </div>
-                    <div className="text-slate-300 font-bold">
-                      {t.scoopLabel} {stats.stageScoop}/{stats.targetScoop} ・{' '}
-                      {alignLabel}
-                    </div>
-                    <div className="text-[10px] text-slate-400 leading-snug">
-                      {t.radarLegend}
-                    </div>
-                  </div>
-                </div>
+                <LivePauseRadarInfo
+                  lang={lang}
+                  stageDisplayName={stageDisplayName}
+                />
                 {missingHints.length > 0 && (
                   <div className="w-full bg-amber-950/50 border border-amber-400/50 rounded-xl p-2 space-y-1">
                     <div className="text-[10px] font-black text-amber-200">
@@ -5692,36 +5487,83 @@ export default function App() {
         </MenuOverlay>
       )}
 
-      {/* HOW TO PLAY OVERLAY */}
+      {/* v8.5 REDESIGNED WIDE 2-COLUMN HOW-TO-PLAY GUIDE (Puts [P] 3D Photo Shooting #1 Front & Center!) */}
       {isHowToPlayOpen && (
         <MenuOverlay
           tone="neutral"
           zIndex={50}
+          maxWidthClass="max-w-3xl"
           onBackdropClick={() => setIsHowToPlayOpen(false)}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-stretch bg-[#121426] border-2 border-pink-400/80 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-2 shadow-2xl">
-            <h2 className="text-xl sm:text-2xl font-black text-pink-300 text-center">
-              {t.htpTitle}
-            </h2>
-            <div className="space-y-1.5 text-xs sm:text-sm text-slate-100 leading-relaxed">
-              <div className="p-2 rounded-lg bg-slate-900 border border-slate-700">
-                <span className="font-black text-amber-300">
-                  {t.htpRow1Title}
+          <div className="w-full max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-stretch bg-[#101326] border-2 border-amber-400/90 rounded-2xl p-4 sm:p-5 [@media(max-height:450px)]:p-3 gap-3 shadow-2xl">
+            <div className="flex items-center justify-between gap-2 border-b border-amber-400/30 pb-2">
+              <h2 className="text-lg sm:text-xl font-black text-amber-300">
+                🗞️ {lang === 'en' ? 'HOW TO DOMINATE THE FRONT PAGE' : '朝刊一面を独占する 4大アクション遊び方'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  gameAudio.playCrispClick();
+                  setIsHowToPlayOpen(false);
+                }}
+                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-black text-slate-200">
+                ✕
+              </button>
+            </div>
+
+            {/* ★ HERO #1 FEATURE: [P] 3D OPTICAL CAMERA SHOOTING (BULLET-TIME SLOW-MO + 3-SHOT COMIC!) */}
+            <div className="p-3 rounded-xl bg-gradient-to-r from-rose-950/95 via-fuchsia-950/90 to-amber-950/90 border-2 border-amber-300 shadow-lg space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm sm:text-base font-black text-amber-200">
+                  📸{' '}
+                  {lang === 'en'
+                    ? '★ MOST IMPORTANT: [P] / [X] 3D OPTICAL CAMERA SHOOTING!!'
+                    : '★ 最重要アクション：[P]（スマホ[X]）3Dカメラ生激写!!'}
                 </span>
-                {t.htpRow1Body}
+                <span className="px-2 py-0.5 rounded-full bg-cyan-400 text-stone-950 text-[10px] font-black">
+                  ⏳ {lang === 'en' ? 'BULLET-TIME SLOW-MO!' : '構えるとスローモ発動!'}
+                </span>
               </div>
-              <div className="p-2 rounded-lg bg-slate-900 border border-slate-700">
-                <span className="font-black text-pink-300">
-                  {t.htpRow2Title}
-                </span>
-                {t.htpRow2Body}
+              <p className="text-xs text-amber-50/95 font-bold leading-relaxed">
+                {lang === 'en'
+                  ? 'Press [P] (or Pad [RT] / Touch [X]) for 0.28x Slow-Mo! Lock onto FRONT FACES (👁️+160pt), UR/SSR VIPs, NEW subjects (+120pt), Turn-Look Combos (+150pt after Love/Whistle!), or Under-Table Low Angles (+90pt). Press [Space] to snap or [B] for a 3-Shot Comic Strip!'
+                  : '[P]（パッド[RT]／スマホ[X]）で0.28倍スロー照準！正面顔ロック（👁️+160pt）・UR/SSRレア度・初激写NEW(+120pt)・恋文/口笛直後の振り向き目線(+150pt)・机下ローアングル(+90pt)を狙って[Space]で生激写、[B]で3連写劇画を撮ろう！'}
+              </p>
+            </div>
+
+            {/* 3 Core Companion Pillars in a Clean 3-Column Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs text-slate-100">
+              <div className="p-2.5 rounded-xl bg-slate-900/95 border border-pink-400/70 space-y-1">
+                <div className="font-black text-pink-300 text-sm">
+                  💌 {lang === 'en' ? '[E] Love Snipe → Domino' : '[E] 遠距離恋文スナイプ'}
+                </div>
+                <p className="text-[11px] text-slate-200 leading-snug">
+                  {lang === 'en'
+                    ? 'Pink aim arc locks on up to 7.4m — or bounce a Love Letter off walls (+120pt Trick Shot!) to charm guards in blind spots & spark 2x SNS Viral Fever!'
+                    : '7.4m先まで放物線ガイドで狙い撃ち＆壁反射バウンド恋文(+120pt!)で死角の看守も攻略！愛の突撃→密会＆修羅場連鎖→SNS2倍フィーバー爆発！'}
+                </p>
               </div>
-              <div className="p-2 rounded-lg bg-slate-900 border border-sky-500/50">
-                <span className="font-black text-sky-300">
-                  {t.htpRow3Title}
-                </span>
-                {t.htpRow3Body}
+              <div className="p-2.5 rounded-xl bg-slate-900/95 border border-amber-400/70 space-y-1">
+                <div className="font-black text-amber-300 text-sm">
+                  🎳 {lang === 'en' ? '[Space] Ambush & Tricks' : '[Space] 不意打ち＆2F罠'}
+                </div>
+                <p className="text-[11px] text-slate-200 leading-snug">
+                  {lang === 'en'
+                    ? 'Back-ambush guards to send them spinning into peers (Guard Bowling!), stash KO bodies in Lockers, or drop 2F Hanging Signs & ride Ziplines!'
+                    : '背後KOで看守をスピン吹っ飛ばし（看守ボウリング!）、気絶看守はロッカーへ隠蔽。2Fキャットウォークから吊り看板落とし＆ジップライン滑走も可能！'}
+                </p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-900/95 border border-sky-400/70 space-y-1">
+                <div className="font-black text-sky-300 text-sm">
+                  🥷 {lang === 'en' ? '[Shift][V][1–4] Stealth' : '[Shift][V][1〜4] 潜行＆蹴破り'}
+                </div>
+                <p className="text-[11px] text-slate-200 leading-snug">
+                  {lang === 'en'
+                    ? 'Walk into tables/ducts to auto-crawl, sprint+[Shift] to power-slide under, or [V] to Vault OVER & bash doors! [F] zaps puddles & pops CO2 extinguishers!'
+                    : '机へ歩くと自動潜行、ダッシュ中[Shift]で低空スライディング潜り込み、[V]で上を飛び越え＆扉蹴破り！[F]閃光は水たまり感電＆消火器CO2煙幕と連鎖！'}
+                </p>
               </div>
             </div>
+
             <button
               type="button"
               autoFocus
@@ -5729,42 +5571,61 @@ export default function App() {
                 gameAudio.playCrispClick();
                 setIsHowToPlayOpen(false);
               }}
-              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-pink-500 hover:bg-pink-400 text-slate-950 font-black text-base transition-colors">
-              {t.closeBtn}
+              className="w-full min-h-[46px] px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-pink-400 hover:brightness-110 text-stone-950 font-black text-base shadow-lg">
+              📸 {lang === 'en' ? 'GOT IT — LET’S SHOOT SOME SCOOPS!' : '理解した！朝刊スクープを撮りに行く！'}
             </button>
           </div>
         </MenuOverlay>
       )}
 
-      {/* COLLECTIBLE ARCHIVE MODAL: STICKY PREVIEW CARD + INDEPENDENT SCROLLABLE SELECTOR */}
+      {/* v8.3 WIDE DESIGNER-GRADE ARCHIVE, 3D FITTING ROOM, ILLUSTRATED ENCYCLOPEDIA, BLACK MARKET & LUXURY TROPHIES! */}
       {isAlbumOpen && (
         <MenuOverlay
           tone="neutral"
           zIndex={50}
+          maxWidthClass="max-w-5xl"
           onBackdropClick={() => {
             setConfirmResetStep(false);
             setIsAlbumOpen(false);
           }}>
-          <div className="w-full max-w-lg h-[min(92dvh,820px)] max-h-[calc(100dvh-16px)] overflow-hidden flex flex-col items-stretch bg-[#121324] border-2 border-amber-400/90 rounded-2xl p-4 [@media(max-height:450px)]:p-2.5 gap-2 shadow-2xl">
-            <div className="shrink-0 flex items-center justify-between gap-2">
-              <h2 className="text-base sm:text-xl font-black text-amber-300 truncate">
-                {t.albumTitle}
-              </h2>
-              <span className="shrink-0 px-2.5 py-0.5 rounded-full bg-pink-500/25 border border-pink-400 text-pink-200 text-xs font-black">
-                {albumCount}/{albumTotal} (✨{foilCards.length})
-              </span>
+          <div className="w-full h-[min(92dvh,800px)] max-h-[calc(100dvh-16px)] overflow-hidden flex flex-col items-stretch bg-[#101223] border-2 border-amber-400/90 rounded-2xl p-3.5 sm:p-4 [@media(max-height:450px)]:p-2.5 gap-2.5 shadow-2xl">
+            {/* Compact Header + Close Button right at top */}
+            <div className="shrink-0 flex items-center justify-between gap-2 border-b border-amber-400/25 pb-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-base sm:text-xl font-black text-amber-300 truncate">
+                  {t.albumTitle}
+                </h2>
+                <span className="shrink-0 px-2.5 py-0.5 rounded-full bg-pink-500/25 border border-pink-400 text-pink-200 text-[11px] font-black">
+                  📸 {albumCount}/{albumTotal} (✨{foilCards.length})
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="hidden sm:inline px-2 py-0.5 rounded-lg bg-slate-900 border border-amber-400/50 text-amber-300 text-[11px] font-mono font-black">
+                  💰{scoopBank.toLocaleString()} • ★{pressStars}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setConfirmResetStep(false);
+                    setIsAlbumOpen(false);
+                  }}
+                  className="min-h-[34px] px-3 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-xs shadow">
+                  ✕ {t.closeBtn}
+                </button>
+              </div>
             </div>
 
-            {/* Clean 8-Tab Symmetrical 4x2 Archive Switcher (Pinned Top!) */}
-            <div className="shrink-0 grid grid-cols-4 gap-1">
+            {/* Clean Single-Row Desktop / 4x2 Mobile Archive Navigation Tabs */}
+            <div className="shrink-0 grid grid-cols-4 md:grid-cols-8 gap-1">
               {(
                 [
                   ['album', t.tabAlbum, 'bg-pink-500 text-stone-950 border-pink-200'],
-                  ['style', lang === 'en' ? '👗 Style' : '👗 着せ替え', 'bg-violet-400 text-stone-950 border-violet-100'],
+                  ['style', lang === 'en' ? '👗 3D Style' : '👗 3D着せ替え', 'bg-violet-400 text-stone-950 border-violet-100'],
                   ['cast', t.tabCast, 'bg-rose-400 text-stone-950 border-rose-100'],
                   ['shelf', t.tabShelf, 'bg-sky-400 text-stone-950 border-sky-100'],
-                  ['shop', t.tabShop, 'bg-amber-400 text-stone-950 border-yellow-100'],
-                  ['trophies', t.tabTrophies, 'bg-emerald-400 text-stone-950 border-emerald-100'],
+                  ['shop', lang === 'en' ? '🕶️ Black Mkt' : '🕶️ 裏闇市', 'bg-amber-400 text-stone-950 border-yellow-100'],
+                  ['trophies', t.tabTrophies, 'bg-gradient-to-r from-amber-300 to-yellow-500 text-stone-950 border-white'],
                   ['endings', t.tabEndings, 'bg-fuchsia-400 text-stone-950 border-fuchsia-100'],
                   ['stats', t.tabStats, 'bg-indigo-400 text-stone-950 border-indigo-100'],
                 ] as const
@@ -5776,26 +5637,26 @@ export default function App() {
                     gameAudio.playCrispClick();
                     setArchiveTab(tabKey);
                   }}
-                  className={`min-h-[34px] [@media(max-height:450px)]:min-h-[28px] py-1 px-1 rounded-lg border text-[10px] sm:text-xs font-black transition-all truncate ${
+                  className={`min-h-[34px] [@media(max-height:450px)]:min-h-[28px] py-1 px-1 rounded-lg border text-[10px] sm:text-[11px] font-black transition-all truncate ${
                     archiveTab === tabKey
                       ? activeCls
-                      : 'bg-slate-800 text-slate-300 border-slate-600'
+                      : 'bg-slate-800/90 hover:bg-slate-700 text-slate-200 border-slate-600'
                   }`}>
                   {label}
                 </button>
               ))}
             </div>
 
+            {/* TAB 1: WIDE 2-COLUMN ILLUSTRATED SCOOP ENCYCLOPEDIA */}
             {archiveTab === 'album' && (
-              <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
-                {/* Pinned / Fixed Selected Scoop Card Preview + Filters */}
-                <div className="shrink-0 flex flex-col gap-1.5">
+              <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-3 overflow-hidden">
+                {/* LEFT 5 COLS: Pinned High-Res Artwork Preview + Search & Filters */}
+                <div className="md:col-span-5 flex flex-col gap-2 overflow-y-auto pr-0.5">
                   {albumCount === albumTotal && (
                     <div className="px-3 py-1 rounded-lg bg-gradient-to-r from-rose-500 via-amber-300 to-cyan-400 text-stone-950 text-xs font-black text-center shadow">
                       {t.rainbowLegendBadge}
                     </div>
                   )}
-
                   <div className="relative">
                     <Suspense fallback={null}>
                       <NewspaperScoopPhoto
@@ -5819,18 +5680,18 @@ export default function App() {
                             gameAudio.playCrispClick();
                             setAlbumArtPreview((v) => !v);
                           }}
-                          className={`px-2.5 py-1 rounded-full border text-[10px] font-black shadow-lg transition-colors ${
+                          className={`px-2.5 py-1 rounded-full border text-[10px] font-black shadow-lg ${
                             albumArtPreview
                               ? 'bg-pink-400 text-stone-950 border-white'
                               : 'bg-stone-950/90 hover:bg-pink-400 hover:text-stone-950 border-pink-300 text-pink-200'
                           }`}>
                           {albumArtPreview
                             ? lang === 'en'
-                              ? '🔒 Hide Preview'
-                              : '🔒 極秘表示へ戻す'
+                              ? '🔒 Hide'
+                              : '🔒 戻す'
                             : lang === 'en'
-                              ? '👁️ Preview Art'
-                              : '👁️ イラスト試覧'}
+                              ? '👁️ Preview'
+                              : '👁️ 試覧'}
                         </button>
                       )}
                       {(unlockedCards.includes(selectedAlbumCard) ||
@@ -5841,40 +5702,36 @@ export default function App() {
                             gameAudio.playCrispClick();
                             setIsPosterOpen(true);
                           }}
-                          className="px-2.5 py-1 rounded-full bg-stone-950/90 hover:bg-amber-400 hover:text-stone-950 border border-amber-300 text-amber-200 text-[10px] font-black shadow-lg transition-colors">
+                          className="px-2.5 py-1 rounded-full bg-stone-950/90 hover:bg-amber-400 hover:text-stone-950 border border-amber-300 text-amber-200 text-[10px] font-black shadow-lg">
                           {t.posterBtn}
                         </button>
                       )}
                     </div>
                   </div>
-
-                  {/* #425 Rarity Breakdown Counter + Keyword Search Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-1 text-[9px] font-black [@media(max-height:450px)]:hidden">
-                    <div className="flex items-center gap-1">
-                      {(['R', 'SR', 'SSR', 'UR'] as const).map((rr) => {
-                        const tot = SCOOP_CARDS.filter((c) => c.rarity === rr).length;
-                        const got = SCOOP_CARDS.filter(
-                          (c) => c.rarity === rr && unlockedCards.includes(c.id),
-                        ).length;
-                        return (
-                          <span
-                            key={rr}
-                            className={`px-1.5 py-0.5 rounded border ${RARITY_STYLE[rr].badgeBg}`}>
-                            {rr} {got}/{tot}
-                          </span>
-                        );
-                      })}
-                    </div>
+                  <div className="flex flex-wrap items-center gap-1 text-[9px] font-black">
+                    {(['R', 'SR', 'SSR', 'UR'] as const).map((rr) => {
+                      const tot = SCOOP_CARDS.filter((c) => c.rarity === rr).length;
+                      const got = SCOOP_CARDS.filter(
+                        (c) => c.rarity === rr && unlockedCards.includes(c.id),
+                      ).length;
+                      return (
+                        <span
+                          key={rr}
+                          className={`px-1.5 py-0.5 rounded border ${RARITY_STYLE[rr].badgeBg}`}>
+                          {rr} {got}/{tot}
+                        </span>
+                      );
+                    })}
                     <input
+                      id="album-search-query"
+                      name="albumSearch"
                       type="text"
                       value={albumSearch}
                       onChange={(e) => setAlbumSearch(e.target.value)}
                       placeholder={t.albumSearchPlaceholder}
-                      className="flex-1 min-w-[115px] px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-600 text-white text-[10px] font-bold select-text"
+                      className="flex-1 min-w-[110px] px-2 py-1 rounded-lg bg-slate-950 border border-slate-600 text-white text-[10px] font-bold select-text"
                     />
                   </div>
-
-                  {/* One-Tap Album Filter Bar (All / Missing / Gold Foil / UR Only) */}
                   <div className="grid grid-cols-4 gap-1">
                     {(
                       [
@@ -5902,9 +5759,9 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Independently Scrollable 60-Card Selector List (Scroll down while card preview stays fixed!) */}
-                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 pt-0.5 border-t border-amber-400/25">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pb-1">
+                {/* RIGHT 7 COLS: Visual Illustrated 60-Card Collector Gallery! */}
+                <div className="md:col-span-7 min-h-0 overflow-y-auto overscroll-contain pr-1">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pb-1">
                     {SCOOP_CARDS.filter((card) => {
                       if (albumFilter === 'locked' && unlockedCards.includes(card.id))
                         return false;
@@ -5932,36 +5789,34 @@ export default function App() {
                             gameAudio.playCrispClick();
                             setSelectedAlbumCard(card.id);
                           }}
-                          style={{
-                            background: isUnlocked || albumArtPreview
-                              ? `linear-gradient(145deg, ${cov.bgA} 0%, ${cov.bgB} 100%)`
-                              : undefined,
-                          }}
-                          className={`p-1.5 rounded-lg border text-left transition-all flex flex-col gap-1 overflow-hidden relative ${
+                          className={`p-1.5 rounded-xl border-2 text-left transition-all flex flex-col gap-1 bg-slate-900/95 hover:brightness-110 ${
                             isSelected
                               ? `${rStyle.border} ring-2 ring-amber-300 shadow-lg`
                               : isFoil
-                                ? 'border-yellow-400/85 hover:brightness-110'
+                                ? 'border-yellow-400/85'
                                 : isUnlocked || albumArtPreview
-                                  ? 'border-slate-500/80 hover:brightness-110'
-                                  : 'border-slate-800 bg-slate-950/90 opacity-80 hover:opacity-100'
+                                  ? 'border-slate-600'
+                                  : 'border-slate-800 bg-slate-950/90'
                           }`}>
-                          <div className="flex items-center justify-between gap-1">
+                          <ScoopCardArtThumb
+                            cardId={card.id}
+                            rarity={card.rarity}
+                            bgA={cov.bgA}
+                            bgB={cov.bgB}
+                            accent={cov.accent}
+                            unlocked={isUnlocked || albumArtPreview}
+                            foil={isFoil}
+                          />
+                          <div className="flex items-center justify-between gap-1 px-0.5">
                             <span
                               className={`px-1.5 py-0 rounded text-[9px] font-black border ${rStyle.badgeBg}`}>
                               {card.rarity}
                             </span>
                             <span className="text-[10px]">
-                              {isFoil ? '✨' : isUnlocked ? '📸' : albumArtPreview ? '👁️' : '🔒'}
+                              {isFoil ? '✨' : isUnlocked ? '📸' : '🔒'}
                             </span>
                           </div>
-                          <div
-                            className="h-1 w-full rounded-full opacity-80"
-                            style={{
-                              background: `linear-gradient(90deg, ${cov.accent}, transparent)`,
-                            }}
-                          />
-                          <div className="text-[10px] font-black text-slate-100 truncate drop-shadow">
+                          <div className="text-[10px] font-black text-slate-100 truncate px-0.5">
                             {isUnlocked || albumArtPreview
                               ? lang === 'en'
                                 ? card.titleEn
@@ -5976,299 +5831,329 @@ export default function App() {
               </div>
             )}
 
-            {/* Scrollable Body for Non-Album Archive Tabs */}
-            {archiveTab !== 'album' && (
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
-            {/* UNIFIED DRESS-UP & STYLE HUB: Outfits + Starter Disguises + 4-Slot 3D Accessories + Suit Palettes */}
+            {/* TAB 2: WIDE 2-COLUMN LIVE 3D FITTING ROOM & DRESS-UP BOUTIQUE! */}
             {archiveTab === 'style' && (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-pink-950/60 border border-pink-400/70 text-xs font-black">
-                  <span className="text-pink-200">
-                    {lang === 'en' ? '👗 Unified Wardrobe & 3D Gear' : '👗 衣装・変装・3Dアクセ一括着せ替え'}
-                  </span>
-                  <span className="text-amber-300">★ {pressStars}</span>
+              <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-3 overflow-hidden">
+                {/* LEFT 5 COLS: Live Rotatable 3D Character Fitting-Room Preview! */}
+                <div className="md:col-span-5 flex flex-col min-h-0">
+                  <Suspense
+                    fallback={
+                      <div className="w-full h-64 md:flex-1 rounded-2xl bg-slate-950 border-2 border-pink-400/60 flex items-center justify-center text-pink-200 text-xs font-black animate-pulse">
+                        👗 Loading 3D Fitting Room...
+                      </div>
+                    }>
+                    <Wardrobe3DPreview
+                      outfit={selectedOutfit}
+                      palette={selectedPalette}
+                      loadout={accessoryLoadout}
+                      bodyType={playerBodyType}
+                      cosplay={playerCosplay}
+                      starterDisguise={starterDisguise}
+                      lang={lang}
+                    />
+                  </Suspense>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      ['athletic', lang === 'en' ? '🏃 Athletic' : '🏃 スリム男性'],
-                      ['feminine', lang === 'en' ? '💃 Feminine' : '💃 女性体型'],
-                      ['broad', lang === 'en' ? '💪 Broad' : '💪 ガッチリ'],
-                    ] as const
-                  ).map(([bt, lbl]) => (
-                    <button
-                      key={bt}
-                      type="button"
-                      onClick={() => {
-                        gameAudio.playConfirmSelect();
-                        setPlayerBodyType(bt);
-                      }}
-                      className={`min-h-[38px] px-2 py-1 rounded-lg border text-xs font-black ${
-                        playerBodyType === bt
-                          ? 'bg-pink-400 text-stone-950 border-white shadow'
-                          : 'bg-slate-900 text-slate-200 border-slate-600'
-                      }`}>
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Rare Smitten Cosplay Dress-Up Preview Selector */}
-                <div className="space-y-1">
-                  <div className="text-[11px] font-black text-pink-200">
-                    {lang === 'en'
-                      ? '✨ Rare Stage & Gala Cosplay (Auto-activates on Charmed NPCs!)'
-                      : '✨ レアコスプレ衣装（恋文ゾッコン中のNPCも自動変身！）'}
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
+                {/* RIGHT 7 COLS: Clean 4-Subtab Wardrobe Customizer (Zero Endless Scroll!) */}
+                <div className="md:col-span-7 flex flex-col gap-2 min-h-0 overflow-hidden">
+                  <div className="shrink-0 grid grid-cols-4 gap-1">
                     {(
                       [
-                        ['none', lang === 'en' ? 'Normal' : '通常衣装'],
-                        ['starlight_leotard', lang === 'en' ? '🌟 Ballet Leotard' : '🌟 ステージレオタード'],
-                        ['idol_stage', lang === 'en' ? '🎤 Idol Dress' : '🎤 アイドル衣装'],
-                        ['phantom_gala', lang === 'en' ? '🌹 Gala Velvet' : '🌹 夜会ドレス'],
+                        ['outfits', lang === 'en' ? '🧥 Outfits' : '🧥 衣装＆変装'],
+                        ['body', lang === 'en' ? '✨ Body/Cos' : '✨ 体型・コス'],
+                        ['acc', lang === 'en' ? '👑 3D Gear' : '👑 3Dアクセ'],
+                        ['colors', lang === 'en' ? '🎨 Colors' : '🎨 カラー'],
                       ] as const
-                    ).map(([cid, clbl]) => (
+                    ).map(([sk, sl]) => (
                       <button
-                        key={cid}
+                        key={sk}
                         type="button"
                         onClick={() => {
-                          gameAudio.playLevelUpStinger();
-                          setPlayerCosplay(cid);
+                          gameAudio.playCrispClick();
+                          setStyleSubTab(sk);
                         }}
-                        className={`min-h-[36px] px-1.5 py-1 rounded-lg border text-[10px] font-black truncate ${
-                          playerCosplay === cid
-                            ? 'bg-gradient-to-r from-pink-400 to-amber-300 text-stone-950 border-white shadow'
-                            : 'bg-slate-900 text-pink-100 border-pink-500/50 hover:bg-slate-800'
+                        className={`min-h-[34px] px-1.5 py-1 rounded-xl border text-[11px] font-black truncate ${
+                          styleSubTab === sk
+                            ? 'bg-pink-400 text-stone-950 border-white shadow'
+                            : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
                         }`}>
-                        {clbl}
+                        {sl}
                       </button>
                     ))}
                   </div>
-                </div>
 
-                <div className="space-y-1.5">
-                  <div className="text-xs font-black text-amber-200">
-                    {t.wardrobeTitle}
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                    {PLAYER_OUTFITS.map((out) => {
-                      const unlocked = albumCount >= out.unlockCount;
-                      const equipped = selectedOutfit === out.id;
-                      return (
-                        <button
-                          key={out.id}
-                          type="button"
-                          disabled={!unlocked}
-                          onClick={() => equipOutfit(out.id)}
-                          className={`min-h-[54px] p-2 rounded-lg border text-left transition-all flex flex-col gap-0.5 ${
-                            equipped
-                              ? 'border-amber-300 bg-amber-500/20 ring-1 ring-amber-300'
-                              : unlocked
-                                ? 'border-slate-600 bg-slate-900 hover:bg-slate-800'
-                                : 'border-slate-800 bg-slate-950/80 opacity-55 cursor-not-allowed'
-                          }`}>
-                          <div className="flex items-center justify-between gap-1">
-                            <span
-                              className="w-3.5 h-3.5 rounded-full border border-white/60 shrink-0"
-                              style={{backgroundColor: out.clothesColor}}
-                            />
-                            <span className="text-[10px] font-black text-amber-200">
-                              {equipped
-                                ? t.equippedTag
-                                : unlocked
-                                  ? t.equipBtn
-                                  : `🔒${out.unlockCount}`}
-                            </span>
+                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1 space-y-2.5">
+                    {styleSubTab === 'outfits' && (
+                      <>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                          {PLAYER_OUTFITS.map((out) => {
+                            const unlocked = albumCount >= out.unlockCount;
+                            const equipped = selectedOutfit === out.id;
+                            return (
+                              <button
+                                key={out.id}
+                                type="button"
+                                disabled={!unlocked}
+                                onClick={() => equipOutfit(out.id)}
+                                className={`min-h-[60px] p-2 rounded-xl border-2 text-left transition-all flex flex-col gap-0.5 ${
+                                  equipped
+                                    ? 'border-amber-300 bg-amber-500/20 shadow-lg'
+                                    : unlocked
+                                      ? 'border-slate-700 bg-slate-900 hover:bg-slate-800'
+                                      : 'border-slate-800 bg-slate-950/80 opacity-55 cursor-not-allowed'
+                                }`}>
+                                <div className="flex items-center justify-between gap-1">
+                                  <span
+                                    className="w-4 h-4 rounded-full border border-white/70 shrink-0"
+                                    style={{backgroundColor: out.clothesColor}}
+                                  />
+                                  <span className="text-[10px] font-black text-amber-300">
+                                    {equipped
+                                      ? t.equippedTag
+                                      : unlocked
+                                        ? t.equipBtn
+                                        : `🔒${out.unlockCount}`}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] font-extrabold text-white truncate">
+                                  {lang === 'en' ? out.nameEn : out.nameJa}
+                                </div>
+                                <div className="text-[10px] text-slate-300 truncate">
+                                  {unlocked
+                                    ? lang === 'en'
+                                      ? out.perkEn
+                                      : out.perkJa
+                                    : t.unlockAt(out.unlockCount)}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="border-t border-slate-700 pt-2 space-y-1.5">
+                          <div className="text-xs font-black text-emerald-300">
+                            {t.disguiseRackTitle}
                           </div>
-                          <div className="text-[11px] font-extrabold text-white truncate">
-                            {lang === 'en' ? out.nameEn : out.nameJa}
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                            {COMEDY_DISGUISES.map((dg) => {
+                              const active = starterDisguise === dg.id;
+                              return (
+                                <button
+                                  key={dg.id}
+                                  type="button"
+                                  onClick={() => {
+                                    gameAudio.playConfirmSelect();
+                                    setStarterDisguise(dg.id);
+                                    saveStarterDisguise(dg.id);
+                                  }}
+                                  className={`min-h-[46px] p-1.5 rounded-xl border text-left text-[10px] font-black ${
+                                    active
+                                      ? 'bg-emerald-400 text-stone-950 border-white shadow'
+                                      : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
+                                  }`}>
+                                  <div className="truncate">
+                                    {dg.icon} {lang === 'en' ? dg.nameEn : dg.nameJa}
+                                  </div>
+                                  <div className="text-[9px] opacity-85 truncate">
+                                    {lang === 'en' ? dg.perkEn : dg.perkJa}
+                                  </div>
+                                </button>
+                              );
+                            })}
                           </div>
-                          <div className="text-[10px] text-slate-300 truncate">
-                            {unlocked
-                              ? lang === 'en'
-                                ? out.perkEn
-                                : out.perkJa
-                              : t.unlockAt(out.unlockCount)}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                        </div>
+                      </>
+                    )}
 
-                <div className="border-t border-slate-700 pt-2 space-y-1.5">
-                  <div className="text-xs font-black text-emerald-200">
-                    {t.disguiseRackTitle}
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                    {COMEDY_DISGUISES.map((dg) => {
-                      const active = starterDisguise === dg.id;
-                      return (
-                        <button
-                          key={dg.id}
-                          type="button"
-                          onClick={() => {
-                            gameAudio.playConfirmSelect();
-                            setStarterDisguise(dg.id);
-                            saveStarterDisguise(dg.id);
-                          }}
-                          className={`min-h-[44px] p-1.5 rounded-lg border text-left text-[10px] font-black ${
-                            active
-                              ? 'bg-emerald-400 text-stone-950 border-white shadow'
-                              : 'bg-slate-900 text-slate-200 border-slate-700 hover:bg-slate-800'
-                          }`}>
-                          <div className="truncate">
-                            {dg.icon} {lang === 'en' ? dg.nameEn : dg.nameJa}
+                    {styleSubTab === 'body' && (
+                      <div className="space-y-3">
+                        <div className="space-y-1.5">
+                          <div className="text-xs font-black text-amber-200">
+                            {lang === 'en' ? '🧍 Character Body Silhouette' : '🧍 キャラクター体型モデル'}
                           </div>
-                          <div className="text-[9px] opacity-85 truncate">
-                            {lang === 'en' ? dg.perkEn : dg.perkJa}
+                          <div className="grid grid-cols-3 gap-2">
+                            {(
+                              [
+                                ['athletic', lang === 'en' ? '🏃 Athletic' : '🏃 スリム男性'],
+                                ['feminine', lang === 'en' ? '💃 Feminine' : '💃 女性体型'],
+                                ['broad', lang === 'en' ? '💪 Broad' : '💪 ガッチリ'],
+                              ] as const
+                            ).map(([bt, lbl]) => (
+                              <button
+                                key={bt}
+                                type="button"
+                                onClick={() => {
+                                  gameAudio.playConfirmSelect();
+                                  setPlayerBodyType(bt);
+                                }}
+                                className={`min-h-[44px] px-2 py-2 rounded-xl border-2 text-xs font-black ${
+                                  playerBodyType === bt
+                                    ? 'bg-pink-400 text-stone-950 border-white shadow-lg'
+                                    : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
+                                }`}>
+                                {lbl}
+                              </button>
+                            ))}
                           </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                        </div>
+                        <div className="space-y-1.5">
+                          <div className="text-xs font-black text-pink-200">
+                            {lang === 'en'
+                              ? '✨ Rare Stage & Gala Cosplay'
+                              : '✨ レアコスプレ衣装（3D即時反映！）'}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            {(
+                              [
+                                ['none', lang === 'en' ? '👔 Normal Outfit' : '👔 通常衣装'],
+                                ['starlight_leotard', lang === 'en' ? '🌟 Ballet Leotard' : '🌟 ステージレオタード'],
+                                ['idol_stage', lang === 'en' ? '🎤 Idol Stage Dress' : '🎤 アイドル衣装'],
+                                ['phantom_gala', lang === 'en' ? '🌹 Gala Velvet Dress' : '🌹 夜会ベルベット'],
+                              ] as const
+                            ).map(([cid, clbl]) => (
+                              <button
+                                key={cid}
+                                type="button"
+                                onClick={() => {
+                                  gameAudio.playLevelUpStinger();
+                                  setPlayerCosplay(cid);
+                                }}
+                                className={`min-h-[44px] px-3 py-2 rounded-xl border-2 text-xs font-black truncate ${
+                                  playerCosplay === cid
+                                    ? 'bg-gradient-to-r from-pink-400 to-amber-300 text-stone-950 border-white shadow-lg'
+                                    : 'bg-slate-900 text-pink-100 border-pink-500/50 hover:bg-slate-800'
+                                }`}>
+                                {clbl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
-                <div className="border-t border-slate-700 pt-2 space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-black text-pink-200">
-                    <span>
-                      {t.accessoriesTitle}{' '}
-                      {lang === 'en' ? '(4 Slots!)' : '(4枠同時装備OK!)'}
-                    </span>
-                    <div className="flex gap-1 text-[10px]">
-                      {(['head', 'face', 'back', 'buddy'] as const).map((sl) => {
-                        const eq = ACCESSORIES.find((a) => a.id === accessoryLoadout[sl]);
-                        const slLbl =
-                          sl === 'head'
-                            ? lang === 'en'
-                              ? 'Head'
-                              : '頭'
-                            : sl === 'face'
-                              ? lang === 'en'
-                                ? 'Face'
-                                : '顔'
-                              : sl === 'back'
-                                ? lang === 'en'
-                                  ? 'Back'
-                                  : '背'
-                                : lang === 'en'
-                                  ? 'Pet'
-                                  : '相棒';
-                        return (
-                          <span
-                            key={sl}
-                            className="px-1.5 py-0.5 rounded bg-slate-900 border border-pink-400/60 text-amber-200">
-                            {slLbl}:{eq && eq.id !== 'none' ? eq.icon : '—'}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                    {ACCESSORIES.map((acc) => {
-                      const owned = unlockedAccessories.includes(acc.id);
-                      const equipped =
-                        acc.id === 'none'
-                          ? accessoryLoadout.head === 'none' &&
-                            accessoryLoadout.face === 'none' &&
-                            accessoryLoadout.back === 'none' &&
-                            accessoryLoadout.buddy === 'none'
-                          : accessoryLoadout[acc.slot] === acc.id;
-                      const canBuy = !owned && pressStars >= acc.starCost;
-                      return (
-                        <button
-                          key={acc.id}
-                          type="button"
-                          disabled={!owned && !canBuy}
-                          onClick={() => handleAccessoryClick(acc.id, acc.starCost)}
-                          className={`min-h-[46px] p-1.5 rounded-lg border text-left transition-all flex flex-col gap-0.5 ${
-                            equipped
-                              ? 'border-pink-300 bg-pink-500/25 ring-1 ring-pink-300'
-                              : owned
-                                ? 'border-slate-600 bg-slate-900 hover:bg-slate-800'
-                                : canBuy
-                                  ? 'border-amber-400 bg-amber-950/50 hover:bg-amber-900/60'
-                                  : 'border-slate-800 bg-slate-950/80 opacity-55 cursor-not-allowed'
-                          }`}>
-                          <div className="flex items-center justify-between text-[10px] font-black">
-                            <span>{acc.icon}</span>
-                            <span className="text-amber-300">
-                              {equipped
-                                ? t.equippedTag
-                                : owned
-                                  ? t.equipBtn
-                                  : `${acc.starCost}★`}
-                            </span>
+                    {styleSubTab === 'acc' && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-black text-pink-200">
+                          <span>{lang === 'en' ? '4-Slot 3D Accessories' : '4枠同時装備 3Dアクセ'}</span>
+                          <div className="flex gap-1 text-[10px]">
+                            {(['head', 'face', 'back', 'buddy'] as const).map((sl) => {
+                              const eq = ACCESSORIES.find((a) => a.id === accessoryLoadout[sl]);
+                              const slLbl =
+                                sl === 'head'
+                                  ? lang === 'en' ? 'Head' : '頭'
+                                  : sl === 'face'
+                                    ? lang === 'en' ? 'Face' : '顔'
+                                    : sl === 'back'
+                                      ? lang === 'en' ? 'Back' : '背'
+                                      : lang === 'en' ? 'Pet' : '相棒';
+                              return (
+                                <span
+                                  key={sl}
+                                  className="px-2 py-0.5 rounded bg-slate-900 border border-pink-400/60 text-amber-200">
+                                  {slLbl}:{eq && eq.id !== 'none' ? eq.icon : '—'}
+                                </span>
+                              );
+                            })}
                           </div>
-                          <div className="text-[10px] font-extrabold text-white truncate">
-                            {lang === 'en' ? acc.nameEn : acc.nameJa}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                          {ACCESSORIES.map((acc) => {
+                            const owned = unlockedAccessories.includes(acc.id);
+                            const equipped =
+                              acc.id === 'none'
+                                ? accessoryLoadout.head === 'none' &&
+                                  accessoryLoadout.face === 'none' &&
+                                  accessoryLoadout.back === 'none' &&
+                                  accessoryLoadout.buddy === 'none'
+                                : accessoryLoadout[acc.slot] === acc.id;
+                            const canBuy = !owned && pressStars >= acc.starCost;
+                            return (
+                              <button
+                                key={acc.id}
+                                type="button"
+                                disabled={!owned && !canBuy}
+                                onClick={() => handleAccessoryClick(acc.id, acc.starCost)}
+                                className={`min-h-[50px] p-2 rounded-xl border-2 text-left transition-all flex flex-col gap-0.5 ${
+                                  equipped
+                                    ? 'border-pink-300 bg-pink-500/25 shadow'
+                                    : owned
+                                      ? 'border-slate-700 bg-slate-900 hover:bg-slate-800'
+                                      : canBuy
+                                        ? 'border-amber-400 bg-amber-950/50 hover:bg-amber-900/60'
+                                        : 'border-slate-800 bg-slate-950/80 opacity-55 cursor-not-allowed'
+                                }`}>
+                                <div className="flex items-center justify-between text-xs font-black">
+                                  <span>{acc.icon}</span>
+                                  <span className="text-[10px] text-amber-300">
+                                    {equipped ? t.equippedTag : owned ? t.equipBtn : `${acc.starCost}★`}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] font-extrabold text-white truncate">
+                                  {lang === 'en' ? acc.nameEn : acc.nameJa}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
-                <div className="border-t border-slate-700 pt-2 space-y-1.5">
-                  <div className="text-xs font-black text-sky-200">
-                    {t.paletteTitle}
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                    {CUSTOM_PALETTES.map((pal) => {
-                      const owned = unlockedPalettes.includes(pal.id);
-                      const equipped = selectedPalette === pal.id;
-                      const canBuy = !owned && pressStars >= pal.starCost;
-                      return (
-                        <button
-                          key={pal.id}
-                          type="button"
-                          disabled={!owned && !canBuy}
-                          onClick={() => handlePaletteClick(pal.id, pal.starCost)}
-                          className={`min-h-[46px] p-1.5 rounded-lg border text-left transition-all flex flex-col gap-0.5 ${
-                            equipped
-                              ? 'border-sky-300 bg-sky-500/20 ring-1 ring-sky-300'
-                              : owned
-                                ? 'border-slate-600 bg-slate-900 hover:bg-slate-800'
-                                : canBuy
-                                  ? 'border-amber-400 bg-amber-950/50 hover:bg-amber-900/60'
-                                  : 'border-slate-800 bg-slate-950/80 opacity-55 cursor-not-allowed'
-                          }`}>
-                          <div className="flex items-center justify-between text-[10px] font-black">
-                            <span
-                              className="w-5 h-3 rounded-full border border-white/70"
-                              style={{
-                                background: `linear-gradient(135deg, ${pal.clothesColor} 50%, ${pal.pantsColor} 50%)`,
-                              }}
-                            />
-                            <span className="text-amber-300">
-                              {equipped
-                                ? t.equippedTag
-                                : owned
-                                  ? t.equipBtn
-                                  : `${pal.starCost}★`}
-                            </span>
-                          </div>
-                          <div className="text-[10px] font-extrabold text-white truncate">
-                            {lang === 'en' ? pal.nameEn : pal.nameJa}
-                          </div>
-                        </button>
-                      );
-                    })}
+                    {styleSubTab === 'colors' && (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {CUSTOM_PALETTES.map((pal) => {
+                          const owned = unlockedPalettes.includes(pal.id);
+                          const equipped = selectedPalette === pal.id;
+                          const canBuy = !owned && pressStars >= pal.starCost;
+                          return (
+                            <button
+                              key={pal.id}
+                              type="button"
+                              disabled={!owned && !canBuy}
+                              onClick={() => handlePaletteClick(pal.id, pal.starCost)}
+                              className={`min-h-[56px] p-2 rounded-xl border-2 text-left transition-all flex flex-col gap-1 ${
+                                equipped
+                                  ? 'border-sky-300 bg-sky-500/20 shadow'
+                                  : owned
+                                    ? 'border-slate-700 bg-slate-900 hover:bg-slate-800'
+                                    : canBuy
+                                      ? 'border-amber-400 bg-amber-950/50 hover:bg-amber-900/60'
+                                      : 'border-slate-800 bg-slate-950/80 opacity-55 cursor-not-allowed'
+                              }`}>
+                              <div className="flex items-center justify-between text-[10px] font-black">
+                                <span
+                                  className="w-8 h-4 rounded-full border border-white/80 shadow"
+                                  style={{
+                                    background: `linear-gradient(135deg, ${pal.clothesColor} 50%, ${pal.pantsColor} 50%)`,
+                                  }}
+                                />
+                                <span className="text-amber-300">
+                                  {equipped ? t.equippedTag : owned ? t.equipBtn : `${pal.starCost}★`}
+                                </span>
+                              </div>
+                              <div className="text-[11px] font-extrabold text-white truncate">
+                                {lang === 'en' ? pal.nameEn : pal.nameJa}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
             )}
 
-            {/* CAST PROFILE DOSSIER, PARTNER PICKER, QUOTES, RELATIONS & GRAND PARADE (#171–#200) */}
+            {/* Scrollable Body for Cast / Shelf / Shop / Trophies / Endings / Stats */}
+            {archiveTab !== 'album' && archiveTab !== 'style' && (
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
+
+            {/* TAB 3: ILLUSTRATED PRISON MUGSHOT CAST ENCYCLOPEDIA (2-Column Grid!) */}
             {archiveTab === 'cast' && (
-              <div className="space-y-2">
-                <div className="p-2 rounded-xl bg-gradient-to-r from-pink-950/90 to-amber-950/90 border border-pink-400/70 flex items-center justify-between gap-2 text-[10px]">
+              <div className="space-y-2.5">
+                <div className="p-2.5 rounded-xl bg-gradient-to-r from-pink-950/90 to-amber-950/90 border border-pink-400/70 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <span className="font-black text-pink-200 truncate">
                     {t.partnerBuffHint}
                   </span>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -6276,8 +6161,8 @@ export default function App() {
                         unlockCard('grand_cast_parade', true);
                         setIsCastParadeOpen(true);
                       }}
-                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-400 to-pink-400 text-stone-950 font-black text-[10px] shadow">
-                      {lang === 'en' ? '🎊 Parade' : '🎊 パレード'}
+                      className="min-h-[34px] px-3 py-1 rounded-lg bg-gradient-to-r from-amber-400 to-pink-400 text-stone-950 font-black text-[10px] shadow">
+                      {lang === 'en' ? '🎊 Parade' : '🎊 全員パレード'}
                     </button>
                     <button
                       type="button"
@@ -6286,91 +6171,85 @@ export default function App() {
                         unlockCard('midnight_credits_roll', true);
                         setIsCreditsOpen(true);
                       }}
-                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-gradient-to-r from-indigo-400 to-cyan-300 text-stone-950 font-black text-[10px] shadow">
+                      className="min-h-[34px] px-3 py-1 rounded-lg bg-gradient-to-r from-indigo-400 to-cyan-300 text-stone-950 font-black text-[10px] shadow">
                       {lang === 'en' ? '🎬 Credits' : '🎬 エンドロール'}
                     </button>
                   </div>
                 </div>
                 {activeCastQuote && (
-                  <div className="p-2 rounded-xl bg-amber-950/80 border border-amber-300 text-amber-100 text-[11px] font-black text-center">
+                  <div className="p-2 rounded-xl bg-amber-950/85 border border-amber-300 text-amber-100 text-xs font-black text-center">
                     {activeCastQuote}
                   </div>
                 )}
-                {CAST_PROFILES.map((ch) => {
-                  const hearts = affinityMap[ch.key] ?? 0;
-                  const isPartner = selectedPartner === ch.key;
-                  const met = castMetrics[ch.key];
-                  const quoteText =
-                    lang === 'en'
-                      ? ch.quoteEn || `\"See you on tomorrow’s front page, partner!\"`
-                      : ch.quoteJa || '「明日の朝刊一面、絶対飾ってみせようぜ！」';
-                  return (
-                    <div
-                      key={ch.key}
-                      className={`p-2 rounded-xl border flex items-start gap-2 ${
-                        isPartner
-                          ? 'bg-pink-950/45 border-pink-400'
-                          : 'bg-slate-900 border-slate-700'
-                      }`}>
-                      <span className="text-xl leading-none shrink-0 mt-0.5">
-                        {ch.icon}
-                      </span>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-black text-amber-200 truncate">
-                            {lang === 'en' ? ch.nameEn : ch.nameJa}
-                          </span>
-                          <span className="shrink-0 text-[10px] font-black text-pink-400">
-                            {'♥'.repeat(hearts)}
-                            {'♡'.repeat(5 - hearts)}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-slate-300">
-                          {lang === 'en' ? ch.traitEn : ch.traitJa}
-                        </div>
-                        <div className="text-[10px] text-pink-200 font-bold">
-                          💡 {lang === 'en' ? ch.weaknessEn : ch.weaknessJa}
-                        </div>
-                        {(ch.relationJa || ch.relationEn) && (
-                          <div className="text-[9px] text-cyan-200 font-bold">
-                            {t.castRelationLabel}{' '}
-                            {lang === 'en' ? ch.relationEn : ch.relationJa}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {CAST_PROFILES.map((ch) => {
+                    const hearts = affinityMap[ch.key] ?? 0;
+                    const isPartner = selectedPartner === ch.key;
+                    const met = castMetrics[ch.key];
+                    const quoteText =
+                      lang === 'en'
+                        ? ch.quoteEn || `"See you on tomorrow’s front page, partner!"`
+                        : ch.quoteJa || '「明日の朝刊一面、絶対飾ってみせようぜ！」';
+                    return (
+                      <div
+                        key={ch.key}
+                        className={`p-2.5 rounded-xl border-2 flex items-start gap-2.5 ${
+                          isPartner
+                            ? 'bg-pink-950/45 border-pink-400 shadow-lg'
+                            : 'bg-slate-900/95 border-slate-700'
+                        }`}>
+                        <CastMugshotPortrait profile={ch} />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-black text-amber-200 truncate">
+                              {lang === 'en' ? ch.nameEn : ch.nameJa}
+                            </span>
+                            <span className="shrink-0 text-[10px] font-black text-pink-400">
+                              {'♥'.repeat(hearts)}
+                              {'♡'.repeat(5 - hearts)}
+                            </span>
                           </div>
-                        )}
-                        <div className="flex flex-wrap items-center justify-between gap-1 pt-1">
-                          <span className="text-[9px] text-slate-400 font-mono">
-                            👁️{met?.encounters ?? 0} 💌{met?.romances ?? 0} 🍌{met?.slips ?? 0}
-                          </span>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                gameAudio.playConfirmSelect();
-                                setActiveCastQuote(`${ch.icon} ${quoteText}`);
-                              }}
-                              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-200 text-[9px] font-black">
-                              {t.castQuoteBtn}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                gameAudio.playLevelUpStinger();
-                                setSelectedPartner(ch.key);
-                                saveSelectedPartner(ch.key);
-                              }}
-                              className={`px-1.5 py-0.5 rounded border text-[9px] font-black ${
-                                isPartner
-                                  ? 'bg-pink-400 text-stone-950 border-white'
-                                  : 'bg-slate-800 hover:bg-slate-700 text-pink-200 border-pink-500/60'
-                              }`}>
-                              {isPartner ? t.partnerActiveTag : t.partnerPickBtn}
-                            </button>
+                          <div className="text-[10px] font-bold text-slate-300 line-clamp-2">
+                            {lang === 'en' ? ch.traitEn : ch.traitJa}
+                          </div>
+                          <div className="text-[10px] text-pink-200 font-bold truncate">
+                            💡 {lang === 'en' ? ch.weaknessEn : ch.weaknessJa}
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-1 pt-1">
+                            <span className="text-[9px] text-slate-400 font-mono">
+                              👁️{met?.encounters ?? 0} 💌{met?.romances ?? 0} 🍌{met?.slips ?? 0}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  gameAudio.playConfirmSelect();
+                                  setActiveCastQuote(`${ch.icon} ${quoteText}`);
+                                }}
+                                className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-200 text-[9px] font-black">
+                                {t.castQuoteBtn}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  gameAudio.playLevelUpStinger();
+                                  setSelectedPartner(ch.key);
+                                  saveSelectedPartner(ch.key);
+                                }}
+                                className={`px-2 py-0.5 rounded border text-[9px] font-black ${
+                                  isPartner
+                                    ? 'bg-pink-400 text-stone-950 border-white'
+                                    : 'bg-slate-800 hover:bg-slate-700 text-pink-200 border-pink-500/60'
+                                }`}>
+                                {isPartner ? t.partnerActiveTag : t.partnerPickBtn}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             )}
 
@@ -6385,7 +6264,7 @@ export default function App() {
                       unlockCard('comic_4panel_extra', true);
                       setIsComicOpen(true);
                     }}
-                    className="py-1.5 px-2 rounded-xl bg-gradient-to-r from-amber-400 to-rose-400 text-stone-950 font-black text-[11px] shadow">
+                    className="py-2 px-2 rounded-xl bg-gradient-to-r from-amber-400 to-rose-400 text-stone-950 font-black text-xs shadow">
                     {t.comic4Btn}
                   </button>
                   <button
@@ -6397,7 +6276,7 @@ export default function App() {
                       setTheaterAuto(true);
                       setIsTheaterOpen(true);
                     }}
-                    className="py-1.5 px-2 rounded-xl bg-gradient-to-r from-indigo-400 to-fuchsia-400 text-stone-950 font-black text-[11px] shadow">
+                    className="py-2 px-2 rounded-xl bg-gradient-to-r from-indigo-400 to-fuchsia-400 text-stone-950 font-black text-xs shadow">
                     {t.theaterBtn}
                   </button>
                 </div>
@@ -6406,11 +6285,11 @@ export default function App() {
                     {t.shelfEmpty}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                     {tabloidShelf.map((iss) => (
                       <div
                         key={iss.id}
-                        className="bg-[#f6eedc] text-stone-900 border-2 border-stone-900 rounded-lg p-2 flex flex-col gap-1 shadow">
+                        className="bg-[#f6eedc] text-stone-900 border-2 border-stone-900 rounded-xl p-2 flex flex-col gap-1.5 shadow">
                         <div className="flex items-center justify-between text-[10px] font-black border-b border-stone-800/40 pb-0.5">
                           <span>
                             {t.issuePrefix(iss.issueNumber)} • {iss.stageName}
@@ -6418,7 +6297,7 @@ export default function App() {
                           <span className="text-rose-700">{iss.score}pt</span>
                         </div>
                         <div
-                          className="text-[11px] font-black truncate"
+                          className="text-xs font-black truncate"
                           style={{fontFamily: THEME.headlineFont}}>
                           {iss.headline}
                         </div>
@@ -6457,307 +6336,78 @@ export default function App() {
               </div>
             )}
 
-            {/* SECRET BACK-ALLEY UPGRADE SHOP & 3D ACCESSORIES BOUTIQUE */}
+            {/* TAB 5: ATMOSPHERIC UNDERGROUND BLACK MARKET SHOP */}
             {archiveTab === 'shop' && (
-              <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-1.5">
-                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-amber-950/60 border border-amber-400/70">
-                    <span className="text-[11px] font-black text-amber-200">
-                      {t.bankLabel}
-                    </span>
-                    <span className="text-sm font-black text-yellow-300">
-                      {scoopBank} pt
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-pink-950/60 border border-pink-400/70">
-                    <span className="text-[11px] font-black text-pink-200">
-                      {t.starsLabel}
-                    </span>
-                    <span className="text-sm font-black text-amber-300">
-                      {pressStars} ★
-                    </span>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    disabled={pressStars < 50}
-                    onClick={() => {
-                      if (pressStars < 50) return;
-                      gameAudio.playCoinPickup();
-                      const ns = pressStars - 50;
-                      const nb = scoopBank + 300;
-                      setPressStars(ns);
-                      savePressStars(ns);
-                      setScoopBank(nb);
-                      saveScoopBank(nb);
-                    }}
-                    className={`py-1 px-2 rounded-lg border text-[10px] font-black ${
-                      pressStars >= 50
-                        ? 'bg-amber-900/80 hover:bg-amber-800 border-amber-400 text-amber-100'
-                        : 'bg-slate-900 border-slate-700 text-slate-500 cursor-not-allowed'
-                    }`}>
-                    🔄 {t.exchangeStarToPt}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={scoopBank < 300}
-                    onClick={() => {
-                      if (scoopBank < 300) return;
-                      gameAudio.playCoinPickup();
-                      const nb = scoopBank - 300;
-                      const ns = pressStars + 40;
-                      setScoopBank(nb);
-                      saveScoopBank(nb);
-                      setPressStars(ns);
-                      savePressStars(ns);
-                    }}
-                    className={`py-1 px-2 rounded-lg border text-[10px] font-black ${
-                      scoopBank >= 300
-                        ? 'bg-pink-900/80 hover:bg-pink-800 border-pink-400 text-pink-100'
-                        : 'bg-slate-900 border-slate-700 text-slate-500 cursor-not-allowed'
-                    }`}>
-                    🔄 {t.exchangePtToStar}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={openSponsorBreak}
-                  className="w-full py-1.5 px-3 rounded-xl bg-gradient-to-r from-amber-500/30 to-pink-500/30 hover:from-amber-500/45 hover:to-pink-500/45 border border-amber-300 text-amber-100 text-xs font-black">
-                  {t.sponsorRewardBtn}
-                </button>
-                {/* #291–#295 Gadget Fusion Crafting Bench + #231–#245 Starter Comedy Disguise Rack */}
-                <div className="border-t border-slate-700 pt-2 space-y-1.5">
-                  <div className="text-xs font-black text-amber-200">
-                    {t.craftLabTitle}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        {
-                          id: 'love_party',
-                          cost: 220,
-                          labelJa: '💘 泡+紙吹雪パック',
-                          labelEn: '💘 Bubble+Confetti',
-                          apply: () => {
-                            craftedBonusRef.current.bubble += 1;
-                            craftedBonusRef.current.confetti += 1;
-                          },
-                        },
-                        {
-                          id: 'disco_prank',
-                          cost: 240,
-                          labelJa: '🪩 ディスコ+ブーブー',
-                          labelEn: '🪩 Disco+Whoopee',
-                          apply: () => {
-                            craftedBonusRef.current.disco += 1;
-                            craftedBonusRef.current.whoopee += 1;
-                          },
-                        },
-                        {
-                          id: 'phantom_pro',
-                          cost: 260,
-                          labelJa: '🪝 フック+反射シールド',
-                          labelEn: '🪝 Grapple+Shield',
-                          apply: () => {
-                            craftedBonusRef.current.grapple += 1;
-                            craftedBonusRef.current.shield += 1;
-                          },
-                        },
-                      ] as const
-                    ).map((rec) => {
-                      const canCraft = scoopBank >= rec.cost;
-                      return (
-                        <button
-                          key={rec.id}
-                          type="button"
-                          disabled={!canCraft}
-                          onClick={() => {
-                            if (scoopBank < rec.cost) return;
-                            const nb = scoopBank - rec.cost;
-                            setScoopBank(nb);
-                            saveScoopBank(nb);
-                            rec.apply();
-                            saveCraftedBonus({...craftedBonusRef.current});
-                            unlockCard('master_gadget_crafter', true);
-                            unlockAchievement('gadget_crafter_pro');
-                            gameAudio.playLevelUpStinger();
-                            showToast(
-                              lang === 'en'
-                                ? `🛠️ Crafted ${rec.labelEn} (Next Run)!`
-                                : `🛠️ 合成完了: ${rec.labelJa} (+次回出撃1回装備)!`,
-                              2600,
-                            );
-                          }}
-                          className={`p-1.5 rounded-lg border text-[10px] font-black flex flex-col items-center gap-0.5 ${
-                            canCraft
-                              ? 'bg-gradient-to-br from-amber-900/90 to-fuchsia-950/90 border-amber-300 text-amber-100 hover:brightness-110'
-                              : 'bg-slate-900 border-slate-700 text-slate-500 cursor-not-allowed'
-                          }`}>
-                          <span>{lang === 'en' ? rec.labelEn : rec.labelJa}</span>
-                          <span className="text-[9px] text-yellow-300">{rec.cost} pt</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="text-[10px] font-black text-cyan-200 pt-1">
-                    {t.masteryBadgeTitle}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {[
-                      ['whoopee_cushion', '💨'],
-                      ['confetti_cannon', '🎉'],
-                      ['disco_ball', '🪩'],
-                      ['grapple_hook', '🪝'],
-                      ['mirror_shield', '🛡️'],
-                      ['rubber_chicken', '🐥'],
-                      ['bubble_machine', '🫧'],
-                    ].map(([gk, ic]) => {
-                      const cnt = gadgetMastery[gk] ?? 0;
-                      const tier = getMasteryTier(cnt);
-                      return (
-                        <span
-                          key={gk}
-                          className={`px-2 py-0.5 rounded border text-[10px] font-black ${
-                            tier === 'gold'
-                              ? 'bg-amber-400 text-stone-950 border-white'
-                              : tier === 'silver'
-                                ? 'bg-slate-300 text-stone-950 border-white'
-                                : tier === 'bronze'
-                                  ? 'bg-amber-800 text-amber-100 border-amber-400'
-                                  : 'bg-slate-900 text-slate-400 border-slate-700'
-                          }`}>
-                          {ic} {cnt}
-                          {tier === 'gold' ? '🥇' : tier === 'silver' ? '🥈' : tier === 'bronze' ? '🥉' : ''}
-                        </span>
-                      );
-                    })}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      setArchiveTab('style');
-                    }}
-                    className="w-full min-h-[38px] mt-1 py-1.5 px-3 rounded-xl bg-violet-950/90 hover:bg-violet-900 border border-violet-400 text-violet-100 text-xs font-black">
-                    {lang === 'en'
-                      ? '👗 Open Unified Style Boutique (Outfits, Accessories & Colors) →'
-                      : '👗 衣装・変装・3Dアクセ・カラー変更は「着せ替え」タブへ →'}
-                  </button>
-                </div>
-
-                <div className="space-y-2 border-t border-slate-700 pt-2">
-                  {SHOP_UPGRADES.map((up) => {
-                    const lv = upgrades[up.id];
-                    const isMax = lv >= up.maxLevel;
-                    const cost = up.baseCost * (lv + 1);
-                    const canAfford = !isMax && scoopBank >= cost;
-                    return (
-                      <div
-                        key={up.id}
-                        className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-900 border border-slate-700">
-                        <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-black text-white flex items-center gap-1.5">
-                            <span>{up.icon}</span>
-                            <span>
-                              {lang === 'en' ? up.nameEn : up.nameJa}
-                            </span>
-                            <span className="px-1.5 py-0 rounded bg-amber-500/20 text-amber-300 text-[10px]">
-                              Lv {lv}/{up.maxLevel}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-300">
-                            {lang === 'en' ? up.descEn : up.descJa}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={isMax || !canAfford}
-                          onClick={() => buyUpgrade(up.id)}
-                          className={`shrink-0 min-h-[40px] px-3 py-1.5 rounded-lg font-black text-xs transition-all ${
-                            isMax
-                              ? 'bg-emerald-900/70 text-emerald-200 border border-emerald-500/60 cursor-default'
-                              : canAfford
-                                ? 'bg-amber-400 hover:bg-amber-300 text-stone-950 shadow'
-                                : 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
-                          }`}>
-                          {isMax ? t.maxLvLabel : `${cost} pt`}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <BlackMarketShopPanel
+                lang={lang}
+                scoopBank={scoopBank}
+                pressStars={pressStars}
+                upgrades={upgrades}
+                gadgetMastery={gadgetMastery}
+                onBuyUpgrade={buyUpgrade}
+                onExchangeStarToPt={() => {
+                  if (pressStars < 50) return;
+                  gameAudio.playCoinPickup();
+                  const ns = pressStars - 50;
+                  const nb = scoopBank + 300;
+                  setPressStars(ns);
+                  savePressStars(ns);
+                  setScoopBank(nb);
+                  saveScoopBank(nb);
+                }}
+                onExchangePtToStar={() => {
+                  if (scoopBank < 300) return;
+                  gameAudio.playCoinPickup();
+                  const nb = scoopBank - 300;
+                  const ns = pressStars + 40;
+                  setScoopBank(nb);
+                  saveScoopBank(nb);
+                  setPressStars(ns);
+                  savePressStars(ns);
+                }}
+                onOpenSponsor={openSponsorBreak}
+                onCraftPack={(packId, cost) => {
+                  if (scoopBank < cost) return;
+                  const nb = scoopBank - cost;
+                  setScoopBank(nb);
+                  saveScoopBank(nb);
+                  if (packId === 'love_party') {
+                    craftedBonusRef.current.bubble += 1;
+                    craftedBonusRef.current.confetti += 1;
+                  } else if (packId === 'disco_prank') {
+                    craftedBonusRef.current.disco += 1;
+                    craftedBonusRef.current.whoopee += 1;
+                  } else {
+                    craftedBonusRef.current.grapple += 1;
+                    craftedBonusRef.current.shield += 1;
+                  }
+                  saveCraftedBonus({...craftedBonusRef.current});
+                  unlockCard('master_gadget_crafter', true);
+                  unlockAchievement('gadget_crafter_pro');
+                  gameAudio.playLevelUpStinger();
+                  showToast(
+                    lang === 'en'
+                      ? '🛠️ Contraband Pack Ready for Next Night!'
+                      : '🛠️ 裏クラフト完了！次回の潜入バッグへ装備！',
+                    2600,
+                  );
+                }}
+                onOpenStyleTab={() => {
+                  gameAudio.playCrispClick();
+                  setArchiveTab('style');
+                }}
+              />
             )}
 
-            {/* CHALLENGE TROPHIES & FREE SEASON REWARD TRACK TAB */}
+            {/* TAB 6: LUXURY OBSIDIAN & CHAMPAGNE-GOLD ACHIEVEMENTS SHOWCASE */}
             {archiveTab === 'trophies' && (
-              <div className="space-y-2.5">
-                <div className="bg-slate-900/90 border border-amber-400/50 rounded-xl p-2 space-y-1.5">
-                  <div className="flex items-center justify-between text-xs font-black text-amber-200">
-                    <span>{t.seasonTitle}</span>
-                    <span>{careerStats.totalScoopPts} pt</span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1">
-                    {SEASON_TRACK.map((tier) => {
-                      const reached = careerStats.totalScoopPts >= tier.reqPts;
-                      const claimed = seasonClaimed.includes(tier.level);
-                      return (
-                        <button
-                          key={tier.level}
-                          type="button"
-                          disabled={!reached || claimed}
-                          onClick={() =>
-                            claimSeasonTier(tier.level, tier.starsReward)
-                          }
-                          className={`p-1 rounded-lg border text-[9px] font-black flex flex-col items-center leading-tight ${
-                            claimed
-                              ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-200'
-                              : reached
-                                ? 'bg-amber-400 text-stone-950 border-white animate-pulse'
-                                : 'bg-slate-950/80 border-slate-800 text-slate-500 cursor-not-allowed'
-                          }`}>
-                          <span>Lv.{tier.level}</span>
-                          <span>+{tier.starsReward}★</span>
-                          <span className="text-[8px] opacity-85">
-                            {claimed
-                              ? t.seasonClaimed
-                              : reached
-                                ? t.seasonClaimBtn
-                                : `${tier.reqPts}`}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {ACHIEVEMENTS.map((ach) => {
-                  const done = achievements.includes(ach.id);
-                  return (
-                    <div
-                      key={ach.id}
-                      className={`p-2.5 rounded-xl border flex items-start gap-2 ${
-                        done
-                          ? 'bg-emerald-950/60 border-emerald-400/80'
-                          : 'bg-slate-900/80 border-slate-700 opacity-75'
-                      }`}>
-                      <span className="text-xl leading-none shrink-0">
-                        {done ? ach.icon : '🔒'}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-xs font-black text-white truncate">
-                          {lang === 'en' ? ach.titleEn : ach.titleJa}
-                        </div>
-                        <div className="text-[10px] text-slate-300 leading-snug">
-                          {lang === 'en' ? ach.descEn : ach.descJa}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                  })}
-                </div>
-              </div>
+              <LuxuryTrophyPanel
+                lang={lang}
+                achievements={achievements}
+                totalScoopPts={careerStats.totalScoopPts}
+                seasonClaimed={seasonClaimed}
+                onClaimSeasonTier={claimSeasonTier}
+              />
             )}
 
             {/* #685–#700 COLLECTIBLE 8-ENDING GALLERY TAB */}
@@ -7121,6 +6771,8 @@ export default function App() {
                     </button>
                   </div>
                   <textarea
+                    id="save-backup-code"
+                    name="backupCode"
                     value={backupCodeText}
                     onChange={(e) => setBackupCodeText(e.target.value)}
                     rows={2}
@@ -7149,17 +6801,6 @@ export default function App() {
               </div>
             )}
 
-            <button
-              type="button"
-              autoFocus
-              onClick={() => {
-                gameAudio.playCrispClick();
-                setConfirmResetStep(false);
-                setIsAlbumOpen(false);
-              }}
-              className="shrink-0 w-full min-h-[42px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-sm sm:text-base transition-colors">
-              {t.closeBtn}
-            </button>
           </div>
         </MenuOverlay>
       )}
@@ -7169,8 +6810,9 @@ export default function App() {
         <MenuOverlay
           tone="neutral"
           zIndex={60}
+          maxWidthClass="max-w-3xl"
           onBackdropClick={() => setIsPosterOpen(false)}>
-          <div className="w-full max-w-2xl max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#f6eedc] text-stone-900 border-4 border-stone-900 rounded-xl p-4 sm:p-5 gap-2.5 shadow-2xl">
+          <div className="w-full max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#f6eedc] text-stone-900 border-4 border-stone-900 rounded-xl p-4 sm:p-5 gap-2.5 shadow-2xl">
             <div className="w-full border-y-2 border-stone-900 py-1 flex items-center justify-between text-[11px] font-black tracking-wider">
               <span>{t.posterHeader}</span>
               <span
@@ -7278,186 +6920,27 @@ export default function App() {
         onComplete={() => setPressClimaxActive(false)}
       />
 
-      {/* LEVEL COMPLETE */}
-      {gameState.status === 'LEVEL_COMPLETE' && !pressClimaxActive && (
-        <MenuOverlay tone="victory" zIndex={40}>
-          <div
-            className={`w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center border-4 rounded-xl p-4 [@media(max-height:450px)]:p-3 gap-2 [@media(max-height:450px)]:gap-1.5 shadow-2xl ${paperCardClass}`}>
-            <div className="w-full border-b-2 border-current pb-1 flex justify-between items-center text-[11px] font-black tracking-wider">
-              <span className="truncate">
-                {paperName.trim() || t.extraHeader}
-              </span>
-              <span className="shrink-0">
-                {stageDisplayName} {t.stageCleared}
-              </span>
-            </div>
-            <div className="w-full flex items-center justify-between gap-2 text-[10px] font-black opacity-90">
-              <span className="truncate">🗞️ {t.paperCirculation(paperCopies)}</span>
-              <Suspense fallback={null}>
-                <PaperStyleSwatches
-                  paperStyle={paperStyle}
-                  lang={lang}
-                  onChange={(ps) => {
-                    setPaperStyle(ps);
-                    savePaperStyle(ps);
-                  }}
-                />
-              </Suspense>
-            </div>
-            <h2
-              className="text-lg sm:text-xl [@media(max-height:450px)]:text-base font-black text-center leading-tight"
-              style={{fontFamily: THEME.headlineFont}}>
-              {gachaHeadline || t.extraTitle}
-            </h2>
-            {lastRecordDeltaSec !== null && (
-              <div className="px-3 py-0.5 rounded-full bg-emerald-700 text-amber-200 text-xs font-black animate-bounce">
-                {t.newRecordBadge(lastRecordDeltaSec)}
-              </div>
-            )}
-            <StagePhotoContactSheet
-              photos={stagePhotos}
-              lang={lang}
-              isDarkPaper={isDarkPaper}
-              onOpenFullGallery={() => {
-                gameAudio.playCrispClick();
-                setIsPhotoGalleryOpen(true);
-              }}
-            />
-            {stagePhotos.length === 0 && (
-              <Suspense fallback={null}>
-                <NewspaperScoopPhoto
-                  cardId={displayedPaperCard}
-                  lang={lang}
-                  foil={foilCards.includes(displayedPaperCard)}
-                  customStamp={displayedPaperStamp}
-                />
-              </Suspense>
-            )}
-            <div className="w-full flex items-center justify-around bg-stone-900 text-amber-300 rounded-lg py-1.5 px-2 text-xs font-black">
-              <span>{gameState.score}pt</span>
-              <span>{alignLabel}</span>
-              <span>♥{stats.coupleCount}</span>
-              <span>💔{stats.triangleCount}</span>
-              <span>📸{albumCount}/{albumTotal}</span>
-            </div>
-            <div className="w-full flex gap-2">
-              <button
-                type="button"
-                autoFocus
-                data-testid="start-button"
-                onClick={startNextLevel}
-                className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-pink-400 hover:from-amber-300 hover:to-pink-300 text-stone-950 font-black text-sm sm:text-base flex items-center justify-center gap-1.5 shadow-lg">
-                <Play size={18} />
-                {t.nextFloorBtn}
-              </button>
-              <button
-                type="button"
-                onClick={quitToMenu}
-                aria-label={t.toTitleBtn}
-                className="shrink-0 min-h-[48px] px-3 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-amber-200 font-black text-xs flex items-center justify-center gap-1 shadow-lg">
-                <Home size={16} />
-                <span className="max-[380px]:hidden">{t.toTitleBtn}</span>
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                gameAudio.playCrispClick();
-                setShowPaperExtras((v) => !v);
-              }}
-              className={`w-full min-h-[38px] py-1.5 px-2 rounded-lg border text-xs font-black ${paperSubBoxCls}`}>
-              {showPaperExtras
-                ? lang === 'en'
-                  ? '▲ Hide Editor, PNG & Reader Mail'
-                  : '▲ 朝刊編集・PNG保存・読者反響をたたむ'
-                : lang === 'en'
-                  ? '🛠️ Open Editor, PNG, 4-Panel Comic & Reader Mail ▼'
-                  : '🛠️ 朝刊編集・PNG保存・4コマ・読者反響をひらく ▼'}
-            </button>
-            {showPaperExtras && (
-              <Suspense fallback={null}>
-                <NewspaperExtrasPanel
-                  lang={lang}
-                  isVictory={false}
-                isDarkPaper={isDarkPaper}
-                paperSubBoxCls={paperSubBoxCls}
-                paperMutedTextCls={paperMutedTextCls}
-                displayedPaperCard={displayedPaperCard}
-                displayedPaperStamp={displayedPaperStamp}
-                customPhotoIdx={customPhotoIdx}
-                customPhotoPoolLen={customPhotoPool.length}
-                digestPlaying={digestPlaying}
-                gachaHeadline={gachaHeadline}
-                fallbackHeadline={t.extraTitle}
-                foil={foilCards.includes(displayedPaperCard)}
-                penName={penName}
-                paperName={paperName}
-                paperStyle={paperStyle}
-                relationLinks={relationLinks}
-                mvpSummary={mvpSummary}
-                timelineEvents={timelineEvents}
-                readerMails={readerMails}
-                topScoops={topScoops}
-                onSwapPhoto={() => {
-                  gameAudio.playCrispClick();
-                  setDigestPlaying(false);
-                  setCustomPhotoIdx((i) => i + 1);
-                }}
-                onToggleDigest={() => {
-                  gameAudio.playCrispClick();
-                  setDigestPlaying((p) => !p);
-                }}
-                onCycleStamp={() => {
-                  gameAudio.playCrispClick();
-                  setCustomStampIdx((i) => i + 1);
-                }}
-                onHeadlineChange={setGachaHeadline}
-                onOpenComic={() => {
-                  gameAudio.playLevelUpStinger();
-                  unlockCard('comic_4panel_extra', true);
-                  setIsComicOpen(true);
-                }}
-                onCopySummary={copyRunSummaryText}
-              />
-              </Suspense>
-            )}
-          </div>
-        </MenuOverlay>
-      )}
-
-      {/* VICTORY */}
-      {gameState.status === 'VICTORY' && !pressClimaxActive && (
-        <MenuOverlay tone="victory" zIndex={40}>
-          <div
-            className={`w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center border-4 rounded-xl p-4 [@media(max-height:450px)]:p-3 gap-2 [@media(max-height:450px)]:gap-1.5 shadow-2xl ${paperCardClass}`}>
-            <div className="w-full border-y-2 border-current py-1 flex justify-between items-center text-[10px] sm:text-[11px] font-black gap-1">
-              <span className="truncate">
-                {reporterRank.icon} {paperName.trim() || t.morningHeader}
-                {penName.trim() ? ` • ✍️${penName.trim()}` : ''}
-                {rtaMode ? ` • 🏁${formatTime(rtaTotalSec)}` : ''}
-              </span>
-              <span className="shrink-0 px-2 py-0.5 bg-rose-700 text-white rounded">
-                {headlineData.badge}
-              </span>
-            </div>
-            <div className="w-full flex items-center justify-between gap-2 text-[10px] font-black opacity-90">
-              <span className="truncate">🗞️ {t.paperCirculation(paperCopies)}</span>
-              <Suspense fallback={null}>
-                <PaperStyleSwatches
-                  paperStyle={paperStyle}
-                  lang={lang}
-                  onChange={(ps) => {
-                    setPaperStyle(ps);
-                    savePaperStyle(ps);
-                  }}
-                />
-              </Suspense>
-            </div>
-            <h1
-              className="text-lg sm:text-xl [@media(max-height:450px)]:text-base font-black text-center leading-snug"
-              style={{fontFamily: THEME.headlineFont}}>
-              {gachaHeadline ||
-                (playMode === 'tag_60'
+      {/* v8.7 TWO-STEP CLEAR FLOW — STEP 1: DEDICATED STANDALONE MORNING NEWSPAPER BROADSHEET! */}
+      {(gameState.status === 'LEVEL_COMPLETE' ||
+        gameState.status === 'VICTORY') &&
+        !pressClimaxActive &&
+        clearStep === 'newspaper' && (() => {
+          const isVic = gameState.status === 'VICTORY';
+          const activePhotos = isVic
+            ? stagePhotos.length > 0
+              ? stagePhotos
+              : capturedPhotos.slice(0, 6)
+            : stagePhotos;
+          const sortedPhotos = [...activePhotos].sort((a, b) => b.score - a.score);
+          const leadPhoto = selectedLeadPhoto ?? sortedPhotos[0];
+          const secondPhoto =
+            sortedPhotos.find((p) => p.id !== leadPhoto?.id) ?? sortedPhotos[1];
+          const paperHeadline =
+            gachaHeadline ||
+            (selectedLeadPhoto
+              ? selectedLeadPhoto.headline
+              : isVic
+                ? playMode === 'tag_60'
                   ? t.tagCompleteTitle
                   : playMode === 'sprint_60'
                     ? t.sprintCompleteTitle
@@ -7467,156 +6950,866 @@ export default function App() {
                         ? t.safariCompleteTitle
                         : playMode === 'boss_gauntlet'
                           ? t.bossGauntletCompleteTitle
-                          : headlineData.title)}
-            </h1>
-            {lastRecordDeltaSec !== null && (
-              <div className="px-3 py-0.5 rounded-full bg-emerald-700 text-amber-200 text-xs font-black animate-bounce">
-                {t.newRecordBadge(lastRecordDeltaSec)}
-              </div>
-            )}
+                          : headlineData.title
+                : t.extraTitle);
+          const buzzReplies = generateNetizenBuzzReplies(
+            selectedLeadPhoto ? [selectedLeadPhoto] : activePhotos,
+            lang,
+          );
+          const editorReview = computeChiefEditorReview({
+            score: gameState.score,
+            targetScoop: currentStage.targetScoop,
+            bestPhotoRank: leadPhoto?.rank,
+            zeroAlerts: lastClearReward.zeroAlerts,
+            photoCount: activePhotos.length,
+            lang,
+          });
+          // v9.5 Idea #5: Real Sequential Issue Volume Number & Formatted Date Stamp!
+          const issueVol = Math.max(1, tabloidShelf.length);
+          const nowDt = new Date();
+          const issueDate = `${nowDt.getFullYear()}.${String(nowDt.getMonth() + 1).padStart(2, '0')}.${String(nowDt.getDate()).padStart(2, '0')}`;
 
-            <StagePhotoContactSheet
-              photos={stagePhotos.length > 0 ? stagePhotos : capturedPhotos.slice(0, 6)}
-              lang={lang}
-              isDarkPaper={isDarkPaper}
-              onOpenFullGallery={() => {
-                gameAudio.playCrispClick();
-                setIsPhotoGalleryOpen(true);
-              }}
-            />
-            {stagePhotos.length === 0 && capturedPhotos.length === 0 && (
-              <Suspense fallback={null}>
-                <NewspaperScoopPhoto
-                  cardId={displayedPaperCard}
+          return (
+            <MenuOverlay tone="victory" zIndex={40} maxWidthClass="max-w-4xl">
+              <div
+                style={{
+                  animation:
+                    'prNewspaperUnfold 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards',
+                }}
+                className={`relative w-full max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col border-4 rounded-2xl p-4 sm:p-5 [@media(max-height:450px)]:p-2.5 gap-3 shadow-[0_28px_80px_rgba(0,0,0,0.85)] ${
+                  paperLayout === 'gossip'
+                    ? 'bg-gradient-to-b from-rose-50 via-pink-50 to-amber-50 text-rose-950 border-rose-600'
+                    : paperLayout === 'cinema'
+                      ? 'bg-[#0b0e1c] text-amber-100 border-amber-400'
+                      : paperCardClass
+                }`}>
+                {/* Dedicated Editorial Red-Ink Stamp Slam */}
+                <div
+                  style={{
+                    animation:
+                      'prInkStampSlam 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.25s both',
+                  }}
+                  className="hidden sm:flex pointer-events-none absolute top-14 right-6 z-10 px-3 py-1 rounded-lg border-4 border-rose-700/90 text-rose-700 font-black text-xs tracking-widest bg-[#f6eedc]/90 shadow-lg">
+                  {isVic
+                    ? lang === 'en'
+                      ? '★ FRONT PAGE MONOPOLY!! ★'
+                      : '★ 朝刊一面・完全独占!! ★'
+                    : lang === 'en'
+                      ? '★ EXTRA EDITION PRINTED! ★'
+                      : '★ 号外スクープ刷上!! ★'}
+                </div>
+
+                {/* Authentic Broadsheet Masthead & Paper Style Switcher */}
+                <div className="w-full border-y-4 border-double border-current py-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="px-2.5 py-0.5 rounded bg-rose-700 text-white text-[10px] font-black tracking-widest shrink-0">
+                      {isVic
+                        ? headlineData.badge
+                        : lang === 'en'
+                          ? 'EXTRA EDITION'
+                          : '朝刊号外'}
+                    </span>
+                    <span
+                      className="text-base sm:text-xl font-black tracking-tight truncate"
+                      style={{fontFamily: THEME.headlineFont}}>
+                      {paperName.trim() ||
+                        (isVic ? t.morningHeader : t.extraHeader)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[10px] sm:text-[11px] font-black shrink-0">
+                    {lastClearReward.newBestScore && (
+                      <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-300 to-rose-400 text-stone-950 border border-stone-900 text-[9px] sm:text-[10px] font-black shadow animate-pulse">
+                        👑 {lang === 'en' ? 'NEW RECORD!' : '歴代発行部数更新!!'}
+                      </span>
+                    )}
+                    <span className="opacity-95 hidden sm:inline font-mono tabular-nums px-2 py-0.5 rounded bg-black/15 border border-current/25">
+                      🗞️ {t.paperCirculation(displayCopies || paperCopies)}
+                    </span>
+                    <Suspense fallback={null}>
+                      <PaperStyleSwatches
+                        paperStyle={paperStyle}
+                        lang={lang}
+                        onChange={(ps) => {
+                          setPaperStyle(ps);
+                          savePaperStyle(ps);
+                        }}
+                      />
+                    </Suspense>
+                  </div>
+                </div>
+
+                {/* Sub-dateline Bar + v8.8 Idea #1: 1-Tap 3-Layout Newspaper Edition Switcher! */}
+                <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono font-black border-b border-current/25 pb-1.5">
+                  <span className="opacity-90">
+                    <span className="px-1.5 py-0.2 mr-1.5 rounded bg-stone-900 text-amber-300">
+                      {lang === 'en'
+                        ? `VOL.${String(issueVol).padStart(2, '0')}`
+                        : `第${issueVol}号`}
+                    </span>
+                    <span className="opacity-75 mr-1.5">{issueDate}</span>
+                    📍 {stageDisplayName}
+                    {penName.trim() ? ` • ✍️ ${penName.trim()}` : ''}
+                    {rtaMode ? ` • 🏁 ${formatTime(rtaTotalSec)}` : ''}
+                  </span>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {(
+                      [
+                        ['tabloid', lang === 'en' ? '🗞️ Tabloid' : '🗞️ 王道朝刊'],
+                        ['gossip', lang === 'en' ? '💖 Gossip' : '💖 週刊ゴシップ'],
+                        ['cinema', lang === 'en' ? '🎬 Cinema' : '🎬 緊急特報'],
+                      ] as const
+                    ).map(([lid, lbl]) => (
+                      <button
+                        key={lid}
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playPageFlip();
+                          setPaperLayout(lid);
+                        }}
+                        className={`px-2 py-0.5 rounded-md border text-[9px] font-black transition-all ${
+                          paperLayout === lid
+                            ? 'bg-rose-600 text-white border-amber-300 shadow'
+                            : 'bg-black/15 border-current/30 opacity-80 hover:opacity-100'
+                        }`}>
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Giant Unmistakable Front-Page Headline */}
+                <h1
+                  className="text-xl sm:text-3xl [@media(max-height:450px)]:text-lg font-black leading-tight tracking-tight text-center"
+                  style={{fontFamily: THEME.headlineFont}}>
+                  {paperHeadline}
+                </h1>
+                {lastRecordDeltaSec !== null && (
+                  <div className="self-center px-3 py-0.5 rounded-full bg-emerald-700 text-amber-200 text-xs font-black animate-bounce">
+                    {t.newRecordBadge(lastRecordDeltaSec)}
+                  </div>
+                )}
+
+                {/* Pure Hero Front-Page Photograph + Digest Reel + Netizen Buzz */}
+                <StagePhotoContactSheet
+                  photos={activePhotos}
                   lang={lang}
-                  foil={foilCards.includes(displayedPaperCard)}
-                  customStamp={displayedPaperStamp}
+                  isDarkPaper={isDarkPaper || paperLayout === 'cinema'}
+                  photoTone={photoTone}
+                  onChangePhotoTone={setPhotoTone}
+                  photoSticker={photoSticker}
+                  onChangePhotoSticker={setPhotoSticker}
+                  collageMode={collageMode}
+                  onChangeCollageMode={setCollageMode}
+                  onSelectLeadPhoto={(p) => setSelectedLeadPhoto(p)}
+                  onOpenFullGallery={() => {
+                    gameAudio.playCrispClick();
+                    setIsPhotoGalleryOpen(true);
+                  }}
                 />
-              </Suspense>
-            )}
-            <p className={`text-[11px] sm:text-xs text-center font-medium [@media(max-height:450px)]:hidden ${paperMutedTextCls}`}>
-              {headlineData.sub}
-            </p>
-            <div className="w-full flex items-center justify-around bg-stone-900 text-amber-300 rounded-lg py-1.5 px-2 text-xs font-black">
-              <span className="flex items-center gap-1">
-                <Trophy size={15} />
-                {gameState.score}pt
-              </span>
-              <span>{alignLabel}</span>
-              <span>♥{gameState.coupleTotal ?? 0}</span>
-              <span>💔{gameState.triangleTotal ?? 0}</span>
-            </div>
-            <div className="w-full grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                autoFocus
-                data-testid="start-button"
-                onClick={resetGame}
-                className="min-h-[48px] px-2 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 text-white font-black text-xs flex items-center justify-center gap-1 shadow-lg truncate">
-                <RotateCw size={15} />
-                {t.playAgainBtn}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setSelectedAlbumCard(headlineData.featuredCardId);
-                  setIsAlbumOpen(true);
-                }}
-                className="min-h-[48px] px-2 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-amber-300 font-black text-xs flex items-center justify-center gap-1 shadow-lg truncate">
-                📸 {albumCount}/{albumTotal}
-              </button>
-              <button
-                type="button"
-                onClick={quitToMenu}
-                className="min-h-[48px] px-2 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-100 font-black text-xs flex items-center justify-center gap-1 shadow-lg truncate">
-                <Home size={15} />
-                {t.toTitleBtn}
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                gameAudio.playCrispClick();
-                setShowPaperExtras((v) => !v);
-              }}
-              className={`w-full min-h-[38px] py-1.5 px-2 rounded-lg border text-xs font-black ${paperSubBoxCls}`}>
-              {showPaperExtras
-                ? lang === 'en'
-                  ? '▲ Hide Editor, Parade, Credits & Reader Mail'
-                  : '▲ 朝刊編集・パレード・エンドロールをたたむ'
-                : lang === 'en'
-                  ? '🛠️ Open Editor, PNG, Parade, Credits & Mail ▼'
-                  : '🛠️ 朝刊編集・PNG・パレード・エンドロールをひらく ▼'}
-            </button>
+                {activePhotos.length === 0 && (
+                  <Suspense fallback={null}>
+                    <NewspaperScoopPhoto
+                      cardId={displayedPaperCard}
+                      lang={lang}
+                      large
+                      foil={foilCards.includes(displayedPaperCard)}
+                      customStamp={displayedPaperStamp}
+                    />
+                  </Suspense>
+                )}
 
-            {showPaperExtras && (
-              <Suspense fallback={null}>
-                <NewspaperExtrasPanel
-                  lang={lang}
-                  isVictory
-                isDarkPaper={isDarkPaper}
-                paperSubBoxCls={paperSubBoxCls}
-                paperMutedTextCls={paperMutedTextCls}
-                displayedPaperCard={displayedPaperCard}
-                displayedPaperStamp={displayedPaperStamp}
-                customPhotoIdx={customPhotoIdx}
-                customPhotoPoolLen={customPhotoPool.length}
-                digestPlaying={digestPlaying}
-                gachaHeadline={gachaHeadline}
-                fallbackHeadline={headlineData.title}
-                foil={foilCards.includes(displayedPaperCard)}
-                penName={penName}
-                paperName={paperName}
-                paperStyle={paperStyle}
-                relationLinks={relationLinks}
-                mvpSummary={mvpSummary}
-                timelineEvents={timelineEvents}
-                readerMails={readerMails}
-                topScoops={topScoops}
-                onSwapPhoto={() => {
-                  gameAudio.playCrispClick();
-                  setDigestPlaying(false);
-                  setCustomPhotoIdx((i) => i + 1);
+                {/* v9.4 Idea #5: Chief Editor 5-Star Verdict & 1-Line Review Box! */}
+                <div
+                  className={`w-full rounded-xl border px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs font-black ${paperSubBoxCls}`}>
+                  <span className="text-amber-500 tracking-widest text-sm shrink-0">
+                    {editorReview.starText}
+                  </span>
+                  <span className="flex-1 min-w-[180px] text-[11px] font-extrabold leading-snug">
+                    {editorReview.comment}
+                  </span>
+                </div>
+
+                {/* 1-Click Share & Full Front-Page PNG Export Bar + Step-2 Transition CTA! */}
+                <div className="w-full flex flex-wrap items-center gap-2 pt-1 border-t-2 border-current/25">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      gameAudio.playConfirmSelect();
+                      downloadFullBroadsheetPng({
+                        paperTitle:
+                          paperName.trim() ||
+                          (isVic ? t.morningHeader : t.extraHeader),
+                        headline: paperHeadline,
+                        subhead: `${stageDisplayName} • ${alignLabel}`,
+                        stageName: stageDisplayName,
+                        score: gameState.score,
+                        copies: paperCopies,
+                        styleTitle: `${nightStyleBadge.icon} ${nightStyleBadge.title}`,
+                        leadPhotoUrl: leadPhoto?.dataUrl,
+                        secondPhotoUrl: secondPhoto?.dataUrl,
+                        collageMode,
+                        replies: buzzReplies,
+                        penName: penName.trim() || undefined,
+                        isDarkPaper: isDarkPaper || paperLayout === 'cinema',
+                        layout: paperLayout,
+                        photoTone,
+                        sticker: photoSticker,
+                        editorReview: `${editorReview.starText}  ${editorReview.comment}`,
+                        issueVol,
+                        issueDate,
+                        lang,
+                      });
+                      showToast(
+                        lang === 'en'
+                          ? '🗞️ Saved Full Front-Page Newspaper PNG!'
+                          : '🗞️ 朝刊一面まるごとPNGを保存しました！',
+                        2600,
+                      );
+                    }}
+                    className="min-h-[46px] px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-amber-300 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg">
+                    <span>🗞️</span>
+                    <span>
+                      {lang === 'en' ? 'Save Full Page PNG' : '朝刊1面まるごと保存'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={copyRunSummaryText}
+                    className="min-h-[46px] px-3.5 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg">
+                    <span>📤</span>
+                    <span>{lang === 'en' ? 'Share Scoop' : '結果をシェア'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    autoFocus
+                    data-testid="start-button"
+                    onClick={() => {
+                      gameAudio.playPageFlip();
+                      setClearStep('next_prep');
+                    }}
+                    className="flex-1 min-w-[200px] min-h-[48px] px-5 py-2 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-pink-400 hover:brightness-110 active:scale-[0.98] text-stone-950 border-2 border-stone-950 font-black text-sm sm:text-base flex items-center justify-center gap-2 shadow-xl">
+                    <Play size={18} />
+                    <span>
+                      {isVic
+                        ? lang === 'en'
+                          ? 'NEXT: FINAL REWARDS & MENU →'
+                          : '次へ進む（最終リザルト＆メニュー）→'
+                        : lang === 'en'
+                          ? 'NEXT: PICK BONUS & DEPLOY →'
+                          : '次へ進む（ボーナス選択＆次の夜へ）→'}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Collapsible Newspaper Editorial Desk (Custom Headline / Stamp / 4-Panel Comic) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setShowPaperExtras((v) => !v);
+                  }}
+                  className={`w-full min-h-[34px] py-1 px-2 rounded-lg border text-[11px] font-black ${paperSubBoxCls}`}>
+                  {showPaperExtras
+                    ? lang === 'en'
+                      ? '▲ Hide Editorial Desk (Headline, Stamp & 4-Panel Comic)'
+                      : '▲ 編集部デスク（見出し変更・スタンプ・4コマ）を閉じる'
+                    : lang === 'en'
+                      ? '✏️ Edit Headline, Stamp, 4-Panel Comic & Reader Mail ▼'
+                      : '✏️ 見出し変更・スタンプ・4コマ漫画・読者のお便りをひらく ▼'}
+                </button>
+                {showPaperExtras && (
+                  <Suspense fallback={null}>
+                    <NewspaperExtrasPanel
+                      lang={lang}
+                      isVictory={isVic}
+                      isDarkPaper={isDarkPaper}
+                      paperSubBoxCls={paperSubBoxCls}
+                      paperMutedTextCls={paperMutedTextCls}
+                      displayedPaperCard={displayedPaperCard}
+                      displayedPaperStamp={displayedPaperStamp}
+                      customPhotoIdx={customPhotoIdx}
+                      customPhotoPoolLen={customPhotoPool.length}
+                      digestPlaying={digestPlaying}
+                      gachaHeadline={gachaHeadline}
+                      fallbackHeadline={isVic ? headlineData.title : t.extraTitle}
+                      foil={foilCards.includes(displayedPaperCard)}
+                      penName={penName}
+                      paperName={paperName}
+                      paperStyle={paperStyle}
+                      relationLinks={relationLinks}
+                      mvpSummary={mvpSummary}
+                      timelineEvents={timelineEvents}
+                      readerMails={readerMails}
+                      topScoops={topScoops}
+                      onSwapPhoto={() => {
+                        gameAudio.playCrispClick();
+                        setDigestPlaying(false);
+                        setCustomPhotoIdx((i) => i + 1);
+                      }}
+                      onToggleDigest={() => {
+                        gameAudio.playCrispClick();
+                        setDigestPlaying((p) => !p);
+                      }}
+                      onCycleStamp={() => {
+                        gameAudio.playCrispClick();
+                        setCustomStampIdx((i) => i + 1);
+                      }}
+                      onHeadlineChange={setGachaHeadline}
+                      onOpenComic={() => {
+                        gameAudio.playLevelUpStinger();
+                        unlockCard('comic_4panel_extra', true);
+                        setIsComicOpen(true);
+                      }}
+                      onOpenParade={
+                        isVic
+                          ? () => {
+                              gameAudio.playVictoryFanfare();
+                              unlockCard('grand_cast_parade', true);
+                              setIsCastParadeOpen(true);
+                            }
+                          : undefined
+                      }
+                      onOpenCredits={
+                        isVic
+                          ? () => {
+                              gameAudio.playVictoryFanfare();
+                              unlockCard('midnight_credits_roll', true);
+                              setIsCreditsOpen(true);
+                            }
+                          : undefined
+                      }
+                      onOpenTheater={
+                        isVic
+                          ? () => {
+                              gameAudio.playVictoryFanfare();
+                              unlockCard('grand_press_archive_60', true);
+                              setTheaterIdx(0);
+                              setTheaterAuto(true);
+                              setIsTheaterOpen(true);
+                            }
+                          : undefined
+                      }
+                      onCopySummary={copyRunSummaryText}
+                    />
+                  </Suspense>
+                )}
+              </div>
+            </MenuOverlay>
+          );
+        })()}
+
+      {/* v8.7 TWO-STEP CLEAR FLOW — STEP 2: DEDICATED BONUS SELECTION, NEXT NIGHT & MENU BRIEFING! */}
+      {(gameState.status === 'LEVEL_COMPLETE' ||
+        gameState.status === 'VICTORY') &&
+        !pressClimaxActive &&
+        clearStep === 'next_prep' && (() => {
+          const isVic = gameState.status === 'VICTORY';
+          return (
+            <MenuOverlay tone="victory" zIndex={40} maxWidthClass="max-w-4xl">
+              <div
+                style={{
+                  animation:
+                    'prStepSlideIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards',
                 }}
-                onToggleDigest={() => {
-                  gameAudio.playCrispClick();
-                  setDigestPlaying((p) => !p);
-                }}
-                onCycleStamp={() => {
-                  gameAudio.playCrispClick();
-                  setCustomStampIdx((i) => i + 1);
-                }}
-                onHeadlineChange={setGachaHeadline}
-                onOpenComic={() => {
-                  gameAudio.playLevelUpStinger();
-                  unlockCard('comic_4panel_extra', true);
-                  setIsComicOpen(true);
-                }}
-                onOpenParade={() => {
-                  gameAudio.playVictoryFanfare();
-                  unlockCard('grand_cast_parade', true);
-                  setIsCastParadeOpen(true);
-                }}
-                onOpenCredits={() => {
-                  gameAudio.playVictoryFanfare();
-                  unlockCard('midnight_credits_roll', true);
-                  setIsCreditsOpen(true);
-                }}
-                onOpenTheater={() => {
-                  gameAudio.playVictoryFanfare();
-                  unlockCard('grand_press_archive_60', true);
-                  setTheaterIdx(0);
-                  setTheaterAuto(true);
-                  setIsTheaterOpen(true);
-                }}
-                onCopySummary={copyRunSummaryText}
-              />
-              </Suspense>
-            )}
-          </div>
-        </MenuOverlay>
-      )}
+                className="w-full max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col bg-[#101326] text-white border-2 border-amber-400/90 rounded-2xl p-4 sm:p-5 [@media(max-height:450px)]:p-3 gap-3 shadow-2xl">
+                {/* Step-2 Header with 1-Click Return to Newspaper */}
+                <div className="w-full flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/30 pb-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playPageFlip();
+                        setClearStep('newspaper');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-400/60 text-amber-200 text-xs font-black shrink-0">
+                      ← 📰 {lang === 'en' ? 'Back to Paper' : '朝刊を見直す'}
+                    </button>
+                    <h2 className="text-base sm:text-xl font-black text-amber-300 truncate">
+                      {isVic
+                        ? lang === 'en'
+                          ? '🏆 GRAND FRONT-PAGE VICTORY!'
+                          : '🏆 朝刊一面独占・完全クリア!!'
+                        : lang === 'en'
+                          ? '🎁 PICK BONUS & DEPLOY TO NEXT NIGHT!'
+                          : '🎁 次の夜ボーナス選択＆出撃ブリーフィング'}
+                    </h2>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full bg-rose-600/90 text-white text-[11px] font-black shrink-0">
+                    {stageDisplayName} {t.stageCleared}
+                  </span>
+                </div>
+
+                {/* v9.5 Idea #9: Consecutive S-Rank Hot Streak Banner (+1 Next Night Starting Film!) */}
+                {sRankStreak >= 2 && (
+                  <div className="w-full px-3 py-1.5 rounded-xl bg-gradient-to-r from-orange-600 via-rose-600 to-amber-500 text-white border-2 border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs font-black shadow-lg">
+                    <span>
+                      🔥{' '}
+                      {lang === 'en'
+                        ? `${sRankStreak}-NIGHT S-RANK STREAK!!`
+                        : `${sRankStreak}夜連続 Sランク達成フィーバー!!`}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-stone-950/85 text-amber-300 text-[10px] font-mono">
+                      🎞️ {lang === 'en' ? 'NEXT NIGHT FILM +1!!' : '次夜フィルム +1枚特典!!'}
+                    </span>
+                  </div>
+                )}
+
+                {/* v8.8 Idea #2: Animated Night Reward Count-Up (Rank Stamp + Scoop Bank + Press Stars!) */}
+                <div className="w-full rounded-xl bg-gradient-to-r from-indigo-950/90 via-slate-900 to-amber-950/80 border border-amber-400/70 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shadow-lg">
+                  <div className="flex items-center gap-2.5">
+                    <span className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-300 via-yellow-300 to-rose-400 text-stone-950 font-black text-base sm:text-lg shadow-lg -rotate-3">
+                      RANK {lastClearReward.rank}
+                    </span>
+                    <div className="text-xs font-black text-amber-200">
+                      {lang === 'en' ? 'TONIGHT’S PRESS REWARDS' : '今夜の報道リザルト報酬'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 font-mono font-black text-xs sm:text-sm">
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-950/90 border border-amber-400/60 text-amber-300 tabular-nums">
+                      💰 +{countUpDisplay.bank.toLocaleString()}pt
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-950/90 border border-pink-400/60 text-pink-300 tabular-nums">
+                      ★ +{countUpDisplay.stars}
+                    </span>
+                  </div>
+                </div>
+
+                {/* v8.9 Idea #5: Tonight's Achievement & Personal-Best Highlight Medals Ribbon! */}
+                {(() => {
+                  const medals: Array<{icon: string; text: string; cls: string}> = [];
+                  if (lastClearReward.newBestScore) {
+                    medals.push({
+                      icon: '🔥',
+                      text: lang === 'en' ? 'NEW STAGE BEST!' : '自己ベスト更新!!',
+                      cls: 'bg-amber-400 text-stone-950 border-white',
+                    });
+                  }
+                  if (stagePhotos.some((p) => p.rank === 'S+')) {
+                    medals.push({
+                      icon: '📸',
+                      text: lang === 'en' ? 'S+ MASTER SHOT!' : 'S+神ショット激写!',
+                      cls: 'bg-rose-600 text-white border-amber-300',
+                    });
+                  }
+                  if (stagePhotos.some((p) => p.rarity === 'UR')) {
+                    medals.push({
+                      icon: '👑',
+                      text: lang === 'en' ? 'UR VIP CAPTURED!' : 'UR特級VIP激写!',
+                      cls: 'bg-gradient-to-r from-amber-300 to-rose-400 text-stone-950 border-white',
+                    });
+                  }
+                  if (lastClearReward.zeroAlerts) {
+                    medals.push({
+                      icon: '👻',
+                      text: lang === 'en' ? 'ZERO-ALERT GHOST!' : '完全無発見ゴースト!',
+                      cls: 'bg-cyan-400 text-stone-950 border-white',
+                    });
+                  }
+                  if ((isVic ? (gameState.coupleTotal ?? 0) : hudSnap.coupleCount) >= 1) {
+                    medals.push({
+                      icon: '💘',
+                      text: lang === 'en' ? 'LOVE CUPID!' : '密会プロデューサー!',
+                      cls: 'bg-pink-500 text-white border-pink-200',
+                    });
+                  }
+                  if ((isVic ? (gameState.ambushTotal ?? 0) : hudSnap.ambushCount) >= 3) {
+                    medals.push({
+                      icon: '🎳',
+                      text: lang === 'en' ? 'KNOCKOUT ACE!' : '格闘KOマスター!',
+                      cls: 'bg-orange-500 text-stone-950 border-amber-200',
+                    });
+                  }
+                  const bestShot = [...stagePhotos].sort((a, b) => b.score - a.score)[0];
+                  const castTot =
+                    castPhotoProgress.total ||
+                    currentStage.npcs.filter((n) => n.role !== 'clean_bot').length;
+                  return (
+                    <div className="w-full space-y-1.5">
+                      {/* v9.1 Idea #10: Concise 1-Row Paparazzi Photography Highlight Summary */}
+                      <div className="w-full px-3 py-1.5 rounded-xl bg-slate-900/90 border border-pink-400/50 flex flex-wrap items-center justify-between gap-2 text-[11px] font-black">
+                        <span className="text-pink-200">
+                          📸 {lang === 'en' ? 'TONIGHT’S PAPARAZZI REPORT:' : '今夜の撮影ハイライト:'}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2 font-mono">
+                          <span className="text-amber-300">
+                            {lang === 'en' ? 'TOP' : '最高'}:{' '}
+                            {bestShot ? `${bestShot.rank} (${bestShot.score}pt)` : '—'}
+                          </span>
+                          <span className="text-sky-300">
+                            👥 {castPhotoProgress.done}/{castTot}
+                          </span>
+                          <span className="text-emerald-300">
+                            🏅 {medals.length}
+                          </span>
+                        </div>
+                      </div>
+                      {medals.length > 0 && (
+                        <div className="w-full flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-black text-amber-300 mr-0.5">
+                            🏅 {lang === 'en' ? 'MEDALS:' : '達成メダル:'}
+                          </span>
+                          {medals.slice(0, 5).map((m, mi) => (
+                            <span
+                              key={mi}
+                              className={`px-2 py-0.5 rounded-full border text-[10px] font-black shadow ${m.cls}`}>
+                              {m.icon} {m.text}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* v9.4 Idea #10: Tonight's Newly Unlocked Scoop Cards & Achievements Showcase Chips! */}
+                {nightUnlocks.length > 0 && (
+                  <div className="w-full px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-rose-950/85 to-indigo-950/90 border border-amber-400/75 flex flex-wrap items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded bg-amber-400 text-stone-950 text-[9px] font-black tracking-wider shrink-0">
+                      ✨ {lang === 'en' ? 'NEW UNLOCK!' : '今夜の新解禁!'}
+                    </span>
+                    {nightUnlocks.map((nu, idx) => (
+                      <span
+                        key={idx}
+                        className="px-2 py-0.5 rounded-full bg-slate-900/90 border border-amber-300/60 text-amber-100 text-[10px] font-black truncate max-w-[220px]">
+                        {nu.icon} {nu.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* v9.3 Idea #10: Tonight's 4-Color Action Breakdown Proportion Bar (Photo / Romance / KO / Bribe-Traps) */}
+                {(() => {
+                  const photoW = Math.max(
+                    0,
+                    stagePhotos.length * 2 + hudSnap.bestShotCount,
+                  );
+                  const romW = Math.max(
+                    0,
+                    (isVic ? (gameState.romanceTotal ?? 0) : hudSnap.romanceCount) +
+                      (isVic ? (gameState.coupleTotal ?? 0) : hudSnap.coupleCount),
+                  );
+                  const koW = Math.max(
+                    0,
+                    isVic ? (gameState.ambushTotal ?? 0) : hudSnap.ambushCount,
+                  );
+                  const trapW = Math.max(
+                    0,
+                    (isVic ? (gameState.bribeTotal ?? 0) : hudSnap.bribeCount) +
+                      hudSnap.bodiesHiddenCount,
+                  );
+                  const tot = photoW + romW + koW + trapW;
+                  if (tot <= 0) return null;
+                  const pPct = Math.round((photoW / tot) * 100);
+                  const rPct = Math.round((romW / tot) * 100);
+                  const kPct = Math.round((koW / tot) * 100);
+                  const tPct = Math.max(0, 100 - pPct - rPct - kPct);
+                  return (
+                    <div className="w-full space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-black">
+                        <span className="text-slate-300">
+                          🎯 {lang === 'en' ? 'TONIGHT’S ACTION MIX:' : '今夜のプレイスタイル内訳:'}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2 font-mono">
+                          <span className="text-amber-300">📸{pPct}%</span>
+                          <span className="text-pink-300">💘{rPct}%</span>
+                          <span className="text-orange-300">🎳{kPct}%</span>
+                          <span className="text-sky-300">🎭{tPct}%</span>
+                        </div>
+                      </div>
+                      <div className="w-full h-2.5 rounded-full bg-slate-900 border border-slate-700 overflow-hidden flex">
+                        {pPct > 0 && (
+                          <div
+                            className="h-full bg-amber-400"
+                            style={{width: `${pPct}%`}}
+                          />
+                        )}
+                        {rPct > 0 && (
+                          <div
+                            className="h-full bg-pink-500"
+                            style={{width: `${rPct}%`}}
+                          />
+                        )}
+                        {kPct > 0 && (
+                          <div
+                            className="h-full bg-orange-500"
+                            style={{width: `${kPct}%`}}
+                          />
+                        )}
+                        {tPct > 0 && (
+                          <div
+                            className="h-full bg-sky-400"
+                            style={{width: `${tPct}%`}}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Playstyle Award + Crisp Score Tally */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-stretch">
+                  <div
+                    className={`md:col-span-5 rounded-xl border-2 px-3 py-2 flex items-center gap-2.5 ${nightStyleBadge.badgeCls}`}>
+                    <span className="text-3xl leading-none shrink-0">
+                      {nightStyleBadge.icon}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-black truncate">
+                        {nightStyleBadge.title}
+                      </div>
+                      <div className="text-[10px] opacity-90 line-clamp-2">
+                        {nightStyleBadge.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="md:col-span-7">
+                    <ResultScoreTally
+                      score={gameState.score}
+                      targetScoop={currentStage.targetScoop}
+                      alignLabel={alignLabel}
+                      coupleCount={
+                        isVic
+                          ? (gameState.coupleTotal ?? 0)
+                          : hudSnap.coupleCount
+                      }
+                      triangleCount={
+                        isVic
+                          ? (gameState.triangleTotal ?? 0)
+                          : hudSnap.triangleCount
+                      }
+                      rightStatText={`📸${albumCount}/${albumTotal}`}
+                      lang={lang}
+                    />
+                  </div>
+                </div>
+
+                {/* v9.2 Idea #5: Next-Stage Tactical Preview Strip (Venue + Star VIP + Floor Theme!) */}
+                {!isVic && (() => {
+                  const nextLvl =
+                    playMode === 'infinite_dungeon'
+                      ? infiniteFloor + 1
+                      : Math.min(TOTAL_LEVELS, (gameState.level || 1) + 1);
+                  const nextStage =
+                    playMode === 'infinite_dungeon'
+                      ? generateInfiniteDungeonStage(nextLvl)
+                      : STAGES[Math.max(0, Math.min(TOTAL_LEVELS - 1, nextLvl - 1))];
+                  const nextVip =
+                    nextStage.npcs.find(
+                      (n) => n.role === 'director' || n.role === 'inspector_boss',
+                    ) ??
+                    nextStage.npcs.find((n) => n.role === 'warden') ??
+                    nextStage.npcs[0];
+                  return (
+                    <div className="w-full px-3 py-1.5 rounded-xl bg-gradient-to-r from-sky-950/90 via-indigo-950/90 to-fuchsia-950/85 border border-cyan-400/60 flex flex-wrap items-center justify-between gap-2 text-[11px] font-black">
+                      <span className="text-cyan-200 truncate">
+                        🎬{' '}
+                        {lang === 'en'
+                          ? `UP NEXT: NIGHT ${nextLvl} — ${nextStage.nameEn}`
+                          : `次の夜予告：第${nextLvl}夜 ${nextStage.name}`}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0 text-[10px]">
+                        {nextVip && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/70 text-amber-200">
+                            👑 {lang === 'en' ? nextVip.nameEn : nextVip.name}
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-sky-400/60 text-sky-200 font-mono">
+                          🎯 {nextStage.targetScoop}pt
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* LEVEL COMPLETE: Spacious 3-Column Roguelite Forbidden Perk Cards! */}
+                {!isVic && perkChoices.length > 0 && (
+                  <div className="w-full rounded-2xl bg-slate-950/85 border-2 border-pink-400/85 p-3 space-y-2.5 shadow-inner">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-black text-amber-300">
+                      <span>
+                        🃏{' '}
+                        {lang === 'en'
+                          ? 'PICK 1 FORBIDDEN PERK TO DEPLOY IMMEDIATELY!'
+                          : '禁断パークを1枚選ぶと装備して即・次の夜へ出撃!!'}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {roguePerks.length > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-pink-600 text-white text-[10px]">
+                            {lang === 'en' ? 'Active:' : '発動中:'}{' '}
+                            {formatOwnedPerkIcons(roguePerks)}
+                          </span>
+                        )}
+                        {/* v8.8 Idea #8: Forbidden Perk Reroll (Spend 200pt from Scoop Bank once per clear!) */}
+                        <button
+                          type="button"
+                          disabled={perkRerolledThisClear || scoopBank < 200}
+                          onClick={() => {
+                            if (perkRerolledThisClear || scoopBank < 200) {
+                              gameAudio.playErrorBuzz();
+                              return;
+                            }
+                            gameAudio.playPageFlip();
+                            const nb = scoopBank - 200;
+                            setScoopBank(nb);
+                            saveScoopBank(nb);
+                            setPerkChoices(
+                              pickThreeRoguePerks([
+                                ...roguePerks,
+                                ...perkChoices.map((p) => p.id),
+                              ]),
+                            );
+                            setPerkRerolledThisClear(true);
+                          }}
+                          className={`px-2.5 py-0.5 rounded-lg border text-[10px] font-black transition-all ${
+                            perkRerolledThisClear || scoopBank < 200
+                              ? 'bg-slate-800 text-slate-500 border-slate-700 cursor-not-allowed'
+                              : 'bg-amber-400 hover:bg-amber-300 text-stone-950 border-white shadow'
+                          }`}>
+                          🎲{' '}
+                          {perkRerolledThisClear
+                            ? lang === 'en'
+                              ? 'Rerolled'
+                              : '再抽選済'
+                            : lang === 'en'
+                              ? 'Reroll (-200pt)'
+                              : '引き直す (-200pt)'}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                      {perkChoices.map((pk) => (
+                        <button
+                          key={pk.id}
+                          type="button"
+                          onMouseEnter={() => gameAudio.playHoverMicroTone()}
+                          onClick={() => {
+                            gameAudio.playLevelUpStinger();
+                            setRoguePerks((prev) =>
+                              prev.includes(pk.id) ? prev : [...prev, pk.id],
+                            );
+                            setPerkPickedThisClear(true);
+                            startNextLevel();
+                          }}
+                          className={`p-3.5 rounded-xl border-2 text-left transition-all flex flex-col justify-between gap-2 hover:scale-[1.02] active:scale-[0.98] shadow-lg ${pk.cardCls}`}>
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-3xl leading-none">
+                                {pk.icon}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md bg-amber-300 text-stone-950 text-[10px] font-black">
+                                {lang === 'en' ? 'EQUIP & GO ▶' : '装備して出撃 ▶'}
+                              </span>
+                            </div>
+                            <div className="text-sm font-black leading-tight">
+                              {lang === 'en' ? pk.titleEn : pk.titleJa}
+                            </div>
+                            <div className="text-[11px] opacity-95 leading-snug">
+                              {lang === 'en' ? pk.descEn : pk.descJa}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* VICTORY: Special Celebration Extras + Missing Card Hint */}
+                {isVic && (
+                  <div className="w-full space-y-2">
+                    <p className="text-xs sm:text-sm text-amber-100/90 text-center font-bold">
+                      {headlineData.sub}
+                    </p>
+                    {missingHints.length > 0 && (
+                      <div className="w-full px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/50 text-xs font-bold flex items-center gap-2">
+                        <span className="shrink-0 px-2 py-0.5 rounded bg-amber-400 text-stone-950 text-[10px] font-black">
+                          {lang === 'en' ? 'NEXT SCOOP' : '未回収ヒント'}
+                        </span>
+                        <span className="truncate text-amber-100">
+                          {lang === 'en'
+                            ? missingHints[0].hintEn
+                            : missingHints[0].hintJa}
+                        </span>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playLevelUpStinger();
+                          unlockCard('comic_4panel_extra', true);
+                          setIsComicOpen(true);
+                        }}
+                        className="min-h-[42px] px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/60 text-amber-200 text-xs font-black">
+                        🎞️ {lang === 'en' ? '4-Panel Comic' : '4コマ漫画'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playVictoryFanfare();
+                          unlockCard('grand_cast_parade', true);
+                          setIsCastParadeOpen(true);
+                        }}
+                        className="min-h-[42px] px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-pink-400/60 text-pink-200 text-xs font-black">
+                        🎊 {lang === 'en' ? 'Cast Parade' : '全員パレード'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playVictoryFanfare();
+                          unlockCard('midnight_credits_roll', true);
+                          setIsCreditsOpen(true);
+                        }}
+                        className="min-h-[42px] px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-cyan-400/60 text-cyan-200 text-xs font-black">
+                        🎬 {lang === 'en' ? 'Credits Roll' : 'エンドロール'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          gameAudio.playCrispClick();
+                          setSelectedAlbumCard(headlineData.featuredCardId);
+                          setIsAlbumOpen(true);
+                        }}
+                        className="min-h-[42px] px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-emerald-400/60 text-emerald-200 text-xs font-black">
+                        📸 {lang === 'en' ? 'Album' : '図鑑'} ({albumCount}/{albumTotal})
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Bottom Navigation CTAs: Next Stage / Play Again & Return to Title */}
+                <div className="w-full flex flex-wrap gap-2 pt-1 border-t border-slate-700">
+                  {isVic ? (
+                    <button
+                      type="button"
+                      autoFocus
+                      data-testid="start-button"
+                      onClick={resetGame}
+                      className="flex-1 min-h-[50px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 via-pink-500 to-amber-400 hover:brightness-110 text-white font-black text-base flex items-center justify-center gap-2 shadow-xl">
+                      <RotateCw size={18} />
+                      <span>{t.playAgainBtn}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      autoFocus
+                      data-testid="start-button"
+                      onClick={startNextLevel}
+                      className="flex-1 min-h-[50px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-pink-400 hover:brightness-110 text-stone-950 font-black text-base flex items-center justify-center gap-2 shadow-xl">
+                      <Play size={18} />
+                      <span>{t.nextFloorBtn}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={quitToMenu}
+                    className="min-h-[50px] px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-amber-100 font-black text-sm flex items-center justify-center gap-2 shadow-lg">
+                    <Home size={17} />
+                    <span>{t.toTitleBtn}</span>
+                  </button>
+                </div>
+              </div>
+            </MenuOverlay>
+          );
+        })()}
 
       {/* STAGE-START ROGUELIKE EDITOR DIRECTIVE 3-CARD PICKER */}
       {isDirectivePickerOpen && gameState.status === 'PLAYING' && (
@@ -7899,7 +8092,7 @@ export default function App() {
       )}
 
       {isMapOpen && gameState.status === 'PLAYING' && mapSnapshotRef.current && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<ModalLoadingPill />}>
           <DungeonMapOverlay
             snapshot={mapSnapshotRef.current}
             lang={lang}
@@ -7915,6 +8108,10 @@ export default function App() {
         <CapturedPhotoGalleryModal
           photos={capturedPhotos}
           lang={lang}
+          onToggleFavorite={handleToggleFavoritePhoto}
+          onPinTitlePhoto={handlePinTitlePhoto}
+          onDeletePhoto={handleDeletePhoto}
+          onClearAll={handleClearAllPhotos}
           onClose={() => {
             gameAudio.playCrispClick();
             setIsPhotoGalleryOpen(false);
@@ -7923,11 +8120,11 @@ export default function App() {
       )}
 
       {isGadgetPaletteOpen && gameState.status === 'PLAYING' && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<ModalLoadingPill />}>
           <GadgetPaletteModal
             lang={lang}
-            stats={stats}
-            gadgetTotalCount={gadgetTotalCount}
+            stats={hudSnap}
+            gadgetTotalCount={computeGadgetSummary(hudSnap, activeGadget).totalCount}
             activeGadget={activeGadget}
             closeLabel={t.closeBtn}
             onSelect={(gid) => {
@@ -7946,7 +8143,7 @@ export default function App() {
 
       {/* 3D PHOTO STUDIO MODAL */}
       {isStudioOpen && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<ModalLoadingPill />}>
           <PhotoStudioModal
             lang={lang}
             initialOutfit={selectedOutfit}

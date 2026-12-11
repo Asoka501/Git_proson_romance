@@ -97,6 +97,33 @@ export interface ControlRoomTerminalSpec {
   labelEn: string;
 }
 
+/** Wave 3 #8: 2F High-Ground Hanging Sign Drop Trap! */
+export interface HangingSignTrapSpec {
+  id: string;
+  /** 1F drop impact zone (underneath the overhanging sign) */
+  x: number;
+  z: number;
+  /** 2F catwalk release lever coordinates */
+  latchX: number;
+  latchZ: number;
+  latchY: number;
+  labelJa: string;
+  labelEn: string;
+}
+
+/** Wave 3 #8: 2F High-Ground Zipline Cable spanning across the arena! */
+export interface ZiplineSpec {
+  id: string;
+  ax: number;
+  az: number;
+  ay: number;
+  bx: number;
+  bz: number;
+  by: number;
+  labelJa: string;
+  labelEn: string;
+}
+
 export interface StageDungeonArch {
   doors: DungeonDoorSpec[];
   keys: DungeonKeySpec[];
@@ -107,6 +134,8 @@ export interface StageDungeonArch {
   /** Static partition walls (enclosed Security Control Room walls + corridor shutter/door wing walls) */
   roomWalls: WallBox[];
   controlTerminal: ControlRoomTerminalSpec | null;
+  hangingSign: HangingSignTrapSpec | null;
+  zipline: ZiplineSpec | null;
 }
 
 export interface DungeonArchRuntime {
@@ -289,6 +318,8 @@ export function buildStageDungeonArch(stage: StageDefinition): StageDungeonArch 
       rooms: [],
       roomWalls: [],
       controlTerminal: null,
+      hangingSign: null,
+      zipline: null,
     };
   }
 
@@ -433,6 +464,27 @@ export function buildStageDungeonArch(stage: StageDefinition): StageDungeonArch 
           labelEn: '🚧 Security Shutter',
         },
       ],
+      hangingSign: {
+        id: 'gym_sign_trap',
+        x: -2.4,
+        z: -6.8,
+        latchX: -2.4,
+        latchZ: -8.75,
+        latchY: CATWALK_HEIGHT,
+        labelJa: '🏗️ 吊り看板落としレバー',
+        labelEn: '🏗️ Drop Hanging Sign',
+      },
+      zipline: {
+        id: 'gym_zipline',
+        ax: -4.4,
+        az: -9.8,
+        ay: CATWALK_HEIGHT,
+        bx: 9.8,
+        bz: 1.6,
+        by: CATWALK_HEIGHT,
+        labelJa: '🚡 2Fジップライン滑走',
+        labelEn: '🚡 2F Zipline Glide',
+      },
     };
   }
 
@@ -711,6 +763,27 @@ export function buildStageDungeonArch(stage: StageDefinition): StageDungeonArch 
         labelEn: '🚧 Security Shutter',
       },
     ],
+    hangingSign: {
+      id: `sign_trap_${lv}`,
+      x: -flipX * Math.min(2.6, cwSpan * 0.25),
+      z: cwZ + 2.75,
+      latchX: -flipX * Math.min(2.6, cwSpan * 0.25),
+      latchZ: cwZ + 0.85,
+      latchY: CATWALK_HEIGHT,
+      labelJa: '🏗️ 吊り看板落としレバー',
+      labelEn: '🏗️ Drop Hanging Sign',
+    },
+    zipline: {
+      id: `zipline_${lv}`,
+      ax: -cwSpan * 0.42,
+      az: cwZ + 0.1,
+      ay: CATWALK_HEIGHT,
+      bx: cwSpan * 0.42,
+      bz: cwZ + 0.1,
+      by: CATWALK_HEIGHT,
+      labelJa: '🚡 2Fジップライン滑走',
+      labelEn: '🚡 2F Zipline Glide',
+    },
   };
 }
 
@@ -802,6 +875,40 @@ export function isPointOnStairRamp(
     }
   }
   return false;
+}
+
+/**
+ * Idea #8 — Stair-Step IK Incline Sampler (`v7.30`):
+ * Returns signed incline alignment in [-1..+1] when standing/walking on a 3D staircase:
+ *   +1 = facing & climbing straight UP the stairs
+ *   -1 = facing & descending straight DOWN the stairs
+ *    0 = flat floor or 2F catwalk deck
+ */
+export function sampleStairInclineForHeading(
+  x: number,
+  z: number,
+  py: number,
+  rotY: number,
+  arch: StageDungeonArch,
+): number {
+  for (let i = 0; i < arch.stairs.length; i++) {
+    const st = arch.stairs[i];
+    if (
+      Math.abs(x - st.x) <= st.w * 0.5 + 0.18 &&
+      Math.abs(z - st.z) <= st.d * 0.5 + 0.18 &&
+      py >= st.lowY + 0.04 &&
+      py <= st.highY - 0.04
+    ) {
+      const fwdX = -Math.sin(rotY);
+      const fwdZ = -Math.cos(rotY);
+      const upX =
+        st.ascendDir === 'east' ? 1 : st.ascendDir === 'west' ? -1 : 0;
+      const upZ =
+        st.ascendDir === 'south' ? 1 : st.ascendDir === 'north' ? -1 : 0;
+      return THREE.MathUtils.clamp(fwdX * upX + fwdZ * upZ, -1, 1);
+    }
+  }
+  return 0;
 }
 
 /**
@@ -1089,6 +1196,8 @@ export const resolveClosedArchPush = (
       rooms: [],
       roomWalls: [],
       controlTerminal: null,
+      hangingSign: null,
+      zipline: null,
     },
     rt,
   );
@@ -1116,6 +1225,20 @@ export function mirrorStageDungeonArch(arch: StageDungeonArch): StageDungeonArch
     roomWalls: arch.roomWalls.map((w) => ({...w, x: -w.x})),
     controlTerminal: arch.controlTerminal
       ? {...arch.controlTerminal, x: -arch.controlTerminal.x}
+      : null,
+    hangingSign: arch.hangingSign
+      ? {
+          ...arch.hangingSign,
+          x: -arch.hangingSign.x,
+          latchX: -arch.hangingSign.latchX,
+        }
+      : null,
+    zipline: arch.zipline
+      ? {
+          ...arch.zipline,
+          ax: -arch.zipline.ax,
+          bx: -arch.zipline.bx,
+        }
       : null,
   };
 }

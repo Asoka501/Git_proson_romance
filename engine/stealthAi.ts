@@ -19,9 +19,12 @@ import type {
   WeatherPreset,
 } from '../types';
 import {gameAudio} from '../utils/helper';
+import {detonateFireExtinguisher} from './actionExecutor';
 import {FEEL_TUNING} from './feelTuning';
 import type {FlyingPropRuntime} from './flyingProps';
+import {buildReiwaSnsComment, type RoguePerkId} from './roguePerks';
 import type {
+  DestinedPairInfo,
   FrameTelemetry,
   GadgetEntityPools,
   RuntimeCamera,
@@ -71,6 +74,7 @@ import {
   isBlockedByWalls,
   isFriendlyNpcRole,
   npcDisplayName,
+  resolveSolidWorldCollisionXZ,
   stepAngleTowards,
 } from './spatialMath';
 import {updateOccludedVisionCone} from './visionConeRaycast';
@@ -296,6 +300,14 @@ export function stepSecurityCameras(params: {
     const activeHoloForCam = pools.holos.find(
       (h) => Math.hypot(h.x - cam.spec.x, h.z - cam.spec.z) < cam.spec.range + 4,
     );
+    // v9.1 Idea #6: Ringing Wall Alarm Bell draws nearby security cameras & spotlights toward it!
+    const ringingBellForCam = !activeHoloForCam
+      ? s.alarmBells.find(
+          (bl) =>
+            bl.ringTimer > 0 &&
+            Math.hypot(bl.x - cam.spec.x, bl.z - cam.spec.z) < cam.spec.range + 9.5,
+        )
+      : undefined;
     const camOnline =
       !s.controlRoomOverridden && s.blackoutTimer <= 0 && s.hackTimer <= 0;
     if (camOnline) {
@@ -305,6 +317,13 @@ export function stepSecurityCameras(params: {
             activeHoloForCam.x - cam.spec.x,
             activeHoloForCam.z - cam.spec.z,
           ) + Math.PI;
+      } else if (ringingBellForCam) {
+        const bellAng =
+          Math.atan2(
+            ringingBellForCam.x - cam.spec.x,
+            ringingBellForCam.z - cam.spec.z,
+          ) + Math.PI;
+        cam.angle = stepAngleTowards(cam.angle, bellAng, 4.2 * dt);
       } else {
         cam.angle += cam.spec.rotSpeed * diffCamSpeed * dt;
       }
@@ -457,8 +476,13 @@ export function stepHumanoidNpcs(params: {
   playMode: PlayMode;
   difficulty: DifficultyMode;
   effChallenges: ChallengeModifierId[];
+  guardSpeedMult?: number;
+  cameraOrbitYaw?: number;
+  roguePerks?: RoguePerkId[];
+  destinedPair?: DestinedPairInfo;
   activeDirective: DirectiveCardId | null;
   weather: WeatherPreset;
+  nightmareMode?: boolean;
   colorblindMode: boolean;
   affinityMap: Record<string, number>;
   lang: Lang;
@@ -484,8 +508,13 @@ export function stepHumanoidNpcs(params: {
     playMode,
     difficulty,
     effChallenges,
+    guardSpeedMult = 1.0,
+    cameraOrbitYaw = 0,
+    roguePerks = [],
+    destinedPair,
     activeDirective,
     weather,
+    nightmareMode = false,
     colorblindMode,
     affinityMap,
     lang,
@@ -504,7 +533,8 @@ export function stepHumanoidNpcs(params: {
     slowMoScale *
     (effChallenges.includes('speed_guards') ? 1.28 : 1.0) *
     (extraAssist ? 0.85 : 1.0) *
-    (1.0 + s.wantedLevel * 0.04);
+    (1.0 + s.wantedLevel * 0.04) *
+    guardSpeedMult;
   const dirVisionMult = activeDirective === 'shadow_ninja' ? 0.72 : 1.0;
   const blackoutVisionMult =
     (s.blackoutTimer > 0 ? 0.52 : 1.0) * diffVision * dirVisionMult;
@@ -515,15 +545,244 @@ export function stepHumanoidNpcs(params: {
   if (s.boardFreshTimer > 0) {
     s.boardFreshTimer = Math.max(0, s.boardFreshTimer - dt);
   }
+  if (s.fakeAlarmCooldown > 0) {
+    s.fakeAlarmCooldown = Math.max(0, s.fakeAlarmCooldown - dt);
+  }
+  if (s.saluteCheckCooldown > 0) {
+    s.saluteCheckCooldown = Math.max(0, s.saluteCheckCooldown - dt);
+  }
+  if (s.closeCallCooldown > 0) {
+    s.closeCallCooldown = Math.max(0, s.closeCallCooldown - dt);
+  }
+  if (s.closeCallBannerTimer > 0) {
+    s.closeCallBannerTimer = Math.max(0, s.closeCallBannerTimer - dt);
+  }
+  if (s.viralFeverTimer > 0) {
+    s.viralFeverTimer = Math.max(0, s.viralFeverTimer - dt);
+  }
+  if (s.shurabaChainTimer > 0) {
+    s.shurabaChainTimer = Math.max(0, s.shurabaChainTimer - dt);
+    if (s.shurabaChainTimer <= 0) s.shurabaChainCount = 0;
+  }
+  if (s.cupidChainTimer > 0) {
+    s.cupidChainTimer = Math.max(0, s.cupidChainTimer - dt);
+    if (s.cupidChainTimer <= 0) s.cupidChainCount = 0;
+  }
+  // v9.3 Idea #3: Tick Heart-Shower Pheromone Aura (+30% Romance Scoop!) & emit soft pink sparkles!
+  if (s.pheromoneAuraTimer > 0) {
+    s.pheromoneAuraTimer = Math.max(0, s.pheromoneAuraTimer - dt);
+    if (!s.isHiding && Math.random() < dt * 9.0) {
+      sink.spawnBurst(
+        s.px + (Math.random() - 0.5) * 0.9,
+        s.py + 0.55 + Math.random() * 0.9,
+        s.pz + (Math.random() - 0.5) * 0.9,
+        Math.random() > 0.35 ? '#f472b6' : '#fde047',
+        1,
+      );
+    }
+  }
+  // v8.9 Idea #7: Tick wall-mounted emergency alarm bell cooldowns & visual ring timers
+  for (let bi = 0; bi < s.alarmBells.length; bi++) {
+    const bl = s.alarmBells[bi];
+    if (bl.cooldown > 0) bl.cooldown = Math.max(0, bl.cooldown - dt);
+    if (bl.ringTimer > 0) bl.ringTimer = Math.max(0, bl.ringTimer - dt);
+  }
+  const hasLovePandemic = roguePerks.includes('love_pandemic');
+  const hasGuardBowling = roguePerks.includes('guard_bowling');
+  if (s.peakDangerHoldTimer > 0) {
+    s.peakDangerHoldTimer = Math.max(0, s.peakDangerHoldTimer - dt);
+    if (s.peakDangerHoldTimer <= 0) s.peakDangerGauge = 0;
+  }
+  let maxThreatGauge = 0;
+  let maxThreatX = 0;
+  let maxThreatZ = 0;
+  let anyActiveSeer = false;
+
+  // Wave 1 #4: Age & prune wet footprints trail
+  for (let fi = s.wetFootprints.length - 1; fi >= 0; fi--) {
+    s.wetFootprints[fi].age += dt;
+    if (s.wetFootprints[fi].age >= s.wetFootprints[fi].maxAge) {
+      s.wetFootprints.splice(fi, 1);
+    }
+  }
+  // Commercial Polish #4: Milestone Boss Dedicated Phase 2 (Overdrive) on Nights 5/10/15/20 & Boss Modes!
+  if (s.bossPhaseBannerTimer > 0) {
+    s.bossPhaseBannerTimer = Math.max(0, s.bossPhaseBannerTimer - dt);
+  }
+  const isBossMilestoneStage =
+    stage.level % 5 === 0 ||
+    playMode === 'boss_rush' ||
+    playMode === 'boss_gauntlet';
+  if (isBossMilestoneStage && s.bossPhase === 1 && s.launchTimer <= 0) {
+    const bossNpc = npcs.find(
+      (n) =>
+        !n.hiddenInLocker &&
+        (n.spec.role === 'director' || n.spec.role === 'inspector_boss'),
+    );
+    if (
+      bossNpc &&
+      (s.stageScoop >= stage.targetScoop * 0.55 || s.directorHit)
+    ) {
+      s.bossPhase = 2;
+      s.bossPhaseBannerTimer = 4.6;
+      s.bossPhaseName = npcDisplayName(bossNpc.spec, lang);
+      s.shakeTimer = Math.max(s.shakeTimer, 0.45);
+      s.cameraTrauma = Math.max(s.cameraTrauma, 0.85);
+      gameAudio.playHeavySirenPulse();
+      gameAudio.playVoiceBark('director_ohoho');
+      sink.onHapticPulse([35, 20, 50]);
+      sink.spawnBurst(bossNpc.x, bossNpc.y + 1.9, bossNpc.z, '#facc15', 28);
+      sink.spawnBurst(bossNpc.x, bossNpc.y + 1.5, bossNpc.z, '#ef4444', 24);
+      emitSoundWave(s, bossNpc.x, bossNpc.z, 15.0, '#ef4444', 1.1);
+      sink.spawnDialogue(
+        bossNpc.x,
+        bossNpc.y + 3.15,
+        bossNpc.z,
+        '「これ以上は許さん!! 第二形態・厳戒態勢を発令!! 全員包囲せよ!! 👑⚡」',
+        '"ENOUGH!! PHASE 2 OVERDRIVE LOCKDOWN!! ALL GUARDS CONVERGE!! 👑⚡"',
+        'bg-rose-950 text-amber-200 border-amber-400',
+      );
+      s.lastHeadline = isEn
+        ? `[👑 BOSS PHASE 2!!] ${s.bossPhaseName} entered OVERDRIVE! Backup rallied (+350pt bonus target!)`
+        : `【👑ボス第二形態発動!!】${s.bossPhaseName}が厳戒態勢へ突入！増援招集＆撃破で特大ボーナス!!`;
+      s.lastHeadlineTone = 'alert';
+      // Rally up to 2 patrolling guards toward the boss sector!
+      let rallied = 0;
+      for (let ri = 0; ri < npcs.length && rallied < 2; ri++) {
+        const g = npcs[ri];
+        if (
+          g.spec.id === bossNpc.spec.id ||
+          g.hiddenInLocker ||
+          g.mood !== 'patrol' ||
+          isFriendlyNpcRole(g.spec.role)
+        ) {
+          continue;
+        }
+        g.mood = 'lured';
+        g.lureTargetX = bossNpc.x;
+        g.lureTargetZ = bossNpc.z;
+        rallied++;
+      }
+      dirty.moodsDirty = true;
+    }
+  }
+
+  // Wave 1 #3: Midnight Guard Shift Change (flips patrol loop + 5.5s handover chat gap!)
+  if (s.shiftBannerTimer > 0) {
+    s.shiftBannerTimer = Math.max(0, s.shiftBannerTimer - dt);
+  }
+  if (playMode !== 'dojo' && playMode !== 'action_gym') {
+    s.shiftChangeTimer -= dt;
+    if (s.shiftChangeTimer <= 0) {
+      s.shiftChangeTimer = 42.0;
+      s.shiftBannerTimer = 5.6;
+      gameAudio.playShiftChime();
+      let shifted = 0;
+      for (let si = 0; si < npcs.length; si++) {
+        const g = npcs[si];
+        if (
+          g.hiddenInLocker ||
+          g.mood === 'stunned' ||
+          isFriendlyNpcRole(g.spec.role)
+        ) {
+          continue;
+        }
+        g.patrolDir = g.patrolDir === 1 ? -1 : 1;
+        if (g.mood === 'patrol' || g.mood === 'suspicious') {
+          g.shiftChatTimer = 5.5;
+          g.detectGauge = Math.max(0, g.detectGauge - 0.35);
+          if (shifted < 2) {
+            sink.spawnDialogue(
+              g.x,
+              g.y + 2.95,
+              g.z,
+              '「シフト交代だ！お疲れ〜☕（今が背後の大チャンス！）」',
+              '"Shift change! Rough patrol, huh? ☕ (Wide open behind!)"',
+              'bg-sky-100 text-slate-950 border-sky-400',
+            );
+          }
+          shifted++;
+        }
+      }
+      if (shifted > 0) {
+        s.lastHeadline = isEn
+          ? '[🔔 MIDNIGHT SHIFT CHANGE!!] Patrol routes reversed + 5.5s handover chat gap!'
+          : '【🔔深夜シフト交代タイム!!】全看守の巡回ルートが逆転＆5.5秒間の引き継ぎ雑談チャンス!!';
+        s.lastHeadlineTone = 'goal';
+      }
+    }
+  }
+  // Idea #5: Disguise Checkpoint Salute Timer Tick — fail if player ignores or loses disguise!
+  if (s.saluteCheckActive) {
+    s.saluteCheckTimer = Math.max(0, s.saluteCheckTimer - dt);
+    const checker = npcs.find((n) => n.spec.id === s.saluteCheckNpcId) ?? null;
+    if (!checker || checker.mood === 'stunned' || checker.mood === 'charmed' || s.isHiding) {
+      s.saluteCheckActive = false;
+      s.saluteCheckTimer = 0;
+      s.saluteCheckNpcId = null;
+      s.saluteCheckNpcName = '';
+    } else if (s.saluteCheckTimer <= 0 || s.disguiseRank === 0) {
+      s.saluteCheckActive = false;
+      s.saluteCheckTimer = 0;
+      s.saluteCheckNpcId = null;
+      s.saluteCheckNpcName = '';
+      s.disguiseRank = 0;
+      s.disguiseTimer = 0;
+      sink.setDisguiseRankVisual(0);
+      checker.mood = 'alert';
+      checker.moodTimer = 6.5;
+      checker.detectGauge = 1;
+      dirty.moodsDirty = true;
+      gameAudio.playErrorBuzz();
+      sink.spawnBurst(s.px, 1.8, s.pz, '#ef4444', 18);
+      sink.spawnDialogue(
+        checker.x,
+        checker.y + 3.0,
+        checker.z,
+        '「おいっ敬礼も合言葉も返せないとは…ニセモノ看守だな!! 💢」',
+        '"HEY! No salute?! YOU’RE AN IMPOSTOR!! COVER BLOWN!! 💢"',
+        'bg-red-100 text-red-950 border-red-600',
+      );
+      s.lastHeadline = isEn
+        ? '[🫡 CHECKPOINT FAILED!!] Missed the salute check — your disguise was blown!!'
+        : '【🫡検問敬礼失敗・変装バレ!!】敬礼を返せず偽装が見破られた!!';
+      s.lastHeadlineTone = 'alert';
+    }
+  }
   visionConeFrameTick = (visionConeFrameTick + 1) & 0xffff;
   const navGrid = getStageNavGrid(stage, dungeonArch?.roomWalls);
   let activeAlerts = 0;
   let chaosNpcCount = 0;
   let romanceActiveCount = 0;
   let dancingActiveCount = 0;
+  // Reset Rival Scoop Race HUD telemetry each frame; populated below if any Rival is racing!
+  s.rivalRaceText = '';
+  s.rivalRaceProgress = 0;
+  s.rivalRaceTargetId = null;
 
   for (let i = 0; i < npcs.length; i++) {
     const npc = npcs[i];
+    // Wave 1 #1: Hidden-in-locker KO guards stay safely stashed & invisible!
+    if (npc.hiddenInLocker) {
+      if (npc.groupRef) npc.groupRef.visible = false;
+      if (npc.coneMeshRef) npc.coneMeshRef.visible = false;
+      continue;
+    }
+    if (npc.shiftChatTimer > 0) {
+      npc.shiftChatTimer = Math.max(0, npc.shiftChatTimer - dt);
+    }
+    if (npc.breakCooldown > 0) {
+      npc.breakCooldown = Math.max(0, npc.breakCooldown - dt);
+    }
+    if (npc.turnLookTimer > 0) {
+      npc.turnLookTimer = Math.max(0, npc.turnLookTimer - dt);
+    }
+    if (npc.nearMissPassCooldown > 0) {
+      npc.nearMissPassCooldown = Math.max(0, npc.nearMissPassCooldown - dt);
+    }
+    if (npc.bluffCooldown > 0) {
+      npc.bluffCooldown = Math.max(0, npc.bluffCooldown - dt);
+    }
     if (npc.alertCooldown > 0) npc.alertCooldown = Math.max(0, npc.alertCooldown - dt);
     if (npc.hitCooldown > 0) npc.hitCooldown = Math.max(0, npc.hitCooldown - dt);
     if (npc.saluteCooldown > 0) npc.saluteCooldown = Math.max(0, npc.saluteCooldown - dt);
@@ -566,6 +825,9 @@ export function stepHumanoidNpcs(params: {
         dirty.moodsDirty = true;
       }
     }
+    if (npc.bowlingHitCooldown > 0) {
+      npc.bowlingHitCooldown = Math.max(0, npc.bowlingHitCooldown - dt);
+    }
     if (npc.hitStaggerTimer > 0) {
       npc.hitStaggerTimer = Math.max(0, npc.hitStaggerTimer - dt);
       const nextKbX = THREE.MathUtils.clamp(
@@ -582,12 +844,128 @@ export function stepHumanoidNpcs(params: {
         npc.x = nextKbX;
         npc.z = nextKbZ;
       } else {
-        npc.knockbackVx *= -0.25;
-        npc.knockbackVz *= -0.25;
+        npc.knockbackVx *= -0.35;
+        npc.knockbackVz *= -0.35;
       }
-      npc.knockbackVx *= Math.max(0, 1 - dt * 8.5);
-      npc.knockbackVz *= Math.max(0, 1 - dt * 8.5);
-      if (npc.hitStaggerTimer <= 0) dirty.moodsDirty = true;
+      // v8.0 Slapstick Spinning Ragdoll & Guard Bowling Domino Collision!
+      const kbSpeed = Math.hypot(npc.knockbackVx, npc.knockbackVz);
+      if (Math.abs(npc.bowlingSpinVel) > 0.5) {
+        npc.rotY += npc.bowlingSpinVel * dt;
+        npc.bowlingSpinVel *= Math.max(0, 1 - dt * 3.8);
+      }
+      if (kbSpeed > 2.3) {
+        const bowlRadius = hasGuardBowling ? 1.75 : 1.18;
+        for (let bi = 0; bi < npcs.length; bi++) {
+          const pin = npcs[bi];
+          if (
+            pin.spec.id === npc.spec.id ||
+            pin.hiddenInLocker ||
+            pin.mood === 'stunned' ||
+            pin.bowlingHitCooldown > 0 ||
+            isFriendlyNpcRole(pin.spec.role)
+          ) {
+            continue;
+          }
+          if (Math.hypot(pin.x - npc.x, pin.z - npc.z) < bowlRadius) {
+            pin.mood = 'stunned';
+            pin.koHp = 0;
+            pin.moodTimer = 10.5;
+            pin.detectGauge = 0;
+            pin.hitStaggerTimer = hasGuardBowling ? 0.68 : 0.42;
+            pin.bowlingHitCooldown = 1.6;
+            const bdx = pin.x - npc.x;
+            const bdz = pin.z - npc.z;
+            const bd = Math.max(0.1, Math.hypot(bdx, bdz));
+            const dominoSpd = Math.max(6.8, kbSpeed * (hasGuardBowling ? 1.08 : 0.78));
+            pin.knockbackVx = (bdx / bd) * dominoSpd;
+            pin.knockbackVz = (bdz / bd) * dominoSpd;
+            pin.bowlingSpinVel = (hasGuardBowling ? 28 : 18) * (bi % 2 === 0 ? 1 : -1);
+            pin.reactionKind = 'banana_wipeout';
+            pin.reactionTimer = 1.4;
+            dirty.moodsDirty = true;
+            s.ambushCount += 1;
+            s.shakeTimer = Math.max(s.shakeTimer, 0.28);
+            s.cameraTrauma = Math.max(s.cameraTrauma, 0.62);
+            gameAudio.playBowlingStrike();
+            sink.onHapticPulse([25, 14, 35]);
+            sink.spawnBurst(pin.x, 1.5, pin.z, '#facc15', 22);
+            emitSoundWave(s, pin.x, pin.z, 6.8, '#fb923c', 0.58);
+            sink.spawnDialogue(
+              pin.x,
+              2.95,
+              pin.z,
+              '「うわぁぁ!! 仲間がボウリングの球みたいに突っ込んできたぁ🎳💥」',
+              '"WHOA!! MY COLLEAGUE JUST BOWLED ME OVER LIKE A PIN 🎳💥"',
+              'bg-amber-100 text-stone-950 border-orange-500',
+            );
+            const snsBowl = buildReiwaSnsComment('bowling', lang);
+            s.viralLikes += snsBowl.likesDelta;
+            s.viralTrendTag = snsBowl.tag;
+            sink.onLiveComment(snsBowl.text, 'ambush');
+            const strikePts = hasGuardBowling ? 260 : 180;
+            if (Math.hypot(pin.x - s.px, pin.z - s.pz) > 8.2) {
+              sink.onLiveWipe?.({
+                camLabel: 'CAM-02 BOWL',
+                caption: isEn
+                  ? `🎳 ${npc.spec.nameEn} bowled ${pin.spec.nameEn}!!`
+                  : `🎳 ${npc.spec.name}が${pin.spec.name}をドミノKO!!`,
+                tone: 'bowling',
+              });
+            }
+            sink.onKimeKoma?.({
+              title: isEn ? 'GUARD BOWLING STRIKE!!' : '看守ボウリング・ストライク!!',
+              subtitle: isEn
+                ? `${npc.spec.nameEn} smashed right into ${pin.spec.nameEn} (+${strikePts}pt)`
+                : `${npc.spec.name}が${pin.spec.name}をドミノ薙ぎ倒し!! (+${strikePts}pt)`,
+              badge: '🎳 STRIKE!',
+              tone: 'bowling',
+            });
+            sink.awardScoop(
+              strikePts,
+              `【🎳看守ボウリング・ストライク!!】吹っ飛んだ${npc.spec.name}が${pin.spec.name}を巻き込みドミノKO +${strikePts}pt!!`,
+              `[🎳GUARD BOWLING STRIKE!!] Flying ${npc.spec.nameEn} bowled over ${pin.spec.nameEn} +${strikePts}pt!!`,
+              'ambush',
+              {
+                majorFlash: true,
+                popupPos: [pin.x, 2.5, pin.z],
+                popupSuffix: '🎳STRIKE!!',
+              },
+            );
+            break;
+          }
+        }
+      }
+      // v8.5 Idea #5b: Systemic Guard Bowling × Floor Wax Super-Slide Synergy!
+      const onWax = pools.waxPools.some(
+        (wx) => Math.hypot(wx.x - npc.x, wx.z - npc.z) < 2.2,
+      );
+      let dragRate = hasGuardBowling ? 4.2 : 6.8;
+      if (onWax && kbSpeed > 1.8) {
+        dragRate = 1.4;
+        const boost = Math.min(13.5, kbSpeed * (1 + dt * 1.15)) / Math.max(0.01, kbSpeed);
+        npc.knockbackVx *= boost;
+        npc.knockbackVz *= boost;
+        npc.hitStaggerTimer = Math.max(npc.hitStaggerTimer, 0.25);
+        if (Math.random() < 0.45) {
+          sink.spawnBurst(npc.x, npc.y + 0.35, npc.z, '#38bdf8', 3);
+        }
+      }
+      // v8.6 Idea #5: Flying Bowled Guard slamming into a Red Fire Extinguisher pops a CO2 Smoke Blast!
+      if (kbSpeed > 3.2 && s.extinguishers.length > 0) {
+        for (let ei = 0; ei < s.extinguishers.length; ei++) {
+          const ext = s.extinguishers[ei];
+          if (!ext.popped && Math.hypot(ext.x - npc.x, ext.z - npc.z) < 1.45) {
+            detonateFireExtinguisher({ext, s, npcs, pools, dirty, isEn, sink});
+            break;
+          }
+        }
+      }
+      npc.knockbackVx *= Math.max(0, 1 - dt * dragRate);
+      npc.knockbackVz *= Math.max(0, 1 - dt * dragRate);
+      if (npc.hitStaggerTimer <= 0) {
+        npc.bowlingSpinVel = 0;
+        dirty.moodsDirty = true;
+      }
     }
     if (npc.skirtCooldown > 0) {
       npc.skirtCooldown = Math.max(0, npc.skirtCooldown - dt);
@@ -743,8 +1121,20 @@ export function stepHumanoidNpcs(params: {
         npc.liveSnapped = false;
         npc.detectGauge = 0;
         npc.koHp = npc.maxKoHp;
-        // Keep hat off if the player stole it; otherwise NPC puts it back on when standing up!
-        if (!npc.lootTaken) npc.hatDetached = false;
+        // v9.2 Idea #8: Comedic post-KO Lost-Hat Search moment before putting their cap back on!
+        if (npc.hatDetached && !npc.lootTaken) {
+          npc.hatSearchTimer = 2.4;
+          sink.spawnDialogue(
+            npc.x,
+            npc.y + 2.9,
+            npc.z,
+            '「いてて…あっ！俺の帽子どこ飛んでったぁ!? 🎩💦」',
+            '"Ow… wait! Where did my cap fly off to?! 🎩💦"',
+            'bg-amber-100 text-stone-950 border-amber-500',
+          );
+        } else if (!npc.lootTaken) {
+          npc.hatDetached = false;
+        }
       }
     } else if (npc.mood === 'bodyguard') {
       npc.moodTimer -= dt;
@@ -1151,45 +1541,195 @@ export function stepHumanoidNpcs(params: {
       }
     } else if (npc.mood === 'charmed') {
       npc.moodTimer -= dt;
-      npc.rotY += dt * 1.4;
-      if (!npc.rumorSpreadDone) {
+      // v8.0 LOVE PANDEMIC & SHURABA DOMINO RUSH:
+      // Charmed guards actively sprint toward the nearest colleague shouting love confessions,
+      // crashing into them for instant Forbidden Rendezvous or Jealousy Love Triangles!!
+      let loveCrush: RuntimeNpc | null = null;
+      let crushDist = hasLovePandemic ? 15.0 : 10.5;
+      for (let j = 0; j < npcs.length; j++) {
+        const nb = npcs[j];
+        if (
+          nb.spec.id === npc.spec.id ||
+          nb.hiddenInLocker ||
+          nb.mood === 'stunned' ||
+          nb.spec.role === 'informant' ||
+          nb.spec.role === 'rival_paparazzi' ||
+          nb.spec.role === 'clean_bot'
+        ) {
+          continue;
+        }
+        const d = Math.hypot(nb.x - npc.x, nb.z - npc.z);
+        if (d < crushDist) {
+          crushDist = d;
+          loveCrush = nb;
+        }
+      }
+      if (loveCrush && crushDist > 1.55) {
+        stepAgentAlongNavPath({
+          agent: npc,
+          targetX: loveCrush.x,
+          targetZ: loveCrush.z,
+          speed: npc.spec.speed * (hasLovePandemic ? 1.45 : 1.15),
+          turnRate: 7.5,
+          dt,
+          grid: navGrid,
+          stage,
+          extraWalls,
+          cartX: s.cartX,
+          cartZ: s.cartZ,
+          pad: 0.45,
+        });
+      } else if (loveCrush && crushDist <= 1.65) {
+        // Direct romantic collision -> Rendezvous OR Shuraba Triangle Slap Domino!
+        if (loveCrush.mood === 'rendezvous') {
+          const c2 = npcs.find((o) => o.spec.id === loveCrush!.partnerId);
+          if (c2) {
+            const cx = (npc.x + loveCrush.x + c2.x) / 3;
+            const cz = (npc.z + loveCrush.z + c2.z) / 3;
+            for (const tri of [npc, loveCrush, c2]) {
+              tri.mood = 'triangle';
+              tri.moodTimer = 18;
+              tri.coupleAwarded = true;
+              tri.liveSnapped = false;
+              tri.triangleAnchorX = cx;
+              tri.triangleAnchorZ = cz;
+            }
+            s.triangleCount += 1;
+            s.shurabaChainCount += 1;
+            s.shurabaChainTimer = 18.0;
+            dirty.moodsDirty = true;
+            gameAudio.playLevelUpStinger();
+            sink.spawnBurst(cx, 1.9, cz, '#f43f5e', 26);
+            const snsTri = buildReiwaSnsComment('triangle', lang);
+            s.viralLikes += snsTri.likesDelta;
+            s.viralTrendTag = snsTri.tag;
+            sink.onLiveComment(snsTri.text, 'romance');
+            sink.onKimeKoma?.({
+              title: isEn
+                ? `SHURABA DOMINO ×${s.shurabaChainCount}!!`
+                : `修羅場ドミノ連鎖 ×${s.shurabaChainCount}!!`,
+              subtitle: isEn
+                ? `${npc.spec.nameEn} charged straight into a Love Triangle!!`
+                : `${npc.spec.name}が愛の突撃で三角修羅場が自然連鎖!!`,
+              badge: `💔 ×${s.shurabaChainCount}`,
+              tone: 'romance',
+            });
+            sink.awardScoop(
+              380 * Math.min(4, s.shurabaChainCount),
+              `【💔修羅場ドミノ×${s.shurabaChainCount}!!】メロメロな${npc.spec.name}が密会へ突撃し大三角修羅場!!`,
+              `[💔SHURABA DOMINO ×${s.shurabaChainCount}!!] Charmed ${npc.spec.nameEn} crashed straight into a Love Triangle!!`,
+              'romance',
+              {majorFlash: true, cardId: 'love_triangle'},
+            );
+          }
+        } else if (
+          loveCrush.mood === 'patrol' ||
+          loveCrush.mood === 'suspicious' ||
+          loveCrush.mood === 'charmed'
+        ) {
+          npc.mood = 'rendezvous';
+          loveCrush.mood = 'rendezvous';
+          npc.partnerId = loveCrush.spec.id;
+          loveCrush.partnerId = npc.spec.id;
+          npc.coupleAwarded = true;
+          loveCrush.coupleAwarded = true;
+          npc.moodTimer = 18;
+          loveCrush.moodTimer = 18;
+          loveCrush.detectGauge = 0;
+          s.coupleCount += 1;
+          dirty.moodsDirty = true;
+          gameAudio.playRomanceChime();
+          const mx = (npc.x + loveCrush.x) * 0.5;
+          const mz = (npc.z + loveCrush.z) * 0.5;
+          sink.spawnBurst(mx, 1.85, mz, '#fb7185', 22);
+          sink.spawnDialogue(
+            mx,
+            3.0,
+            mz,
+            '「好きだぁぁ!!♡」「キャッ今ここで!? 密会スタート♡」',
+            '"I LOVE YOU!! ♡" "RIGHT HERE ON SHIFT?! ♡"',
+            'bg-pink-100 text-rose-950 border-pink-500',
+          );
+          const snsRen = buildReiwaSnsComment('rendezvous', lang);
+          s.viralLikes += snsRen.likesDelta;
+          s.viralTrendTag = snsRen.tag;
+          sink.onLiveComment(snsRen.text, 'romance');
+          if (Math.hypot(mx - s.px, mz - s.pz) > 8.2) {
+            sink.onLiveWipe?.({
+              camLabel: 'CAM-03 LOVE',
+              caption: isEn
+                ? `💘 ${npc.spec.nameEn} & ${loveCrush.spec.nameEn} Rendezvous!`
+                : `💘 ${npc.spec.name}＆${loveCrush.spec.name}が密会スタート!`,
+              tone: 'romance',
+            });
+          }
+          sink.awardScoop(
+            260,
+            `【💘恋の突撃カップル誕生!!】${npc.spec.name}が${loveCrush.spec.name}へ愛の告白＆即密会スタート♡!!`,
+            `[💘LOVE CHARGE COUPLE!!] ${npc.spec.nameEn} confessed to ${loveCrush.spec.nameEn} for an instant Rendezvous ♡!!`,
+            'romance',
+            {
+              majorFlash: true,
+              cardId: 'forbidden_rendezvous',
+              popupPos: [mx, 2.5, mz],
+              popupSuffix: '💘即密会!',
+            },
+          );
+        }
+      } else {
+        npc.rotY += dt * 1.4;
+      }
+
+      // Love Pandemic Perk: passive infection aura spreads charm continuously within 6.8m!
+      if (!npc.rumorSpreadDone || hasLovePandemic) {
+        const spreadR = hasLovePandemic
+          ? 6.8
+          : activeDirective === 'triple_rumor'
+            ? 7.8
+            : 4.5;
         for (let j = 0; j < npcs.length; j++) {
           const nb = npcs[j];
           if (
             nb.spec.id === npc.spec.id ||
+            nb.hiddenInLocker ||
             nb.spec.role === 'informant' ||
-            nb.spec.role === 'rival_paparazzi'
+            nb.spec.role === 'rival_paparazzi' ||
+            nb.spec.role === 'clean_bot'
           ) {
             continue;
           }
           if (
             (nb.mood === 'patrol' || nb.mood === 'suspicious') &&
-            Math.hypot(nb.x - npc.x, nb.z - npc.z) <
-              (activeDirective === 'triple_rumor' ? 7.8 : 4.5)
+            Math.hypot(nb.x - npc.x, nb.z - npc.z) < spreadR
           ) {
-            npc.rumorSpreadDone = true;
-            nb.rumorSpreadDone = activeDirective !== 'triple_rumor';
+            npc.rumorSpreadDone = !hasLovePandemic;
+            nb.rumorSpreadDone =
+              !hasLovePandemic && activeDirective !== 'triple_rumor';
             nb.mood = 'charmed';
-            nb.moodTimer = 15;
+            nb.moodTimer = 16;
             nb.detectGauge = 0;
             dirty.moodsDirty = true;
-            sink.spawnBurst(nb.x, 1.8, nb.z, '#f472b6', 12);
+            sink.spawnBurst(nb.x, 1.8, nb.z, '#f472b6', 14);
             sink.spawnDialogue(
               nb.x,
               2.95,
               nb.z,
-              '「恋の噂を聞いたら私もドキドキ♡」',
-              '"Hearing your love story made me swoon too ♡"',
+              hasLovePandemic
+                ? '「わっ恋のパンデミック感染したぁ💘 誰か愛させて!!」'
+                : '「恋の噂を聞いたら私もドキドキ♡」',
+              hasLovePandemic
+                ? '"CAUGHT THE LOVE PANDEMIC 💘 WHO CAN I HUG?!"'
+                : '"Hearing your love story made me swoon too ♡"',
             );
             sink.awardScoop(
-              110,
-              `【💌恋の伝言ゲーム】${npc.spec.name}の恋話が${nb.spec.name}にも伝染♡`,
-              `[💌LOVE RUMOR CHAIN] ${npc.spec.nameEn}’s romance spread to ${nb.spec.nameEn} ♡`,
+              130,
+              `【💌恋の感染ドミノ!!】${npc.spec.name}の恋熱が${nb.spec.name}へ伝染♡`,
+              `[💌LOVE PANDEMIC!!] ${npc.spec.nameEn}’s romance infected ${nb.spec.nameEn} ♡`,
               'romance',
               {
                 countsCombo: false,
                 popupPos: [nb.x, 2.4, nb.z],
-                popupSuffix: '💌🗣️',
+                popupSuffix: '💌感染!',
               },
             );
             break;
@@ -1197,8 +1737,8 @@ export function stepHumanoidNpcs(params: {
         }
       }
       if (npc.fxTimer <= 0) {
-        npc.fxTimer = 1.1;
-        sink.spawnBurst(npc.x, 1.9, npc.z, '#f472b6', 4);
+        npc.fxTimer = 0.85;
+        sink.spawnBurst(npc.x, 1.9, npc.z, '#f472b6', 5);
       }
       if (npc.moodTimer <= 0) {
         npc.mood = 'patrol';
@@ -1207,15 +1747,21 @@ export function stepHumanoidNpcs(params: {
         npc.detectGauge = 0;
       }
     } else if (npc.spec.role === 'rival_paparazzi') {
+      // Wave 2 #6: Enhanced Rival Paparazzi Scoop-Stealing Race AI!
       let targetDrama: RuntimeNpc | null = null;
-      let minDramaD = 26;
+      let minDramaD = 30;
       for (let j = 0; j < npcs.length; j++) {
         const cand = npcs[j];
-        if (cand.spec.id === npc.spec.id || cand.liveSnapped) continue;
+        if (cand.spec.id === npc.spec.id || cand.liveSnapped || cand.hiddenInLocker) {
+          continue;
+        }
         if (
           cand.mood === 'rendezvous' ||
           cand.mood === 'triangle' ||
-          cand.mood === 'scuffle'
+          cand.mood === 'scuffle' ||
+          cand.mood === 'charmed' ||
+          cand.mood === 'dancing' ||
+          cand.mood === 'stunned'
         ) {
           const d = Math.hypot(cand.x - npc.x, cand.z - npc.z);
           if (d < minDramaD) {
@@ -1225,18 +1771,40 @@ export function stepHumanoidNpcs(params: {
         }
       }
       if (targetDrama) {
+        const wasRacing = npc.mood === 'poach';
         npc.mood = 'poach';
-        if (minDramaD > 2.3) {
-          npc.poachTimer = 0;
+        s.rivalRaceTargetId = targetDrama.spec.id;
+        const targetLabel = npcDisplayName(targetDrama.spec, lang);
+        const rivalLabel = npcDisplayName(npc.spec, lang);
+        if (!wasRacing) {
+          gameAudio.playWhistleBlast();
+          emitSoundWave(s, npc.x, npc.z, 7.5, '#10b981', 0.7);
+          sink.spawnDialogue(
+            npc.x,
+            npc.y + 2.95,
+            npc.z,
+            `「おっ特ダネ発見!! ${targetLabel}は俺が一足先に激写するぜ📸💨」`,
+            `"HOT SCOOP SPOTTED!! I’m snapping ${targetLabel} first!! 📸💨"`,
+            'bg-emerald-100 text-stone-950 border-emerald-500',
+          );
+        }
+        if (minDramaD > 2.6) {
+          npc.poachTimer = Math.max(0, npc.poachTimer - dt * 0.6);
+          const approachProg = THREE.MathUtils.clamp(1 - (minDramaD - 2.6) / 16, 0.08, 0.52);
+          s.rivalRaceProgress = Math.max(s.rivalRaceProgress, approachProg);
+          s.rivalRaceText = isEn
+            ? `📷 ${rivalLabel} racing to poach ${targetLabel}! Snap [P] or stop them!`
+            : `📷 ${rivalLabel}が${targetLabel}の特ダネ現場へ急行中！先に激写か妨害せよ！`;
           stepAgentAlongNavPath({
             agent: npc,
             targetX: targetDrama.x,
             targetZ: targetDrama.z,
-            speed: npc.spec.speed * 1.12,
-            turnRate: 7.5,
+            speed: npc.spec.speed * 1.24,
+            turnRate: 8.2,
             dt,
             grid: navGrid,
             stage,
+            extraWalls,
             cartX: s.cartX,
             cartZ: s.cartZ,
             pad: 0.46,
@@ -1247,33 +1815,47 @@ export function stepHumanoidNpcs(params: {
           if (
             !s.duelActive &&
             !s.isHiding &&
-            Math.hypot(npc.x - s.px, npc.z - s.pz) < 6.2
+            Math.hypot(npc.x - s.px, npc.z - s.pz) < 6.4
           ) {
             s.duelActive = true;
             s.duelTimer = 2.6;
             s.duelRivalId = npc.spec.id;
-            s.duelRivalName = npcDisplayName(npc.spec, lang);
+            s.duelRivalName = rivalLabel;
             npc.poachTimer = 0;
             gameAudio.playWhistleBlast();
           }
           npc.poachTimer += dt;
-          if (npc.poachTimer >= 2.2) {
+          const snapProg = THREE.MathUtils.clamp(0.52 + (npc.poachTimer / 2.6) * 0.48, 0.52, 1.0);
+          s.rivalRaceProgress = Math.max(s.rivalRaceProgress, snapProg);
+          s.rivalRaceText = isEn
+            ? `📷 ${rivalLabel} AIMING AT ${targetLabel}!! (${Math.max(0.1, 2.6 - npc.poachTimer).toFixed(1)}s)`
+            : `📷 ${rivalLabel}が${targetLabel}にシャッター照準中!! (あと${Math.max(0.1, 2.6 - npc.poachTimer).toFixed(1)}秒)`;
+          if (npc.poachTimer >= 2.6) {
             npc.poachTimer = 0;
             targetDrama.liveSnapped = true;
-            const stolenPts = Math.min(s.stageScoop, 110);
+            const stolenPts = Math.min(s.stageScoop, 90);
             s.stageScoop = Math.max(0, s.stageScoop - stolenPts);
+            gameAudio.playCameraShutter();
             gameAudio.playErrorBuzz();
-            sink.spawnBurst(npc.x, 1.9, npc.z, '#34d399', 16);
+            sink.spawnBurst(npc.x, 1.9, npc.z, '#34d399', 18);
+            sink.spawnDialogue(
+              npc.x,
+              npc.y + 2.95,
+              npc.z,
+              '「いただきっ📸 一面スクープ横取り成功だぜ!!」',
+              '"GOT IT FIRST 📸 Front page is MINE!!"',
+              'bg-emerald-200 text-stone-950 border-emerald-600',
+            );
             sink.spawnPopup(
               npc.x,
               2.5,
               npc.z,
-              isEn ? '-110pt POACHED!' : '横取り -110pt!',
+              isEn ? '-90pt POACHED!' : '横取り -90pt!',
               'text-red-200 bg-red-950/90 border-red-400',
             );
             s.lastHeadline = isEn
-              ? `[POACHED!] ${npc.spec.nameEn} snapped your scoop first! Bonk or charm them!`
-              : `【スクープ横取り】${npc.spec.name}に先に激写された！不意打ちか恋文で止めろ！`;
+              ? `[POACHED!] ${npc.spec.nameEn} snapped ${targetLabel} first! Beat them with [P] or trip them!`
+              : `【スクープ横取り】${npc.spec.name}に${targetLabel}を先に激写された！先に[P]激写か妨害で奪い返せ！`;
             s.lastHeadlineTone = 'alert';
           }
         }
@@ -1620,6 +2202,33 @@ export function stepHumanoidNpcs(params: {
       const dz = s.pz - npc.z;
       const dist = Math.hypot(dx, dz);
 
+      // v9.3 Idea #8: Heart-Pounding Locker / Under-Table / Box Near-Miss Guard Pass Stealth Bonus (+100pt!)
+      if (
+        (s.isHiding || s.inCrawlCover || playerStationaryInBox) &&
+        (npc.mood === 'patrol' || npc.mood === 'lured') &&
+        npc.detectGauge < 0.35 &&
+        npc.nearMissPassCooldown <= 0 &&
+        Math.abs(npc.y - s.py) < 1.2 &&
+        dist < 2.35
+      ) {
+        npc.nearMissPassCooldown = 14.0;
+        gameAudio.playHeartbeatPulse(0.68);
+        gameAudio.playCoinPickup();
+        sink.spawnBurst(s.px, s.py + 1.15, s.pz, '#38bdf8', 12);
+        sink.awardScoop(
+          100,
+          `【💓至近スルー潜伏 +100pt!!】${npc.spec.name}が目の前2mを気づかず通過！息を殺した完璧ステルス!!`,
+          `[💓HEART-POUNDING NEAR MISS +100pt!!] ${npc.spec.nameEn} walked right past your hiding spot!!`,
+          'justice',
+          {
+            alignmentDelta: +5,
+            countsCombo: false,
+            popupPos: [s.px, s.py + 2.25, s.pz],
+            popupSuffix: '💓至近スルー+100!',
+          },
+        );
+      }
+
       // === MILESTONE 4 (SPRINT 4.1): ENVIRONMENTAL ANOMALY INVESTIGATION ===
       // Patrolling guards notice fallen hats/batons, KO'd colleagues, or cracked open safes!
       if (
@@ -1634,10 +2243,16 @@ export function stepHumanoidNpcs(params: {
         let anomalyKind: 'none' | 'ko_peer' | 'fallen_gear' | 'open_safe' = 'none';
         let peerName = '';
 
-        // 1. Check for KO'd colleague lying on the floor within 8.0m
+        // 1. Check for KO'd colleague lying on the floor within 8.0m (stashed-in-locker bodies are NEVER discovered!)
         for (let k = 0; k < npcs.length; k++) {
           const peer = npcs[k];
-          if (peer.spec.id === npc.spec.id || peer.mood !== 'stunned') continue;
+          if (
+            peer.spec.id === npc.spec.id ||
+            peer.mood !== 'stunned' ||
+            peer.hiddenInLocker
+          ) {
+            continue;
+          }
           if (
             Math.hypot(peer.x - npc.x, peer.z - npc.z) < 8.0 &&
             hasLineOfSight(npc.x, npc.z, peer.x, peer.z, stage.walls, false)
@@ -1647,6 +2262,39 @@ export function stepHumanoidNpcs(params: {
             anomalyZ = peer.z;
             peerName = npcDisplayName(peer.spec, lang);
             break;
+          }
+        }
+        // Wave 1 #4: Check for fresh wet footprints trail within 4.4m on ground floor!
+        if (anomalyKind === 'none' && npc.y < 0.8 && s.wetFootprints.length > 0) {
+          let spottedPrint = false;
+          for (let fi = 0; fi < s.wetFootprints.length; fi++) {
+            const fp = s.wetFootprints[fi];
+            if (Math.hypot(fp.x - npc.x, fp.z - npc.z) < 4.4) {
+              spottedPrint = true;
+              break;
+            }
+          }
+          if (spottedPrint) {
+            const newest = s.wetFootprints[s.wetFootprints.length - 1];
+            npc.investigateCooldown = 11.0;
+            npc.mood = 'lured';
+            npc.lureTargetX = newest.x;
+            npc.lureTargetZ = newest.z;
+            npc.detectGauge = Math.max(npc.detectGauge, 0.48);
+            dirty.moodsDirty = true;
+            gameAudio.playVoiceBark(
+              'guard_huh',
+              THREE.MathUtils.clamp((npc.x - s.px) / 14, -0.95, 0.95),
+            );
+            emitSoundWave(s, npc.x, npc.z, 4.4, '#38bdf8', 0.6);
+            sink.spawnDialogue(
+              npc.x,
+              npc.y + 2.95,
+              npc.z,
+              '「ん？ 濡れた足跡が続いているぞ…辿って追うぞ！👣💧」',
+              '"Huh? Fresh wet footprints… following the trail! 👣💧"',
+              'bg-sky-100 text-slate-950 border-sky-500',
+            );
           }
         }
         // 2. Check for fallen hat/baton/gear resting on the floor within 7.2m
@@ -1729,14 +2377,24 @@ export function stepHumanoidNpcs(params: {
           dirty.moodsDirty = true;
           emitSoundWave(s, npc.x, npc.z, 5.2, '#f97316', 0.65);
           if (anomalyKind === 'ko_peer') {
+            s.wantedLevel = Math.min(5, s.wantedLevel + 1);
+            s.wantedDecayTimer = 0;
+            gameAudio.playVoiceBark(
+              'guard_hey',
+              THREE.MathUtils.clamp((npc.x - s.px) / 14, -0.95, 0.95),
+            );
             sink.spawnDialogue(
               npc.x,
               2.95,
               npc.z,
-              `「おいっ${peerName}が倒れてるぞ!! 誰か近くにいる!! 💢」`,
-              `"HEY! ${peerName} is knocked out cold!! Intruder nearby!! 💢"`,
-              'bg-orange-100 text-stone-950 border-red-500',
+              `「おいっ${peerName}が倒されてるぞ!! 警報だ!! (ロッカーに隠せ!) 💢」`,
+              `"HEY! ${peerName} is knocked out!! SOUND ALARM!! (Hide in locker!) 💢"`,
+              'bg-red-100 text-red-950 border-red-600',
             );
+            s.lastHeadline = isEn
+              ? `[⚠️ BODY DISCOVERED!] ${npc.spec.nameEn} found KO’d ${peerName}! Drag & stash bodies in lockers!`
+              : `【⚠️気絶看守を発見された!!】${npc.spec.name}が倒れた${peerName}を発見し警戒上昇！ロッカーに隠せ！`;
+            s.lastHeadlineTone = 'alert';
           } else if (anomalyKind === 'fallen_gear') {
             sink.spawnDialogue(
               npc.x,
@@ -1776,6 +2434,11 @@ export function stepHumanoidNpcs(params: {
 
       // Vision Sensor + Zero-Alloc Telemetry Ray Recording
       if (telemetry) telemetry.visionChecks += 1;
+      const isBossOverdrive =
+        s.bossPhase === 2 &&
+        (npc.spec.role === 'director' || npc.spec.role === 'inspector_boss');
+      const shiftVisionMult =
+        (npc.shiftChatTimer > 0 ? 0.55 : 1.0) * (isBossOverdrive ? 1.18 : 1.0);
       const visionStatus = evaluateNpcVisionSensorDetailed({
         npc,
         px: s.px,
@@ -1792,12 +2455,15 @@ export function stepHumanoidNpcs(params: {
         isSneaking,
         isMakingFootstepNoise,
         inCardboardBox: s.inCardboardBox,
-        disguiseRank: s.disguiseRank,
-        comedyDisguise: s.comedyDisguise,
+        disguiseRank: s.draggingNpcId ? 0 : s.disguiseRank,
+        comedyDisguise: s.draggingNpcId ? 'none' : s.comedyDisguise,
         invulnTimer: s.invulnTimer,
-        blackoutVisionMult,
+        blackoutVisionMult: blackoutVisionMult * shiftVisionMult,
         weather,
       });
+      if (isBossOverdrive && Math.random() < dt * 3.5) {
+        sink.spawnBurst(npc.x, npc.y + 1.5, npc.z, '#facc15', 1);
+      }
       if (telemetry && telemetry.visionRayCount < telemetry.visionRays.length) {
         const slot = telemetry.visionRays[telemetry.visionRayCount++];
         slot.npcId = npc.spec.id;
@@ -1808,6 +2474,55 @@ export function stepHumanoidNpcs(params: {
         slot.status = visionStatus;
       }
       let seesPlayer = visionStatus === 'seen';
+
+      // Idea #5: Disguise Checkpoint & Salute Challenge (Rank 1 Guard Cap or Strict Rank 2 Check!)
+      if (
+        seesPlayer &&
+        !s.saluteCheckActive &&
+        s.saluteCheckCooldown <= 0 &&
+        dist < 5.8 &&
+        Math.abs(s.py - npc.y) < 1.35 &&
+        (npc.spec.role === 'guard' || npc.spec.role === 'warden') &&
+        npc.mood !== 'alert' &&
+        ((s.disguiseRank === 1 && s.disguiseTimer > 0) ||
+          (s.disguiseRank === 2 && npc.trait === 'strict_salute'))
+      ) {
+        s.saluteCheckActive = true;
+        s.saluteCheckTimer = 3.0;
+        s.saluteCheckNpcId = npc.spec.id;
+        s.saluteCheckNpcName = npcDisplayName(npc.spec, lang);
+        s.saluteCheckCooldown = 14.0;
+        npc.mood = 'suspicious';
+        npc.detectGauge = 0.45;
+        npc.rotY = Math.atan2(s.px - npc.x, s.pz - npc.z) + Math.PI;
+        dirty.moodsDirty = true;
+        gameAudio.playWhistleBlast();
+        gameAudio.playVoiceBark('guard_hey');
+        sink.spawnDialogue(
+          npc.x,
+          npc.y + 3.0,
+          npc.z,
+          '「おい新人！検問だ！[G]でビシッと敬礼を返せ!! 🫡」',
+          '"Hold it, rookie! Checkpoint! Press [G] to SALUTE!! 🫡"',
+          'bg-amber-200 text-stone-950 border-amber-600',
+        );
+        s.lastHeadline = isEn
+          ? `[🫡 SALUTE CHECK!] ${s.saluteCheckNpcName} is inspecting your disguise! Press [G] or Tap Salute in 3s!`
+          : `【🫡変装検問チェック!!】${s.saluteCheckNpcName}に呼び止められた！3秒以内に [G]（または敬礼ボタン）で敬礼を返せ!!`;
+        s.lastHeadlineTone = 'alert';
+        continue;
+      }
+
+      // Hold the checking guard staring intently during an active Salute Checkpoint!
+      if (s.saluteCheckActive && s.saluteCheckNpcId === npc.spec.id) {
+        npc.rotY = stepAngleTowards(
+          npc.rotY,
+          Math.atan2(s.px - npc.x, s.pz - npc.z) + Math.PI,
+          10 * dt,
+        );
+        npc.detectGauge = Math.min(0.9, 0.35 + (1 - s.saluteCheckTimer / 3.0) * 0.55);
+        continue;
+      }
 
       // Director Impersonation Rank 2 Check
       if (seesPlayer && s.disguiseRank === 2) {
@@ -1876,6 +2591,7 @@ export function stepHumanoidNpcs(params: {
       }
 
       if (seesPlayer && playMode !== 'paparazzi_safari') {
+        anyActiveSeer = true;
         if (s.mirrorShieldTimer > 0) {
           npc.mood = 'stunned';
           npc.moodTimer = 5.5;
@@ -1930,9 +2646,19 @@ export function stepHumanoidNpcs(params: {
             s.lkpTimer = 6.5;
             dirty.moodsDirty = true;
             if (npc.alertCooldown <= 0) {
-              gameAudio.playSpatialAlert(
-                THREE.MathUtils.clamp((npc.x - s.px) / 14, -0.92, 0.92),
+              const alertPan = THREE.MathUtils.clamp((npc.x - s.px) / 14, -0.92, 0.92);
+              gameAudio.playSpatialAlert(alertPan);
+              gameAudio.playVoiceBark(
+                npc.spec.role === 'director'
+                  ? 'director_ohoho'
+                  : npc.spec.role === 'boss_inmate'
+                    ? 'boss_grr'
+                    : 'guard_hey',
+                alertPan,
               );
+              if (s.wantedLevel >= 1) {
+                gameAudio.playHeavySirenPulse();
+              }
               emitSoundWave(s, npc.x, npc.z, 9.5, '#ef4444', 0.85);
               npc.alertCooldown = 3.0;
               s.everAlerted = true;
@@ -1986,6 +2712,10 @@ export function stepHumanoidNpcs(params: {
           npc.detectGauge > 0.25
         ) {
           npc.mood = 'suspicious';
+          gameAudio.playVoiceBark(
+            'guard_huh',
+            THREE.MathUtils.clamp((npc.x - s.px) / 14, -0.95, 0.95),
+          );
         }
       } else {
         const decayMult = s.isHiding ? 2.6 : 1.0;
@@ -1999,6 +2729,12 @@ export function stepHumanoidNpcs(params: {
         } else if (npc.mood === 'suspicious' && npc.detectGauge <= 0.05) {
           npc.mood = 'patrol';
         }
+      }
+
+      if (npc.detectGauge > maxThreatGauge && npc.detectGauge >= 0.18) {
+        maxThreatGauge = npc.detectGauge;
+        maxThreatX = npc.x;
+        maxThreatZ = npc.z;
       }
 
       // === P0 ACTIVE COVER-PEEKING SEARCH AI (Tables / Desks / Crawl Ducts / Lockers / Crates) ===
@@ -2517,26 +3253,90 @@ export function stepHumanoidNpcs(params: {
             pad: 0.46,
             repathInterval: 0.45,
           });
+          // v8.4 Dead-End Detection while Lured/Investigating -> Turn back cleanly!
+          if (npc.stuckTimer >= 0.95) {
+            npc.stuckTimer = 0;
+            npc.mood = 'patrol';
+            npc.searchCoverId = null;
+            npc.patrolDir = npc.patrolDir === 1 ? -1 : 1;
+            const wpLen = npc.spec.waypoints.length;
+            npc.waypointIdx = (npc.waypointIdx + npc.patrolDir + wpLen) % wpLen;
+            npc.navPath = [];
+            npc.navTimer = 0;
+            npc.rotY += Math.PI;
+            dirty.moodsDirty = true;
+            sink.spawnDialogue(
+              npc.x,
+              npc.y + 2.85,
+              npc.z,
+              '「行き止まりか…引き返すぞ！🚧」',
+              '"Blocked path… turning back! 🚧"',
+              'bg-slate-100 text-slate-950 border-slate-500',
+            );
+          }
         } else if (npc.searchPeekTimer <= 0) {
           npc.rotY += Math.sin(elapsedTime * 2.4 + i) * dt * 1.1;
         }
+      } else if (npc.hatSearchTimer > 0) {
+        // v9.2 Idea #8: Frantically looking left & right for their knocked-off hat!
+        npc.hatSearchTimer = Math.max(0, npc.hatSearchTimer - dt);
+        npc.rotY += Math.sin(elapsedTime * 7.5 + i) * dt * 3.4;
+        npc.detectGauge = 0;
+        if (npc.hatSearchTimer <= 0 && !npc.lootTaken) {
+          npc.hatDetached = false;
+          dirty.moodsDirty = true;
+        }
+      } else if (npc.breakTimer > 0) {
+        // v8.5 Idea #6: Lived-in Off-Duty Guard Micro-Break (coffee / stretch / sleepy yawn)
+        npc.breakTimer = Math.max(0, npc.breakTimer - dt);
+        npc.rotY += Math.sin(elapsedTime * 1.3 + i) * dt * 0.45;
+        npc.detectGauge = Math.max(0, npc.detectGauge - dt * 0.3);
       } else {
         const wp = npc.spec.waypoints[npc.waypointIdx];
         const wdx = wp[0] - npc.x;
         const wdz = wp[1] - npc.z;
         const wDist = Math.hypot(wdx, wdz);
         if (wDist < 0.48 && npc.y < 0.35) {
-          npc.waitTimer += dt;
-          if (npc.waitTimer > 0.65) {
-            npc.waitTimer = 0;
-            npc.waypointIdx = (npc.waypointIdx + 1) % npc.spec.waypoints.length;
-            npc.navTimer = 0;
+          npc.stuckTimer = 0;
+          if (
+            npc.spec.role === 'guard' &&
+            npc.mood === 'patrol' &&
+            npc.detectGauge < 0.08 &&
+            npc.breakCooldown <= 0 &&
+            s.alertCount === 0
+          ) {
+            npc.breakTimer = 3.2;
+            npc.breakCooldown = 26 + (i % 4) * 5;
+            const breakLines: Array<[string, string]> = [
+              ['「ふぅ…自販機コーヒーうまっ☕」', '"Ahhh… midnight vending coffee hits different ☕"'],
+              ['「ふぁ〜深夜シフト眠いなぁ💤」', '"*Yawn*… midnight shift is brutal 💤"'],
+              ['「今日の食堂プリン楽しみだな🍮」', '"Can’t wait for cafeteria pudding later 🍮"'],
+            ];
+            const picked = breakLines[(i + Math.floor(elapsedTime)) % breakLines.length];
+            sink.spawnDialogue(
+              npc.x,
+              npc.y + 2.85,
+              npc.z,
+              picked[0],
+              picked[1],
+              'bg-amber-50 text-stone-900 border-amber-400',
+            );
+          } else {
+            npc.waitTimer += dt;
+            if (npc.waitTimer > 0.65) {
+              npc.waitTimer = 0;
+              const wpLen = npc.spec.waypoints.length;
+              npc.waypointIdx = (npc.waypointIdx + npc.patrolDir + wpLen) % wpLen;
+              npc.navTimer = 0;
+            }
           }
         } else {
           const pSpeed =
             npc.spec.speed *
             speedScale *
+            (isBossOverdrive ? 1.22 : 1.0) *
             (npc.trait === 'hotblooded' ? 1.12 : 1.0) *
+            (npc.shiftChatTimer > 0 ? 0.52 : 1.0) *
             (npc.mood === 'suspicious' ? 0.55 : 1.0);
           stepAgentMultiStory({
             agent: npc,
@@ -2556,19 +3356,31 @@ export function stepHumanoidNpcs(params: {
             pad: 0.44,
             repathInterval: 0.6,
           });
+          // v8.4 Dead-End & Closed-Shutter Patrol Turn-Back!
+          if (npc.stuckTimer >= 0.72) {
+            npc.stuckTimer = 0;
+            npc.patrolDir = npc.patrolDir === 1 ? -1 : 1;
+            const wpLen = npc.spec.waypoints.length;
+            npc.waypointIdx = (npc.waypointIdx + npc.patrolDir + wpLen) % wpLen;
+            npc.navPath = [];
+            npc.navTimer = 0;
+            npc.rotY += Math.PI * 0.85;
+          }
         }
       }
     } else {
-      // Friendly NPC normal patrol
+      // Friendly NPC normal patrol with dead-end turn-back
       const wp = npc.spec.waypoints[npc.waypointIdx];
       const wdx = wp[0] - npc.x;
       const wdz = wp[1] - npc.z;
       const wDist = Math.hypot(wdx, wdz);
       if (wDist < 0.35) {
+        npc.stuckTimer = 0;
         npc.waitTimer += dt;
         if (npc.waitTimer > 1.2) {
           npc.waitTimer = 0;
-          npc.waypointIdx = (npc.waypointIdx + 1) % npc.spec.waypoints.length;
+          const wpLen = npc.spec.waypoints.length;
+          npc.waypointIdx = (npc.waypointIdx + npc.patrolDir + wpLen) % wpLen;
         }
       } else {
         stepAgentAlongNavPath({
@@ -2586,6 +3398,15 @@ export function stepHumanoidNpcs(params: {
           pad: 0.44,
           repathInterval: 0.65,
         });
+        if (npc.stuckTimer >= 0.75) {
+          npc.stuckTimer = 0;
+          npc.patrolDir = npc.patrolDir === 1 ? -1 : 1;
+          const wpLen = npc.spec.waypoints.length;
+          npc.waypointIdx = (npc.waypointIdx + npc.patrolDir + wpLen) % wpLen;
+          npc.navPath = [];
+          npc.navTimer = 0;
+          npc.rotY += Math.PI * 0.85;
+        }
       }
     }
 
@@ -2642,19 +3463,23 @@ export function stepHumanoidNpcs(params: {
     }
 
     // Soft NPC-to-NPC Solid Body Separation (prevents guards & inmates from merging inside each other!)
-    if (
-      npc.mood !== 'stunned' &&
-      npc.mood !== 'rendezvous' &&
-      npc.mood !== 'triangle'
-    ) {
+    if (npc.mood !== 'stunned') {
+      const minSep =
+        npc.mood === 'rendezvous' || npc.mood === 'triangle' ? 0.68 : 0.82;
       for (let j = i + 1; j < npcs.length; j++) {
         const other = npcs[j];
-        if (other.mood === 'stunned' || Math.abs(npc.y - other.y) > 1.2) continue;
+        if (
+          other.hiddenInLocker ||
+          other.mood === 'stunned' ||
+          Math.abs(npc.y - other.y) > 1.2
+        ) {
+          continue;
+        }
         const sdx = npc.x - other.x;
         const sdz = npc.z - other.z;
         const sDist = Math.hypot(sdx, sdz);
-        if (sDist > 0.001 && sDist < 0.76) {
-          const sep = (0.76 - sDist) * 0.35;
+        if (sDist > 0.001 && sDist < minSep) {
+          const sep = (minSep - sDist) * 0.45;
           const snx = sdx / sDist;
           const snz = sdz / sDist;
           const ax = npc.x + snx * sep;
@@ -2670,6 +3495,29 @@ export function stepHumanoidNpcs(params: {
             other.z = bz;
           }
         }
+      }
+    }
+
+    // v8.2 Authoritative Final Zero-Penetration Wall, Watchtower, Piano & Cart Pass for 1F NPCs!
+    if (npc.y < 1.25) {
+      const npcSolid = resolveSolidWorldCollisionXZ({
+        x: npc.x,
+        z: npc.z,
+        radius: 0.44,
+        stage,
+        extraWalls,
+        allowCrawlUnder: false,
+      });
+      npc.x = npcSolid.x;
+      npc.z = npcSolid.z;
+      // Solid separation from metal meal cart
+      const mcdx = npc.x - s.cartX;
+      const mcdz = npc.z - s.cartZ;
+      const mcd = Math.hypot(mcdx, mcdz);
+      if (mcd > 0.001 && mcd < 1.06) {
+        const push = 1.06 - mcd;
+        npc.x += (mcdx / mcd) * push;
+        npc.z += (mcdz / mcd) * push;
       }
     }
 
@@ -2703,9 +3551,16 @@ export function stepHumanoidNpcs(params: {
       npc.coneMeshRef.visible = coneVisible;
       npc.coneMeshRef.scale.set(1, 1, 1);
       if (coneVisible && (visionConeFrameTick + i) % 2 === 0) {
+        const bossOverdriveRange =
+          s.bossPhase === 2 &&
+          (npc.spec.role === 'director' || npc.spec.role === 'inspector_boss')
+            ? 1.18
+            : 1.0;
         const visualRange =
           npc.spec.visionRange *
           blackoutVisionMult *
+          bossOverdriveRange *
+          (npc.shiftChatTimer > 0 ? 0.55 : 1.0) *
           (npc.trait === 'clumsy' ? 0.78 : npc.trait === 'eagle_eye' ? 1.25 : 1.0) *
           (npc.mood === 'lured' ? 0.65 : 1.0);
         const visualHalfAngle =
@@ -2876,6 +3731,292 @@ export function stepHumanoidNpcs(params: {
         cardId: 'prison_musical',
         popupPos: [s.px, 2.8, s.pz],
         popupSuffix: '🎶UR!!',
+      },
+    );
+  }
+
+  // v8.7 Idea #5: Populate live Guard Flashlight Beams during Blackout / Super-Darkness!
+  s.guardFlashBeams.length = 0;
+  if (s.blackoutTimer > 0 || nightmareMode) {
+    for (let i = 0; i < npcs.length && s.guardFlashBeams.length < 8; i++) {
+      const n = npcs[i];
+      if (
+        n.hiddenInLocker ||
+        n.mood === 'stunned' ||
+        isFriendlyNpcRole(n.spec.role)
+      ) {
+        continue;
+      }
+      s.guardFlashBeams.push({
+        x: n.x,
+        y: n.y + 1.15,
+        z: n.z,
+        rotY: n.rotY,
+      });
+    }
+  }
+
+  // v8.7 Idea #4 + v8.8 Idea #7: Character-Specific Signature Banter Pairs & Ambient NPC Mini-Dialogues!
+  if (s.banterCooldown > 0) s.banterCooldown = Math.max(0, s.banterCooldown - dt);
+  if (s.banterCooldown <= 0 && s.alertCount === 0 && npcs.length >= 2) {
+    for (let i = 0; i < npcs.length; i++) {
+      const a = npcs[i];
+      if (a.hiddenInLocker || a.mood !== 'patrol' || a.detectGauge > 0.1) continue;
+      if (Math.hypot(a.x - s.px, a.z - s.pz) > 15.5) continue;
+      let talked = false;
+      for (let j = i + 1; j < npcs.length; j++) {
+        const b = npcs[j];
+        if (b.hiddenInLocker || b.mood !== 'patrol' || b.detectGauge > 0.1) continue;
+        if (Math.hypot(a.x - b.x, a.z - b.z) < 3.9) {
+          s.banterCooldown = 12.5;
+          const roles = new Set([a.spec.role, b.spec.role]);
+          let pick: [string, string, string, string] | null = null;
+          if (roles.has('director') && roles.has('warden')) {
+            pick = [
+              '「レイカ、明日の朝刊に私の写真が載ったら減給よ👑」',
+              '"Reika, if my photo hits tomorrow’s front page, you’re docked 👑"',
+              '「ひぃっ！所長、今夜は完璧に死角を塞ぎますっ🫡💦」',
+              '"Eek! Yes Director—sealing every blind spot tonight! 🫡💦"',
+            ];
+          } else if (roles.has('boss_inmate') && roles.has('guard')) {
+            pick = [
+              '「おい看守、今日の食堂プリンは俺の分残しとけよ🍮」',
+              '"Hey guard, save me the last cafeteria pudding cup 🍮"',
+              '「ば、番長！夜回りの最中に脅さないでくださいよ〜💦」',
+              '"B-Boss! Please don’t intimidate me on night patrol 💦"',
+            ];
+          } else if (roles.has('rival_paparazzi')) {
+            pick = [
+              '「へっ、今夜の特ダネ一面は俺の望遠レンズがいただくぜ📸」',
+              '"Heh, tonight’s front-page scoop belongs to MY lens 📸"',
+              '「ちょっと記者さん！監獄の廊下でフラッシュ焚かないで💢」',
+              '"Hey reporter! No flash photography in the cellblock 💢"',
+            ];
+          } else if (roles.has('gossip_chef')) {
+            pick = [
+              '「あらやだ聞いて！所長が深夜に隠れてケーキ食べてるって🍰」',
+              '"Oh honey listen! Heard the Director sneaks midnight cake 🍰"',
+              '「マ、マジすか料理長!? 絶対内緒ですよそれ😳」',
+              '"F-For real, Chef?! Don’t let anyone hear that! 😳"',
+            ];
+          } else if (roles.has('informant')) {
+            pick = [
+              '「おっと旦那、今夜は面白いネタが転がってるぜ🕶️」',
+              '"Hey pal, word on the cellblock says big drama tonight 🕶️"',
+              '「ん？ 怪しい噂話してないか？ 巡回に戻るぞ！」',
+              '"Hmm? Spreading rumors again? Back on patrol!"',
+            ];
+          } else {
+            const pairs: Array<[string, string, string, string]> = [
+              [
+                '「なぁ、今日の食堂カレー大盛りだってよ🍛」',
+                '"Yo, heard cafeteria curry is double portions tonight 🍛"',
+                '「マジかよ！俺プリン派なんだけど🍮」',
+                '"No way! I’m holding out for the custard pudding 🍮"',
+              ],
+              [
+                '「所長、最近なんだかオシャレになったよな？」',
+                '"Is it me or has the Director been dressing fancy lately?"',
+                '「シーッ！本人来たら怒られるぞ💦」',
+                '"Shhh! Don’t let them hear you say that 💦"',
+              ],
+              [
+                '「今夜の朝刊、またウチの監獄が一面らしいぜ📰」',
+                '"Heard our prison made the front page AGAIN 📰"',
+                '「誰だ写真撮ってるヤツ…絶対捕まえようぜ！」',
+                '"Whoever’s snapping pics in here—we’re catching ’em!"',
+              ],
+            ];
+            pick = pairs[Math.floor(elapsedTime) % pairs.length];
+          }
+          sink.spawnDialogue(
+            a.x,
+            a.y + 2.85,
+            a.z,
+            pick[0],
+            pick[1],
+            'bg-slate-100 text-slate-900 border-sky-400',
+          );
+          sink.spawnDialogue(
+            b.x,
+            b.y + 2.85,
+            b.z,
+            pick[2],
+            pick[3],
+            'bg-amber-50 text-stone-900 border-amber-400',
+          );
+          talked = true;
+          break;
+        }
+      }
+      if (talked) break;
+    }
+  }
+
+  // v8.5 Idea #3: Populate Live 3D Red-Thread of Love & Jealousy Lightning Beams!
+  s.dramaBeams.length = 0;
+  for (let i = 0; i < npcs.length && s.dramaBeams.length < 8; i++) {
+    const a = npcs[i];
+    if (a.hiddenInLocker) continue;
+    if (a.mood === 'rendezvous' && a.partnerId) {
+      const b = npcs.find((n) => n.spec.id === a.partnerId);
+      if (b && !b.hiddenInLocker && a.spec.id < b.spec.id) {
+        s.dramaBeams.push({
+          ax: a.x,
+          ay: a.y + 1.45,
+          az: a.z,
+          bx: b.x,
+          by: b.y + 1.45,
+          bz: b.z,
+          kind: 'love',
+        });
+      }
+    } else if (a.mood === 'triangle') {
+      for (let j = i + 1; j < npcs.length && s.dramaBeams.length < 8; j++) {
+        const b = npcs[j];
+        if (b.hiddenInLocker || b.mood !== 'triangle') continue;
+        if (Math.hypot(a.x - b.x, a.z - b.z) < 5.5) {
+          s.dramaBeams.push({
+            ax: a.x,
+            ay: a.y + 1.5,
+            az: a.z,
+            bx: b.x,
+            by: b.y + 1.5,
+            bz: b.z,
+            kind: 'triangle',
+          });
+        }
+      }
+    }
+  }
+  // v9.4 Idea #3: Fated-Pair Matching Golden Floor Dotted Hint Line when both fated targets are in range!
+  if (destinedPair && !s.destinedPairDone && s.dramaBeams.length < 8) {
+    const fA = npcs.find((n) => n.spec.id === destinedPair.idA);
+    const fB = npcs.find((n) => n.spec.id === destinedPair.idB);
+    if (
+      fA &&
+      fB &&
+      !fA.hiddenInLocker &&
+      !fB.hiddenInLocker &&
+      fA.mood !== 'stunned' &&
+      fB.mood !== 'stunned' &&
+      fA.mood !== 'rendezvous' &&
+      fB.mood !== 'rendezvous' &&
+      Math.hypot(fA.x - fB.x, fA.z - fB.z) < 13.5 &&
+      (Math.hypot(fA.x - s.px, fA.z - s.pz) < 15.0 ||
+        Math.hypot(fB.x - s.px, fB.z - s.pz) < 15.0)
+    ) {
+      s.dramaBeams.push({
+        ax: fA.x,
+        ay: fA.y + 0.14,
+        az: fA.z,
+        bx: fB.x,
+        by: fB.y + 0.14,
+        bz: fB.z,
+        kind: 'fated',
+      });
+    }
+  }
+
+  // v8.6 Idea #7: Stereo-Panned Spatial Ambient Cues (nearby guard footsteps, couple whispers, postbox beacon!)
+  s.spatialCueTimer -= dt;
+  if (s.spatialCueTimer <= 0) {
+    s.spatialCueTimer = 0.72;
+    const rightX = Math.cos(cameraOrbitYaw);
+    const rightZ = -Math.sin(cameraOrbitYaw);
+    if (s.mailboxUnlocked) {
+      const dx = stage.mailboxPos[0] - s.px;
+      const dz = stage.mailboxPos[1] - s.pz;
+      const d = Math.hypot(dx, dz);
+      const pan = THREE.MathUtils.clamp((dx * rightX + dz * rightZ) / Math.max(2, d), -1, 1);
+      const gain = THREE.MathUtils.clamp(1 - d / 26, 0.03, 0.12);
+      gameAudio.playSpatialCue('beacon', pan, gain);
+    } else {
+      let bestCueKind: 'footstep' | 'whisper' | null = null;
+      let bestPan = 0;
+      let bestGain = 0;
+      for (let i = 0; i < npcs.length; i++) {
+        const n = npcs[i];
+        if (n.hiddenInLocker || n.mood === 'stunned') continue;
+        const dx = n.x - s.px;
+        const dz = n.z - s.pz;
+        const d = Math.hypot(dx, dz);
+        if (d > 11.5 || d < 0.8) continue;
+        const gain = (1 - d / 11.5) * 0.11;
+        if (gain > bestGain) {
+          bestGain = gain;
+          bestPan = THREE.MathUtils.clamp((dx * rightX + dz * rightZ) / Math.max(1.5, d), -1, 1);
+          bestCueKind =
+            n.mood === 'rendezvous' || n.mood === 'charmed' || n.mood === 'triangle'
+              ? 'whisper'
+              : 'footstep';
+        }
+      }
+      if (bestCueKind) {
+        gameAudio.playSpatialCue(bestCueKind, bestPan, bestGain);
+      }
+    }
+  }
+
+  // v8.5 Idea #9: Spatial Tension Heartbeat Pulse when guard threat gauge climbs!
+  if (maxThreatGauge >= 0.48 && !s.isHiding) {
+    s.heartbeatTimer -= dt;
+    if (s.heartbeatTimer <= 0) {
+      gameAudio.playHeartbeatPulse(maxThreatGauge);
+      const tNorm = THREE.MathUtils.clamp((maxThreatGauge - 0.48) / 0.52, 0, 1);
+      s.heartbeatTimer = THREE.MathUtils.lerp(0.86, 0.36, tNorm);
+    }
+  } else {
+    s.heartbeatTimer = Math.min(s.heartbeatTimer, 0.2);
+  }
+
+  // Dopamine Polish #2: Update 360° Stealth Danger Arc & Close-Call Slow-Mo Escape Reward!
+  if (maxThreatGauge >= 0.18) {
+    const tdx = maxThreatX - s.px;
+    const tdz = maxThreatZ - s.pz;
+    const cosY = Math.cos(cameraOrbitYaw);
+    const sinY = Math.sin(cameraOrbitYaw);
+    const rightComp = tdx * cosY - tdz * sinY;
+    const fwdComp = -tdx * sinY - tdz * cosY;
+    s.dangerArcAngle = Math.atan2(rightComp, fwdComp);
+    s.dangerArcIntensity = THREE.MathUtils.clamp(maxThreatGauge, 0, 1);
+    if (anyActiveSeer && maxThreatGauge > s.peakDangerGauge) {
+      s.peakDangerGauge = maxThreatGauge;
+      s.peakDangerHoldTimer = 1.25;
+    }
+  } else {
+    s.dangerArcAngle = null;
+    s.dangerArcIntensity = 0;
+  }
+
+  if (
+    s.peakDangerGauge >= 0.7 &&
+    !anyActiveSeer &&
+    activeAlerts === 0 &&
+    s.closeCallCooldown <= 0 &&
+    s.hitReactTimer <= 0 &&
+    (s.rollTimer > 0 || s.isHiding || s.inCrawlCover || s.inCardboardBox || s.actionAnimTimer > 0)
+  ) {
+    s.peakDangerGauge = 0;
+    s.peakDangerHoldTimer = 0;
+    s.closeCallCooldown = 8.5;
+    s.closeCallBannerTimer = 2.4;
+    s.closeCallCount += 1;
+    s.slowMoTimer = Math.max(s.slowMoTimer, 0.32);
+    s.cameraPunch = Math.max(s.cameraPunch, 0.28);
+    gameAudio.playCloseCallSlowMo();
+    sink.onHapticPulse([22, 14, 30]);
+    sink.spawnBurst(s.px, s.py + 1.5, s.pz, '#38bdf8', 20);
+    emitSoundWave(s, s.px, s.pz, 6.2, '#38bdf8', 0.55);
+    sink.awardScoop(
+      150,
+      '【⚡紙一重スレスレ回避!!】発見寸前の危機を華麗にかわした!! +150pt!!',
+      '[⚡CLOSE CALL ESCAPE!!] Slipped away at the last millisecond!! +150pt!!',
+      'justice',
+      {
+        alignmentDelta: +6,
+        popupPos: [s.px, s.py + 2.55, s.pz],
+        popupSuffix: '⚡紙一重+150!',
       },
     );
   }
@@ -3171,10 +4312,12 @@ export function stepGuardDogs(params: {
           const wdz = wp[1] - dog.z;
           const wDist = Math.hypot(wdx, wdz);
           if (wDist < 0.35) {
+            dog.stuckTimer = 0;
             dog.waitTimer += dt;
             if (dog.waitTimer > 0.5) {
               dog.waitTimer = 0;
-              dog.waypointIdx = (dog.waypointIdx + 1) % dog.spec.waypoints.length;
+              const wpLen = dog.spec.waypoints.length;
+              dog.waypointIdx = (dog.waypointIdx + dog.patrolDir + wpLen) % wpLen;
             }
           } else {
             stepAgentAlongNavPath({
@@ -3192,10 +4335,31 @@ export function stepGuardDogs(params: {
               pad: 0.42,
               repathInterval: 0.55,
             });
+            if (dog.stuckTimer >= 0.72) {
+              dog.stuckTimer = 0;
+              dog.patrolDir = dog.patrolDir === 1 ? -1 : 1;
+              const wpLen = dog.spec.waypoints.length;
+              dog.waypointIdx = (dog.waypointIdx + dog.patrolDir + wpLen) % wpLen;
+              dog.navPath = [];
+              dog.navTimer = 0;
+              dog.rotY += Math.PI * 0.85;
+            }
           }
         }
       }
     }
+
+    // v8.2 Authoritative Zero-Penetration Pass for Guard Dogs!
+    const dogSolid = resolveSolidWorldCollisionXZ({
+      x: dog.x,
+      z: dog.z,
+      radius: 0.42,
+      stage,
+      extraWalls,
+      allowCrawlUnder: false,
+    });
+    dog.x = dogSolid.x;
+    dog.z = dogSolid.z;
 
     if (dog.mood !== prevDogMood) dirty.dogsDirty = true;
     if (dog.groupRef) {

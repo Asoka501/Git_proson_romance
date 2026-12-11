@@ -297,10 +297,9 @@ export const CONFIG = {
     step: 0.05,
   },
   backgroundMusicUrl: {
-    value:
-      'https://storage.googleapis.com/assets-gen-playground/musiclibrary/case_closed.mp3',
+    value: '',
     type: 'string',
-    label: 'Background Music URL',
+    label: 'Background Music URL (Self-Contained WebAudio)',
     group: 'Audio',
   },
 };
@@ -345,7 +344,7 @@ export const STAGES: StageDefinition[] = [
     micPos: [13.2, 0],
     micRallyPos: [0, 2.8],
     safePos: [-11.5, -11.5],
-    cartPos: [0, 7.8],
+    cartPos: [3.6, 9.6],
     boxPos: [-3.2, 10.6],
     tunnelPos: [10.8, 9.8],
     tunnelExitPos: [10.8, -10.5],
@@ -409,13 +408,15 @@ export const STAGES: StageDefinition[] = [
         clothesColor: '#1e3a8a',
         pantsColor: '#0f172a',
         heightScale: 1.04,
+        // v8.2 Golden 5-Second Opening: Taro & Kenji start right ahead facing away (-Z),
+        // inside 7.4m Love Letter Snipe range so 1 tap of [E]/[B] triggers instant Rendezvous + SNS Buzz!
         waypoints: [
-          [-6.5, 9],
-          [-6.5, -9],
-          [-2, -9],
-          [-2, 9],
+          [-1.85, 7.3],
+          [-1.85, -8.8],
+          [-6.4, -8.8],
+          [-6.4, 7.3],
         ],
-        speed: 2.8,
+        speed: 2.7,
         visionRange: 7.5,
         visionHalfAngle: 0.56,
         lootItem: 'cap',
@@ -430,10 +431,10 @@ export const STAGES: StageDefinition[] = [
         pantsColor: '#1e293b',
         heightScale: 1.0,
         waypoints: [
-          [6.5, -9],
-          [6.5, 9],
-          [2.2, 9],
-          [2.2, -9],
+          [1.85, 6.8],
+          [1.85, -8.8],
+          [6.4, -8.8],
+          [6.4, 6.8],
         ],
         speed: 2.9,
         visionRange: 7.5,
@@ -4809,8 +4810,8 @@ export const DOJO_STAGE: StageDefinition = {
   level: 1,
   name: '15秒ミニ練習道場',
   nameEn: '15s Mini Tutorial Dojo',
-  subtitle: '安全エリアで不意打ち・恋文・生激写・段ボールを練習しよう！(+30★報酬)',
-  subtitleEn: 'Practice Ambush, Love Letters, Live Snap & Stealth Box safely! (+30★)',
+  subtitle: '自動机くぐり・[V]飛び越え・[Shift]スライディング・消火器CO2・[P]スロー激写を体験！(+30★)',
+  subtitleEn: 'Practice Auto-Crawl, [V] Vault, [Shift] Slide, CO2 Extinguisher & [P] Slow-Mo Camera! (+30★)',
   themeBg: '#152238',
   floorType: 'cellblock',
   targetScoop: 260,
@@ -4840,7 +4841,8 @@ export const DOJO_STAGE: StageDefinition = {
   cameras: [],
   walls: [
     {id: 'dl1', x: -5.5, z: 0, w: 2.4, h: 2.4, d: 2.2, kind: 'locker'},
-    {id: 'dt1', x: 5.5, z: 0, w: 2.8, h: 1.5, d: 1.6, kind: 'table'},
+    {id: 'dt1', x: 5.5, z: 0, w: 2.8, h: 1.3, d: 1.6, kind: 'table'},
+    {id: 'dt_front', x: 0, z: 4.5, w: 3.4, h: 1.3, d: 1.5, kind: 'table'},
   ],
   npcs: [
     {
@@ -4897,8 +4899,8 @@ export const ACTION_GYM_STAGE: StageDefinition = {
   level: 1,
   name: '🧪 白箱アクション検証ジム',
   nameEn: '🧪 Whitebox Action Test Gym',
-  subtitle: '時間無制限・無敵！壁遮蔽・ワゴン・氷床・コンベア・看守2体・120ms入力を純粋検証！',
-  subtitleEn: 'No timer / Immortal! Pure sandbox for movement, LOS walls, cart, ice, belts & AI!',
+  subtitle: '時間無制限・無敵！自動机くぐり・[V]飛び越え・[Shift]スライディング・バウンド恋文・消火器・[P]撮影を自在検証！',
+  subtitleEn: 'No timer / Immortal! Test Auto-Crawl, [V] Vault, [Shift] Slide, Bounce-Love, CO2 Extinguisher & [P] Camera!',
   themeBg: '#111827',
   floorType: 'cellblock',
   targetScoop: 99999,
@@ -5064,20 +5066,21 @@ export const ACTION_GYM_STAGE: StageDefinition = {
 
 export const AVAILABLE_MUSIC_TRACKS: readonly MusicTrack[] = [
   {
-    name: 'case_closed',
-    url: 'https://storage.googleapis.com/assets-gen-playground/musiclibrary/case_closed.mp3',
+    name: 'noir_5stem',
+    url: '',
     description:
-      'Moody noir jazz with upright bass and muted trumpet. Ideal for prison stealth and comedic intrigue.',
+      'Self-contained 5-stem interactive Noir Heist Jazz synthesized locally in WebAudio.',
   },
   {
-    name: 'chrome_cobblestone',
-    url: 'https://storage.googleapis.com/assets-gen-playground/musiclibrary/chrome_cobblestone.mp3',
+    name: 'cool_stealth',
+    url: '',
     description:
-      'Smooth jazz track with a slightly industrial sound for stealth concentration.',
+      'Self-contained Midnight Spy Rhodes & sub-bass stealth groove synthesized locally in WebAudio.',
   },
   {
-    name: 'funk_riff_emin',
-    url: 'https://storage.googleapis.com/assets-gen-playground/musiclibrary/funk_riff_emin.mp3',
-    description: 'Soulful funk riff with energetic heist vibes.',
+    name: 'funk_heist',
+    url: '',
+    description:
+      'Self-contained upbeat Funk Heist brass & clavinet groove synthesized locally in WebAudio.',
   },
 ];

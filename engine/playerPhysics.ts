@@ -29,13 +29,20 @@ import {FEEL_TUNING} from './feelTuning';
 import type {NormalizedFrameInput} from './inputFrame';
 import {
   isPointOnStairRamp,
+  rebuildClosedArchBlockers,
   resolveDungeonArchPhysics,
   sampleDungeonFloorElevation,
+  sampleStairInclineForHeading,
   type DungeonArchRuntime,
   type StageDungeonArch,
 } from './dungeonArch';
 import type {RuntimeNpc, SimEventSink, SimRuntime} from './simTypes';
-import {isBlockedByWalls, stepAngleTowards} from './spatialMath';
+import {
+  isBlockedByWalls,
+  isFriendlyNpcRole,
+  resolveSolidWorldCollisionXZ,
+  stepAngleTowards,
+} from './spatialMath';
 
 const DISGUISE_HEADLINES: Record<
   Exclude<ComedyDisguiseId, 'none'>,
@@ -123,29 +130,98 @@ function detectWallHugCover(
 }
 
 /**
- * Detects if the player's body footprint is currently underneath a low crawlable ceiling
- * (cafeteria table, executive desk kneehole, or recessed ventilation crawl_duct tunnel).
- * Keeps the player automatically crouched until fully clear so they never clip upward!
+ * v8.6 Physical Auto-Crawl Detector (100% Physics-Faithful!):
+ *   1. UNDERNEATH CEILING LOCK (`pad = 0.34`): If the player is physically underneath a table,
+ *      executive desk kneehole, or crawl_duct tunnel, keeps them crouched until fully clear so
+ *      their head NEVER clips upward through the tabletop/lintel!
+ *   2. AUTO-DUCK APPROACH (`leadIn = 0.92`): When walking toward the open crawl-clearance of a
+ *      table, desk central kneehole (between solid side drawers), or crawl_duct mouth (between
+ *      solid masonry side piers), automatically transitions into low 4-point crawl BEFORE head
+ *      contact—while solid walls, pillars, lockers, crates, desk drawers & duct piers remain 100% solid!
  */
 function detectLowCrawlCover(
   px: number,
   pz: number,
+  dirX: number,
+  dirZ: number,
+  rawMag: number,
   walls: WallBox[],
-): 'none' | 'table' | 'desk' | 'crawl_duct' {
+  isVaulting: boolean,
+): {kind: 'none' | 'table' | 'desk' | 'crawl_duct'; isAutoApproach: boolean} {
+  if (isVaulting) return {kind: 'none', isAutoApproach: false};
+  // Pass 1: Physically underneath ceiling (strict ceiling lock!)
   for (let i = 0; i < walls.length; i++) {
     const w = walls[i];
     if (w.kind !== 'table' && w.kind !== 'desk' && w.kind !== 'crawl_duct') {
       continue;
     }
-    const pad = w.kind === 'crawl_duct' ? 0.36 : 0.28;
+    const pad = w.kind === 'crawl_duct' ? 0.36 : 0.34;
     if (
       Math.abs(px - w.x) < w.w * 0.5 + pad &&
       Math.abs(pz - w.z) < w.d * 0.5 + pad
     ) {
-      return w.kind;
+      if (w.kind === 'desk') {
+        const deskPedW = Math.min(0.82, w.w * 0.23);
+        const openHalfW = Math.max(0.35, w.w * 0.5 - deskPedW + 0.12);
+        if (Math.abs(px - w.x) <= openHalfW) {
+          return {kind: 'desk', isAutoApproach: false};
+        }
+        continue;
+      }
+      if (w.kind === 'crawl_duct') {
+        const ductAlongZ = w.w >= w.d;
+        const ductSpan = ductAlongZ ? w.w : w.d;
+        const ductOpenHalf = Math.min(1.9, Math.max(1.42, ductSpan * 0.45)) * 0.5 + 0.1;
+        const inMouth = ductAlongZ
+          ? Math.abs(px - w.x) <= ductOpenHalf
+          : Math.abs(pz - w.z) <= ductOpenHalf;
+        if (inMouth) return {kind: 'crawl_duct', isAutoApproach: false};
+        continue;
+      }
+      return {kind: 'table', isAutoApproach: false};
     }
   }
-  return 'none';
+
+  // Pass 2: Seamless Auto-Duck when walking right into a crawlable table / desk kneehole / duct opening!
+  if (rawMag > 0.18) {
+    const nx = dirX / Math.max(0.001, rawMag);
+    const nz = dirZ / Math.max(0.001, rawMag);
+    const probeX = px + nx * 0.72;
+    const probeZ = pz + nz * 0.72;
+    for (let i = 0; i < walls.length; i++) {
+      const w = walls[i];
+      if (w.kind !== 'table' && w.kind !== 'desk' && w.kind !== 'crawl_duct') {
+        continue;
+      }
+      const leadPad = 0.36;
+      if (
+        Math.abs(probeX - w.x) < w.w * 0.5 + leadPad &&
+        Math.abs(probeZ - w.z) < w.d * 0.5 + leadPad
+      ) {
+        if (w.kind === 'desk') {
+          const deskPedW = Math.min(0.82, w.w * 0.23);
+          const openHalfW = Math.max(0.35, w.w * 0.5 - deskPedW + 0.08);
+          if (Math.abs(probeX - w.x) <= openHalfW) {
+            return {kind: 'desk', isAutoApproach: true};
+          }
+          continue;
+        }
+        if (w.kind === 'crawl_duct') {
+          const ductAlongZ = w.w >= w.d;
+          const ductSpan = ductAlongZ ? w.w : w.d;
+          const ductOpenHalf = Math.min(1.9, Math.max(1.42, ductSpan * 0.45)) * 0.5 + 0.08;
+          const inMouth = ductAlongZ
+            ? Math.abs(probeX - w.x) <= ductOpenHalf
+            : Math.abs(probeZ - w.z) <= ductOpenHalf;
+          if (inMouth) return {kind: 'crawl_duct', isAutoApproach: true};
+          continue;
+        }
+        return {kind: 'table', isAutoApproach: true};
+      }
+    }
+  }
+
+  return {kind: 'none', isAutoApproach: false};
 }
 
 /**
@@ -232,6 +308,8 @@ export function stepPlayerPhysics(params: {
   dungeonArch?: StageDungeonArch;
   dungeonRt?: DungeonArchRuntime;
   npcs?: RuntimeNpc[];
+  cameraOrbitYaw?: number;
+  dirty?: import('./simTypes').VisualDirtyFlags;
   onArchDirty?: () => void;
   body: RapierRigidBody;
   pVisual: THREE.Group;
@@ -255,6 +333,8 @@ export function stepPlayerPhysics(params: {
     dungeonArch,
     dungeonRt,
     npcs = [],
+    cameraOrbitYaw,
+    dirty,
     onArchDirty,
     body,
     pVisual,
@@ -273,18 +353,250 @@ export function stepPlayerPhysics(params: {
   const isEn = lang === 'en';
   const {rawX, rawZ, rawMag, isAnalogInput, ambushTriggered} = input;
 
-  // True Tactical Stealth Ceiling Check (ONLY on ground floor s.py < 0.9m — never triggers while on 2F catwalk!)
-  const lowCoverKind =
-    s.isHiding || s.py > 0.9
-      ? 'none'
-      : detectLowCrawlCover(s.px, s.pz, stage.walls);
-  const inCrawlCover = lowCoverKind !== 'none';
+  // v8.6 True Physical Auto-Crawl Check (ONLY on ground floor s.py < 0.9m & NOT vaulting over!)
+  const crawlProbe =
+    s.isHiding || s.py > 0.9 || s.inCardboardBox
+      ? {kind: 'none' as const, isAutoApproach: false}
+      : detectLowCrawlCover(
+          s.px,
+          s.pz,
+          rawX,
+          rawZ,
+          rawMag,
+          stage.walls,
+          s.springHopTimer > 0,
+        );
+  // v8.7 Idea #6: Sprint-to-Slide ([Shift] tapped while sprinting -> low baseball slide right under tables!)
+  if (s.slideCooldown > 0) s.slideCooldown = Math.max(0, s.slideCooldown - dt);
+  const sneakJustPressed = input.isSneaking && !s.prevSneakPressed;
+  s.prevSneakPressed = input.isSneaking;
+  const curSpdPre = Math.hypot(s.vx, s.vz);
+  const onStairForSlide = Boolean(
+    dungeonArch && isPointOnStairRamp(s.px, s.pz, s.py, dungeonArch),
+  );
+  if (
+    sneakJustPressed &&
+    !s.isHiding &&
+    !s.inCardboardBox &&
+    (s.py < 0.85 || onStairForSlide) &&
+    s.rollTimer <= 0 &&
+    s.springHopTimer <= 0 &&
+    s.slideTimer <= 0 &&
+    s.slideCooldown <= 0 &&
+    curSpdPre > 4.6
+  ) {
+    const dirM = Math.max(0.001, curSpdPre);
+    const stairBoost = onStairForSlide ? 1.56 : 1.42;
+    const sSpd = Math.min(12.8, curSpdPre * stairBoost);
+    s.slideTimer = onStairForSlide ? 0.52 : 0.38;
+    s.slideCooldown = 1.05;
+    s.slideVx = (s.vx / dirM) * sSpd;
+    s.slideVz = (s.vz / dirM) * sSpd;
+    s.invulnTimer = Math.max(s.invulnTimer, 0.36);
+    gameAudio.playSlideScreech();
+    sink.onHapticPulse(16);
+    sink.spawnBurst(
+      s.px,
+      s.py + 0.18,
+      s.pz,
+      onStairForSlide ? '#facc15' : '#e2e8f0',
+      onStairForSlide ? 16 : 12,
+    );
+    sink.spawnPopup(
+      s.px,
+      s.py + 1.9,
+      s.pz,
+      onStairForSlide
+        ? isEn
+          ? '⚡ STAIR RAIL SLIDE!!'
+          : '⚡ 階段スライディング降下!!'
+        : isEn
+          ? '👟 POWER SLIDE!!'
+          : '👟 低空スライディング!!',
+      onStairForSlide
+        ? 'text-amber-100 bg-indigo-950 border-amber-300'
+        : 'text-sky-100 bg-slate-900 border-sky-300',
+    );
+  }
+  const isSliding = s.slideTimer > 0;
+  if (isSliding) {
+    s.slideTimer = Math.max(0, s.slideTimer - dt);
+    // v9.3 Idea #4: High-speed Stair Ramp Descent Slide Sparks & Momentum!
+    if (onStairForSlide && s.py > 0.15) {
+      const curSpdSt = Math.hypot(s.slideVx, s.slideVz);
+      if (curSpdSt > 1.2 && curSpdSt < 13.4) {
+        const stBoost = Math.min(13.4, curSpdSt * (1 + dt * 1.9)) / curSpdSt;
+        s.slideVx *= stBoost;
+        s.slideVz *= stBoost;
+      }
+      if (Math.random() < 0.75) {
+        sink.spawnBurst(s.px, s.py + 0.16, s.pz, '#fde047', 3);
+      }
+    }
+    // v9.2 Idea #6: Hydro-Slide Splash Boost when sliding across a water puddle!
+    const onPuddleSlide =
+      s.py < 0.85 &&
+      s.puddles.some((pd) => Math.hypot(s.px - pd.x, s.pz - pd.z) < pd.r + 0.55);
+    if (onPuddleSlide) {
+      const curSpdSl = Math.hypot(s.slideVx, s.slideVz);
+      if (curSpdSl > 1.5 && curSpdSl < 13.0) {
+        const boost = Math.min(13.2, curSpdSl * (1 + dt * 2.2)) / curSpdSl;
+        s.slideVx *= boost;
+        s.slideVz *= boost;
+      }
+      s.slideTimer = Math.max(s.slideTimer, 0.24);
+      if (s.wetShoesTimer < 5.2) {
+        s.wetShoesTimer = 6.5;
+        gameAudio.playWaterSplash();
+        sink.spawnBurst(s.px, 0.22, s.pz, '#38bdf8', 14);
+        sink.spawnPopup(
+          s.px,
+          1.95,
+          s.pz,
+          isEn ? '🌊 HYDRO SUPER-SLIDE!!' : '🌊 ハイドロ超滑走!!',
+          'text-cyan-100 bg-sky-900 border-cyan-300',
+        );
+      } else if (Math.random() < 0.75) {
+        sink.spawnBurst(s.px, 0.16, s.pz, '#7dd3fc', 3);
+      }
+    } else if (Math.random() < 0.65) {
+      sink.spawnBurst(s.px, 0.14, s.pz, '#cbd5e1', 2);
+    }
+    // v8.8 Idea #4: Sprint-to-Slide Low Sweep-Kick Trip Combo against guard legs!
+    if (!effChallenges.includes('romance_only') && npcs.length > 0) {
+      for (let si = 0; si < npcs.length; si++) {
+        const g = npcs[si];
+        if (
+          g.hiddenInLocker ||
+          g.mood === 'stunned' ||
+          Math.abs(g.y - s.py) > 1.15 ||
+          isFriendlyNpcRole(g.spec.role)
+        ) {
+          continue;
+        }
+        const gd = Math.hypot(g.x - s.px, g.z - s.pz);
+        if (gd < 1.28) {
+          g.mood = 'stunned';
+          g.koHp = 0;
+          g.moodTimer = 10.0;
+          g.detectGauge = 0;
+          g.partnerId = null;
+          g.hatDetached = true;
+          g.reactionKind = 'banana_wipeout';
+          g.reactionDuration = 1.45;
+          g.reactionTimer = 1.45;
+          const kx = (g.x - s.px) / Math.max(0.1, gd);
+          const kz = (g.z - s.pz) / Math.max(0.1, gd);
+          g.knockbackVx = kx * 9.6;
+          g.knockbackVz = kz * 9.6;
+          g.hitStaggerTimer = 0.52;
+          g.bowlingSpinVel = 24;
+          if (dirty) dirty.moodsDirty = true;
+          s.ambushCount += 1;
+          s.hitstopTimer = Math.max(s.hitstopTimer, 0.068);
+          s.shakeTimer = Math.max(s.shakeTimer, 0.26);
+          s.cameraTrauma = Math.max(s.cameraTrauma, 0.54);
+          gameAudio.playMeleePunch();
+          sink.onHapticPulse([24, 14, 32]);
+          sink.onSpeedlineFlash?.('ambush');
+          sink.spawnBurst(g.x, 0.45, g.z, '#38bdf8', 18);
+          sink.spawnBurst(g.x, 1.5, g.z, '#facc15', 14);
+          sink.spawnFlyingProp({
+            kind: g.spec.role === 'director' ? 'director_cap' : 'guard_cap',
+            color: g.spec.clothesColor,
+            x: g.x,
+            y: 1.9,
+            z: g.z,
+            dirX: kx,
+            dirZ: kz,
+            power: 1.15,
+          });
+          sink.spawnDialogue(
+            g.x,
+            2.85,
+            g.z,
+            '「うわっ!! 低空スライディングで足元すくわれたぁ👟💥」',
+            '"WHOA!! SWEPT RIGHT OFF MY FEET BY A POWER SLIDE 👟💥"',
+            'bg-sky-100 text-slate-950 border-sky-500',
+          );
+          sink.awardScoop(
+            180,
+            `【👟スライディング足払いKO!!】低空スライディングで${g.spec.name}の足元をすくい帽子ごと大転倒!!`,
+            `[👟POWER SLIDE SWEEP KO!!] Tripped ${g.spec.nameEn} off their feet & sent their cap flying!!`,
+            'ambush',
+            {
+              alignmentDelta: -10,
+              majorFlash: true,
+              popupPos: [g.x, 2.4, g.z],
+              popupSuffix: '👟足払いKO!',
+            },
+          );
+          sink.checkStageMissionComplete();
+          break;
+        }
+      }
+    }
+  }
+
+  const lowCoverKind = crawlProbe.kind;
+  const inCrawlCover = lowCoverKind !== 'none' || isSliding;
+  const wasInCrawl = s.inCrawlCover;
   const isSneaking = input.isSneaking || inCrawlCover;
   s.inCrawlCover = inCrawlCover;
   s.crawlCoverKind = lowCoverKind;
+  if (inCrawlCover && !wasInCrawl && !isSliding) {
+    // Tactile soft duck puff when smoothly dropping down to crawl under a table/duct!
+    sink.spawnBurst(s.px, 0.22, s.pz, '#94a3b8', 5);
+  }
 
   if (s.skidTimer > 0) s.skidTimer = Math.max(0, s.skidTimer - dt);
   if (s.skidCooldown > 0) s.skidCooldown = Math.max(0, s.skidCooldown - dt);
+  // Wave 3 #8: Auto-hoist dropped hanging sign back up after 18s so trap is reusable!
+  if (s.hangingSignDropped && s.hangingSignResetTimer > 0) {
+    s.hangingSignResetTimer = Math.max(0, s.hangingSignResetTimer - dt);
+    if (s.hangingSignResetTimer <= 0) {
+      s.hangingSignDropped = false;
+    }
+  }
+  // Wave 3 #8: High-Speed 2F Zipline Glide Override!
+  if (s.ziplineActive) {
+    s.ziplineProgress = Math.min(1, s.ziplineProgress + dt / 1.12);
+    const t = s.ziplineProgress;
+    const smoothT = t * t * (3 - 2 * t);
+    const [sx, sy, sz] = s.ziplineStart;
+    const [ex, ey, ez] = s.ziplineEnd;
+    const sag = Math.sin(t * Math.PI) * 0.34;
+    s.px = THREE.MathUtils.lerp(sx, ex, smoothT);
+    s.py = THREE.MathUtils.lerp(sy, ey, smoothT) - sag;
+    s.pz = THREE.MathUtils.lerp(sz, ez, smoothT);
+    s.vx = 0;
+    s.vz = 0;
+    s.vy = 0;
+    s.rotY = Math.atan2(ex - sx, ez - sz) + Math.PI;
+    s.invulnTimer = Math.max(s.invulnTimer, 0.25);
+    body.setLinvel({x: 0, y: 0, z: 0}, true);
+    body.setTranslation(toVec3({x: s.px, y: s.py + 0.01, z: s.pz}), true);
+    pVisual.visible = true;
+    pVisual.rotation.order = 'YXZ';
+    pVisual.rotation.set(-0.22, s.rotY, 0);
+    if (Math.random() < 0.65) {
+      sink.spawnBurst(s.px, s.py + 1.85, s.pz, '#38bdf8', 2);
+    }
+    if (s.ziplineProgress >= 1) {
+      s.ziplineActive = false;
+      s.py = ey;
+      gameAudio.playJumpLandingThud();
+      sink.spawnBurst(s.px, s.py + 0.25, s.pz, '#7dd3fc', 12);
+    }
+    return {
+      consumedAmbushForHide: false,
+      isOnIce: false,
+      isMakingFootstepNoise: false,
+      inSteamHide: false,
+      effectiveSneaking: false,
+      inCrawlCover: false,
+    };
+  }
   if (s.hitReactTimer > 0) {
     s.hitReactTimer = Math.max(0, s.hitReactTimer - dt);
     const kbDecay = Math.max(0, 1 - dt * 6.4);
@@ -408,12 +720,15 @@ export function stepPlayerPhysics(params: {
     const onStairNow =
       dungeonArch && isPointOnStairRamp(s.px, s.pz, s.py, dungeonArch);
     const inclineMult = onStairNow ? 0.88 : 1.0;
+    const dragMult = s.draggingNpcId ? 0.72 : 1.0;
     const maxSpeed =
       (s.inCardboardBox
         ? baseSpeed * FEEL_TUNING.cardboardSpeedRatio
         : isSneaking && !input.isSoftAnalogCreep
           ? baseSpeed * getConfig('sneakSpeedRatio') * sneakBonus
-          : baseSpeed) * inclineMult;
+          : baseSpeed) *
+      inclineMult *
+      dragMult;
 
     // 3. Asymmetric Acceleration / Deceleration / 180° Skid-Brake Curves (Sprint 1.1)
     const prevSpeed = Math.hypot(s.vx, s.vz);
@@ -467,6 +782,12 @@ export function stepPlayerPhysics(params: {
       const ctrlBlend = THREE.MathUtils.clamp((hurtProg - 0.25) / 0.27, 0, 0.55);
       s.vx = s.hitKnockbackVx * (1 - ctrlBlend) + desiredVx * ctrlBlend;
       s.vz = s.hitKnockbackVz * (1 - ctrlBlend) + desiredVz * ctrlBlend;
+    } else if (isSliding) {
+      const slideDrag = Math.max(0, 1 - dt * 1.65);
+      s.slideVx *= slideDrag;
+      s.slideVz *= slideDrag;
+      s.vx = s.slideVx;
+      s.vz = s.slideVz;
     } else if (s.rollTimer > 0) {
       s.rollTimer = Math.max(0, s.rollTimer - dt);
       s.vx = s.rollVx;
@@ -515,16 +836,24 @@ export function stepPlayerPhysics(params: {
         const footX = s.px + rightX * footSide * FEEL_TUNING.footDustLateralOffset;
         const footZ = s.pz + rightZ * footSide * FEEL_TUNING.footDustLateralOffset;
         if (!isSneaking && !s.inCardboardBox && curSpeed > 3.2) {
-          if (WOOD_FLOOR_TYPES.has(stage.floorType)) {
+          // v9.2 Idea #9: Surface-Specific 3D Footstep Foley (2F Metal / Water Puddle / Wood / Stone!)
+          const steppingWater =
+            s.py < 0.85 &&
+            s.puddles.some((pd) => Math.hypot(footX - pd.x, footZ - pd.z) < pd.r);
+          if (s.py > 1.25) {
+            gameAudio.playFootstepMetal();
+          } else if (steppingWater) {
+            gameAudio.playWaterSplash();
+          } else if (WOOD_FLOOR_TYPES.has(stage.floorType)) {
             gameAudio.playFootstepWood();
           } else {
             gameAudio.playFootstepStone();
           }
           sink.spawnBurst(
             footX,
-            0.1,
+            s.py + 0.1,
             footZ,
-            isOnIce ? '#e0f2fe' : '#cbd5e1',
+            steppingWater ? '#38bdf8' : isOnIce ? '#e0f2fe' : '#cbd5e1',
             speedRatio > 0.75 ? 3 : 2,
           );
         }
@@ -641,10 +970,56 @@ export function stepPlayerPhysics(params: {
         ? 1 - Math.min(1, s.actionAnimTimer / Math.max(0.05, s.actionAnimDuration))
         : 0;
     loc.hitReactProgress = hurtProg;
+
+    // Idea #8: Stair-Step IK Incline & Smooth Upper-Body Aim Offset toward active NPC or Camera Heading!
+    const rawIncline = dungeonArch
+      ? sampleStairInclineForHeading(s.px, s.pz, s.py, s.rotY, dungeonArch)
+      : 0;
+    loc.stairIncline = approach(loc.stairIncline, rawIncline, 14, dt);
+
+    let desiredAimYaw = 0;
+    if (!wallCover.active && !inCrawlCover && s.rollTimer <= 0 && s.actionAnimTimer <= 0) {
+      // Priority 1: subtly turn upper body toward nearest alert/nearby NPC in front 140° arc
+      let bestFocusDist = 5.2;
+      let focusAngle: number | null = null;
+      for (let ni = 0; ni < npcs.length; ni++) {
+        const n = npcs[ni];
+        if (n.mood === 'stunned' || Math.abs(n.y - s.py) > 1.8) continue;
+        const dx = n.x - s.px;
+        const dz = n.z - s.pz;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.35 && d < bestFocusDist) {
+          const toNpcRotY = Math.atan2(dx, dz) + Math.PI;
+          const rel =
+            THREE.MathUtils.euclideanModulo(toNpcRotY - s.rotY + Math.PI, Math.PI * 2) -
+            Math.PI;
+          if (Math.abs(rel) < 1.25) {
+            bestFocusDist = d;
+            focusAngle = rel;
+          }
+        }
+      }
+      if (focusAngle !== null) {
+        desiredAimYaw = THREE.MathUtils.clamp(focusAngle * 0.42, -0.44, 0.44);
+      } else if (cameraOrbitYaw !== undefined && curSpeed > 0.35) {
+        // Priority 2: natural subtle upper-body Aim Offset toward shoulder-cam view direction while strafing!
+        const relCam =
+          THREE.MathUtils.euclideanModulo(
+            cameraOrbitYaw - s.rotY + Math.PI,
+            Math.PI * 2,
+          ) - Math.PI;
+        if (Math.abs(relCam) < 1.35) {
+          desiredAimYaw = THREE.MathUtils.clamp(relCam * 0.28, -0.34, 0.34);
+        }
+      }
+    }
+    loc.aimYawOffset = approach(loc.aimYawOffset, desiredAimYaw, 8.5, dt);
+
     loc.hipDropY =
       loc.sneakBlend * FEEL_TUNING.crouchHipDrop +
       loc.crawlBlend * 0.34 +
-      loc.skidBlend * 0.08;
+      loc.skidBlend * 0.08 +
+      Math.max(0, -loc.stairIncline) * 0.06;
     loc.pose =
       s.hitReactTimer > 0
         ? 'hurt'
@@ -830,6 +1205,33 @@ export function stepPlayerPhysics(params: {
         s.springHopVx *= -0.2;
         s.springHopVz *= -0.2;
       }
+      // v9.4 Idea #4: Stylish Overhead Guard Parkour Leap Bonus (+120pt + micro slow-mo!)
+      if (!s.vaultLeapAwarded && s.py > 0.55 && npcs.length > 0) {
+        for (let vi = 0; vi < npcs.length; vi++) {
+          const gn = npcs[vi];
+          if (gn.hiddenInLocker || isFriendlyNpcRole(gn.spec.role)) continue;
+          if (Math.hypot(gn.x - nextPx, gn.z - nextPz) < 1.85) {
+            s.vaultLeapAwarded = true;
+            s.slowMoTimer = Math.max(s.slowMoTimer, 0.16);
+            gameAudio.playPowerupChime();
+            sink.onHapticPulse([18, 12, 24]);
+            sink.spawnBurst(nextPx, s.py + 0.35, nextPz, '#34d399', 16);
+            sink.spawnBurst(nextPx, s.py + 0.65, nextPz, '#fde047', 12);
+            sink.awardScoop(
+              120,
+              `【🦅頭上リープ回避 +120pt!!】${gn.spec.name}の頭上を華麗なパルクール跳躍でかわした!!`,
+              `[🦅OVERHEAD PARKOUR LEAP +120pt!!] Vaulted stylishly right over ${gn.spec.nameEn}!!`,
+              'justice',
+              {
+                alignmentDelta: +5,
+                popupPos: [nextPx, s.py + 2.2, nextPz],
+                popupSuffix: '🦅頭上リープ+120!',
+              },
+            );
+            break;
+          }
+        }
+      }
       body.setLinvel({x: 0, y: 0, z: 0}, true);
       forceBodySync = true;
     } else {
@@ -852,6 +1254,80 @@ export function stepPlayerPhysics(params: {
         -stage.arenaHalfSize + 0.55,
         stage.arenaHalfSize - 0.55,
       );
+    }
+
+    // 8b-pre. v8.5 Idea #4: Dodge Roll [V] Door-Bash Tackle!
+    // Rolling straight into a closed unlocked door slams it wide open & launches guards behind it!
+    if (s.rollTimer > 0 && s.py < 1.2 && dungeonArch && dungeonRt) {
+      for (let di = 0; di < dungeonArch.doors.length; di++) {
+        const dr = dungeonArch.doors[di];
+        if (dungeonRt.openDoorIds.has(dr.id)) continue;
+        const canBash = !dr.locked || dungeonRt.unlockedDoorIds.has(dr.id);
+        if (!canBash) continue;
+        if (Math.hypot(dr.x - nextPx, dr.z - nextPz) < 1.55) {
+          dungeonRt.openDoorIds.add(dr.id);
+          rebuildClosedArchBlockers(dungeonArch, dungeonRt);
+          onArchDirty?.();
+          s.shakeTimer = Math.max(s.shakeTimer, 0.28);
+          s.cameraTrauma = Math.max(s.cameraTrauma, 0.6);
+          gameAudio.playDoorBash();
+          sink.onHapticPulse([30, 15, 35]);
+          sink.onSpeedlineFlash?.('ambush');
+          sink.spawnBurst(dr.x, 1.35, dr.z, '#fbbf24', 24);
+          let bashedGuards = 0;
+          for (let ni = 0; ni < npcs.length; ni++) {
+            const g = npcs[ni];
+            if (
+              g.hiddenInLocker ||
+              g.mood === 'stunned' ||
+              g.y > 1.2 ||
+              isFriendlyNpcRole(g.spec.role)
+            ) {
+              continue;
+            }
+            const gd = Math.hypot(g.x - dr.x, g.z - dr.z);
+            if (gd < 3.4) {
+              g.mood = 'stunned';
+              g.koHp = 0;
+              g.moodTimer = 10.5;
+              g.detectGauge = 0;
+              const nx = (g.x - s.px) / Math.max(0.1, Math.hypot(g.x - s.px, g.z - s.pz));
+              const nz = (g.z - s.pz) / Math.max(0.1, Math.hypot(g.x - s.px, g.z - s.pz));
+              g.knockbackVx = nx * 11.5;
+              g.knockbackVz = nz * 11.5;
+              g.hitStaggerTimer = 0.58;
+              g.bowlingSpinVel = 22;
+              if (dirty) dirty.moodsDirty = true;
+              bashedGuards++;
+              sink.spawnBurst(g.x, 1.5, g.z, '#facc15', 16);
+              sink.spawnDialogue(
+                g.x,
+                2.85,
+                g.z,
+                '「バァン!! 扉ごと吹っ飛ばされたぁぁ🚪💥」',
+                '"WHAM!! DOOR BASHED RIGHT IN MY FACE 🚪💥"',
+                'bg-amber-100 text-red-950 border-red-500',
+              );
+            }
+          }
+          sink.awardScoop(
+            bashedGuards > 0 ? 180 + bashedGuards * 80 : 90,
+            bashedGuards > 0
+              ? `【🚪ドア蹴破りタックルKO!!】回避ダイブで扉を吹き飛ばし看守${bashedGuards}人を一撃KO!!`
+              : '【🚪華麗ドア蹴破り!!】回避ダイブで保安扉を一気にブチ開けた！+90pt',
+            bashedGuards > 0
+              ? `[🚪DOOR BASH KO!!] Slammed the door open into ${bashedGuards} guard(s)!!`
+              : '[🚪DOOR BASH!!] Kicked the security door wide open mid-roll! +90pt',
+            'ambush',
+            {
+              majorFlash: bashedGuards > 0,
+              popupPos: [dr.x, 2.35, dr.z],
+              popupSuffix: bashedGuards > 0 ? '🚪💥KO!' : '🚪バァン!',
+            },
+          );
+          break;
+        }
+      }
     }
 
     // 8b. P1 Multi-Story Architectural Collision (Closed Doors/Shutters, Catwalk Columns, Stair Rails & 2F Guardrails!)
@@ -908,6 +1384,90 @@ export function stepPlayerPhysics(params: {
         if (impactSpeed > 4.2) {
           gameAudio.playJumpLandingThud();
           sink.spawnBurst(nextPx, targetFloorY + 0.1, nextPz, '#e2e8f0', 10);
+
+          // Idea #4: 2F Catwalk Aerial Drop-Down Ambush Takedown ("空からの奇襲!!")
+          if (
+            impactSpeed > 7.4 &&
+            !effChallenges.includes('romance_only') &&
+            npcs.length > 0
+          ) {
+            let victim: RuntimeNpc | null = null;
+            let bestVD = 2.45;
+            for (let vi = 0; vi < npcs.length; vi++) {
+              const cand = npcs[vi];
+              if (
+                cand.mood === 'stunned' ||
+                isFriendlyNpcRole(cand.spec.role) ||
+                Math.abs(cand.y - targetFloorY) > 1.2
+              ) {
+                continue;
+              }
+              const d = Math.hypot(cand.x - nextPx, cand.z - nextPz);
+              if (d < bestVD) {
+                bestVD = d;
+                victim = cand;
+              }
+            }
+            if (victim) {
+              victim.mood = 'stunned';
+              victim.koHp = 0;
+              victim.moodTimer = 14.0;
+              victim.detectGauge = 0;
+              victim.partnerId = null;
+              victim.hatDetached = true;
+              victim.reactionKind = 'hat_shock';
+              victim.reactionTimer = 1.4;
+              if (dirty) dirty.moodsDirty = true;
+              s.ambushCount += 1;
+              s.hitstopTimer = Math.max(s.hitstopTimer, 0.085);
+              s.shakeTimer = Math.max(s.shakeTimer, 0.34);
+              s.cameraTrauma = Math.max(s.cameraTrauma, 0.78);
+              s.cameraPunch = Math.max(s.cameraPunch, 0.48);
+              s.actionStyle = 'roundhouse_kick';
+              s.actionAnimDuration = 0.4;
+              s.actionAnimTimer = 0.4;
+              gameAudio.playMeleePunch();
+              gameAudio.playPowerupChime();
+              sink.onHapticPulse([35, 20, 45]);
+              sink.spawnBurst(victim.x, targetFloorY + 1.1, victim.z, '#facc15', 26);
+              sink.spawnBurst(victim.x, targetFloorY + 0.4, victim.z, '#38bdf8', 18);
+              sink.spawnFlyingProp({
+                kind:
+                  victim.spec.role === 'director'
+                    ? 'director_cap'
+                    : victim.spec.role === 'rival_paparazzi'
+                      ? 'press_camera'
+                      : 'guard_cap',
+                color: victim.spec.clothesColor,
+                x: victim.x,
+                y: targetFloorY + 1.9,
+                z: victim.z,
+                power: 1.3,
+              });
+              sink.spawnDialogue(
+                victim.x,
+                targetFloorY + 2.8,
+                victim.z,
+                '「ぎゃっ!! 上の2階キャットウォークから降ってきたぁ!! 🦅💥」',
+                '"GAH!! DROPPED RIGHT ON ME FROM THE 2F CATWALK!! 🦅💥"',
+                'bg-amber-100 text-red-950 border-red-500',
+              );
+              sink.awardScoop(
+                320,
+                `【🦅空からの奇襲KO!!】2階キャットウォークから${victim.spec.name}の頭上へダイブ一撃気絶＋320pt!!`,
+                `[🦅AERIAL DROP TAKEDOWN!!] Dove from the 2F Catwalk onto ${victim.spec.nameEn} for an instant KO +320pt!!`,
+                'ambush',
+                {
+                  alignmentDelta: -14,
+                  majorFlash: true,
+                  cardId: 'phantom_heist',
+                  popupPos: [victim.x, targetFloorY + 2.5, victim.z],
+                  popupSuffix: '🦅空中KO!!',
+                },
+              );
+              sink.checkStageMissionComplete();
+            }
+          }
         }
       }
     } else {
@@ -1007,6 +1567,23 @@ export function stepPlayerPhysics(params: {
       }
     }
 
+    // 9c. v8.2 Authoritative Final Zero-Penetration World Collision Pass (Walls, Lockers, Tables, Watchtowers, Piano, Closed Doors!)
+    if (s.py < 1.35) {
+      const solidFix = resolveSolidWorldCollisionXZ({
+        x: nextPx,
+        z: nextPz,
+        radius: 0.42,
+        stage,
+        extraWalls: closedWalls,
+        allowCrawlUnder: isSneaking || inCrawlCover,
+      });
+      if (solidFix.pushed) {
+        nextPx = solidFix.x;
+        nextPz = solidFix.z;
+        forceBodySync = true;
+      }
+    }
+
     // Commit authoritative 3D coordinates to Rapier RigidBody (precision 1cm floor contact, zero floating/sinking!)
     const desiredBodyY = s.py + 0.01;
     const curBodyY = body.translation().y;
@@ -1018,6 +1595,79 @@ export function stepPlayerPhysics(params: {
     }
     s.px = nextPx;
     s.pz = nextPz;
+
+    // Wave 1 #1: Tow dragged KO'd guard smoothly behind player (wall-safe!)
+    if (s.draggingNpcId) {
+      const dragged = npcs.find((n) => n.spec.id === s.draggingNpcId) ?? null;
+      if (
+        !dragged ||
+        dragged.mood !== 'stunned' ||
+        dragged.hiddenInLocker ||
+        s.isHiding
+      ) {
+        s.draggingNpcId = null;
+      } else {
+        // Keep knocked-out guard from waking up while being dragged
+        dragged.moodTimer = Math.max(dragged.moodTimer, 4.0);
+        const backX = s.px + Math.sin(s.rotY) * 1.08;
+        const backZ = s.pz + Math.cos(s.rotY) * 1.08;
+        if (!isBlockedByWalls(backX, backZ, stage.walls, 0.38, closedWalls)) {
+          dragged.x = approach(dragged.x, backX, 14, dt);
+          dragged.z = approach(dragged.z, backZ, 14, dt);
+        } else {
+          dragged.x = approach(dragged.x, s.px, 10, dt);
+          dragged.z = approach(dragged.z, s.pz, 10, dt);
+        }
+        dragged.y = s.py;
+        dragged.rotY = s.rotY;
+        if (dragged.groupRef) {
+          dragged.groupRef.position.set(dragged.x, dragged.y, dragged.z);
+          dragged.groupRef.rotation.y = dragged.rotY;
+        }
+      }
+    }
+
+    // Wave 1 #4: Water Puddles & Wet Shoe Footprints (bypassed by sneaking/crawling or Janitor mop disguise!)
+    if (s.wetShoesTimer > 0) {
+      s.wetShoesTimer = Math.max(0, s.wetShoesTimer - dt);
+    }
+    if (
+      onGroundFloor &&
+      !isSneaking &&
+      !inCrawlCover &&
+      s.comedyDisguise !== 'janitor' &&
+      s.puddles.length > 0
+    ) {
+      for (let pi = 0; pi < s.puddles.length; pi++) {
+        const pd = s.puddles[pi];
+        if (Math.hypot(s.px - pd.x, s.pz - pd.z) < pd.r) {
+          if (s.wetShoesTimer < 4.5 && curSpeed > 0.5) {
+            gameAudio.playWaterSplash();
+            sink.spawnBurst(s.px, 0.16, s.pz, '#38bdf8', 7);
+          }
+          s.wetShoesTimer = 6.5;
+          break;
+        }
+      }
+    }
+    if (onGroundFloor && s.wetShoesTimer > 0 && curSpeed > 0.55) {
+      s.wetFootprintDist += curSpeed * dt;
+      if (s.wetFootprintDist >= 0.85) {
+        s.wetFootprintDist = 0;
+        const side: -1 | 1 = s.wetFootprints.length % 2 === 0 ? 1 : -1;
+        const rx = Math.cos(s.rotY) * side * 0.16;
+        const rz = -Math.sin(s.rotY) * side * 0.16;
+        if (s.wetFootprints.length >= 16) s.wetFootprints.shift();
+        s.wetFootprints.push({
+          x: s.px + rx,
+          z: s.pz + rz,
+          rotY: s.rotY,
+          age: 0,
+          maxAge: 9.5,
+          side,
+        });
+      }
+    }
 
     // 10. Visual YXZ Orientation (Heading + Lean Pitch + Turn Bank Roll) — NO head-flattening scale squash!
     // Crouch & skid posture are now driven organically by the articulated pelvis/torso/legs skeleton.

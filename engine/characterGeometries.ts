@@ -2424,3 +2424,98 @@ export function getCharacterGeometryBank(): CharacterGeometryBank {
   };
   return cachedBank;
 }
+
+/**
+ * Wave 3 #10 — Complete Shared Unit & Cached Primitive Geometries for ALL 30+ Characters (`v7.33`)!
+ * Eliminates every inline `<boxGeometry>`, `<sphereGeometry>`, `<cylinderGeometry>`, `<torusGeometry>`,
+ * `<coneGeometry>`, `<octahedronGeometry>`, `<circleGeometry>`, `<capsuleGeometry>`, and `<planeGeometry>`
+ * inside `HumanoidCharacter.tsx` so spawning 30+ characters allocates ZERO duplicate BufferGeometries!
+ */
+export interface SharedCharacterPrimitives {
+  box: THREE.BufferGeometry;
+  sphere: THREE.BufferGeometry;
+  sphereLow: THREE.BufferGeometry;
+  cyl: THREE.BufferGeometry;
+  cone4: THREE.BufferGeometry;
+  coneOpen: THREE.BufferGeometry;
+  octa: THREE.BufferGeometry;
+  circle: THREE.BufferGeometry;
+  plane: THREE.BufferGeometry;
+  capsuleFem: THREE.BufferGeometry;
+  capsuleStd: THREE.BufferGeometry;
+  capBrimHemi: THREE.BufferGeometry;
+  directorCollar: THREE.BufferGeometry;
+}
+
+let cachedPrims: SharedCharacterPrimitives | null = null;
+const sharedTorusCache = new Map<string, THREE.TorusGeometry>();
+const sharedTaperCylCache = new Map<string, THREE.CylinderGeometry>();
+
+export function getSharedCharacterPrimitives(): SharedCharacterPrimitives {
+  if (cachedPrims) return cachedPrims;
+  cachedPrims = {
+    box: new THREE.BoxGeometry(1, 1, 1),
+    sphere: new THREE.SphereGeometry(1, 10, 8),
+    sphereLow: new THREE.SphereGeometry(1, 6, 6),
+    cyl: new THREE.CylinderGeometry(1, 1, 1, 12),
+    cone4: new THREE.ConeGeometry(1, 1, 4),
+    coneOpen: new THREE.ConeGeometry(1, 1, 16, 1, true),
+    octa: new THREE.IcosahedronGeometry(1, 0),
+    circle: new THREE.CircleGeometry(1, 18),
+    plane: new THREE.PlaneGeometry(1, 1),
+    capsuleFem: new THREE.CylinderGeometry(0.0105, 0.0095, 0.042, 6),
+    capsuleStd: new THREE.CylinderGeometry(0.014, 0.0125, 0.052, 6),
+    capBrimHemi: new THREE.SphereGeometry(
+      0.16,
+      14,
+      8,
+      0,
+      Math.PI * 2,
+      0,
+      Math.PI * 0.5,
+    ),
+    directorCollar: new THREE.CylinderGeometry(
+      0.152,
+      0.142,
+      0.115,
+      14,
+      1,
+      true,
+      -0.75,
+      Math.PI * 1.48,
+    ),
+  };
+  return cachedPrims;
+}
+
+export function getSharedCharTorus(
+  radius: number,
+  tube: number,
+  radialSegs = 6,
+  tubularSegs = 16,
+  arc = Math.PI * 2,
+): THREE.TorusGeometry {
+  const key = `${radius.toFixed(4)}_${tube.toFixed(4)}_${radialSegs}_${tubularSegs}_${arc.toFixed(3)}`;
+  let geo = sharedTorusCache.get(key);
+  if (!geo) {
+    geo = new THREE.TorusGeometry(radius, tube, radialSegs, tubularSegs, arc);
+    sharedTorusCache.set(key, geo);
+  }
+  return geo;
+}
+
+export function getSharedCharTaperCyl(
+  rTop: number,
+  rBot: number,
+  height: number,
+  segs = 12,
+  openEnded = false,
+): THREE.CylinderGeometry {
+  const key = `${rTop.toFixed(4)}_${rBot.toFixed(4)}_${height.toFixed(4)}_${segs}_${openEnded ? 1 : 0}`;
+  let geo = sharedTaperCylCache.get(key);
+  if (!geo) {
+    geo = new THREE.CylinderGeometry(rTop, rBot, height, segs, 1, openEnded);
+    sharedTaperCylCache.set(key, geo);
+  }
+  return geo;
+}

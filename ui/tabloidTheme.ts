@@ -74,4 +74,18 @@ export const TABLOID_ANIMATION_CSS = `
   45% { transform: translate(6px, -4px) rotate(-1deg); }
   70% { transform: translate(-4px, 3px) rotate(-2.5deg); }
 }
+@keyframes prNewspaperUnfold {
+  0% { transform: perspective(1200px) rotateX(-16deg) scale(0.86) translateY(28px); opacity: 0; }
+  62% { transform: perspective(1200px) rotateX(2deg) scale(1.015) translateY(-3px); opacity: 1; }
+  100% { transform: perspective(1200px) rotateX(0deg) scale(1) translateY(0); opacity: 1; }
+}
+@keyframes prInkStampSlam {
+  0% { transform: scale(2.4) rotate(-22deg); opacity: 0; }
+  68% { transform: scale(0.92) rotate(-6deg); opacity: 1; }
+  100% { transform: scale(1) rotate(-8deg); opacity: 1; }
+}
+@keyframes prStepSlideIn {
+  0% { transform: translateX(26px) scale(0.97); opacity: 0; }
+  100% { transform: translateX(0) scale(1); opacity: 1; }
+}
 `;

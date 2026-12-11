@@ -13,13 +13,15 @@ import type {
   CharacterExpression,
   CharacterStyle,
 } from '../components/HumanoidCharacter';
+import {LruDisposeCache} from './lruTextureCache';
 
-const torsoTexCache = new Map<string, THREE.CanvasTexture>();
-const faceTexCache = new Map<string, THREE.CanvasTexture>();
-const skirtTexCache = new Map<string, THREE.CanvasTexture>();
-const hairTexCache = new Map<string, THREE.CanvasTexture>();
-const legTexCache = new Map<string, THREE.CanvasTexture>();
-const normalMapCache = new Map<string, THREE.CanvasTexture>();
+const disposeTex = (t: THREE.CanvasTexture) => t.dispose();
+const torsoTexCache = new LruDisposeCache<THREE.CanvasTexture>(48, disposeTex);
+const faceTexCache = new LruDisposeCache<THREE.CanvasTexture>(48, disposeTex);
+const skirtTexCache = new LruDisposeCache<THREE.CanvasTexture>(24, disposeTex);
+const hairTexCache = new LruDisposeCache<THREE.CanvasTexture>(32, disposeTex);
+const legTexCache = new LruDisposeCache<THREE.CanvasTexture>(24, disposeTex);
+const normalMapCache = new LruDisposeCache<THREE.CanvasTexture>(16, disposeTex);
 let fabricRoughnessTex: THREE.CanvasTexture | null = null;
 
 function adjustHex(hex: string, factor: number): string {

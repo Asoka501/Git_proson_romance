@@ -25,11 +25,13 @@ import {toVec3} from '../utils';
 import {gameAudio} from '../utils/helper';
 import {
   rebuildClosedArchBlockers,
+  sampleDungeonFloorElevation,
   type DungeonArchRuntime,
   type StageDungeonArch,
 } from './dungeonArch';
 import {FEEL_TUNING} from './feelTuning';
 import type {NormalizedFrameInput} from './inputFrame';
+import {buildReiwaSnsComment, type RoguePerkId} from './roguePerks';
 import type {
   DestinedPairInfo,
   GadgetEntityPools,
@@ -92,11 +94,21 @@ function launchNpcFlyingGear(
     sink.spawnFlyingProp({
       kind: 'baton',
       x: npc.x,
-      y: 1.2,
+      y: npc.y + 1.2,
       z: npc.z,
       dirX: -dirZ,
       dirZ: dirX,
       power: 0.9 * power,
+    });
+  } else if (npc.spec.role === 'rival_paparazzi') {
+    sink.spawnFlyingProp({
+      kind: 'press_camera',
+      x: npc.x,
+      y: npc.y + 1.35,
+      z: npc.z,
+      dirX: -dirZ,
+      dirZ: dirX,
+      power: 0.95 * power,
     });
   }
   // Fluttering secret scoop memos scatter in the air!
@@ -119,7 +131,11 @@ export function hasValidAmbushOrInteractTarget(
   stage: StageDefinition,
 ): boolean {
   return Boolean(
-    prox.isNearChicken ||
+    prox.nearSignLatch ||
+      prox.nearZiplineEnd ||
+      s.draggingNpcId ||
+      prox.nearestStunnedNpc ||
+      prox.isNearChicken ||
       prox.nearestNpc ||
       s.batonTimer > 0 ||
       prox.nearGimmick ||
@@ -153,12 +169,168 @@ export function hasValidTargetedRomanceAction(
       prox.isNearEavesdrop ||
       (prox.nearestDog && s.snacks > 0) ||
       prox.nearestNpc ||
+      prox.snipeNpc ||
       activeGadget !== 'auto',
+  );
+}
+
+/**
+ * v8.6 Idea #5 — Interactive Red Fire Extinguisher CO2 Smoke-Screen Explosion!
+ * Triggered by Ambush, Flashbang, Love Letter hit, or Flying Bowled Guard impact.
+ */
+export function detonateFireExtinguisher(params: {
+  ext: {id: string; x: number; z: number; popped: boolean};
+  s: SimRuntime;
+  npcs: RuntimeNpc[];
+  pools: GadgetEntityPools;
+  dirty: VisualDirtyFlags;
+  isEn: boolean;
+  sink: SimEventSink;
+}): void {
+  const {ext, s, npcs, pools, dirty, isEn, sink} = params;
+  if (ext.popped) return;
+  ext.popped = true;
+  s.envTrapSetupTimer = Math.max(s.envTrapSetupTimer, 12.0);
+  pools.smokeClouds.push({
+    id: s.nextLureId++,
+    x: ext.x,
+    z: ext.z,
+    timer: 9.5,
+  });
+  dirty.smokesDirty = true;
+  s.hitstopTimer = Math.max(s.hitstopTimer, 0.06);
+  s.shakeTimer = Math.max(s.shakeTimer, 0.28);
+  s.cameraTrauma = Math.max(s.cameraTrauma, 0.58);
+  gameAudio.playExtinguisherBurst();
+  sink.onHapticPulse([26, 16, 36]);
+  sink.onSpeedlineFlash?.('viral');
+  sink.spawnBurst(ext.x, 1.0, ext.z, '#f8fafc', 30);
+  sink.spawnBurst(ext.x, 1.3, ext.z, '#e0f2fe', 20);
+  emitSoundWave(s, ext.x, ext.z, 11.5, '#f8fafc', 0.9);
+
+  let blinded = 0;
+  for (let i = 0; i < npcs.length; i++) {
+    const n = npcs[i];
+    if (n.hiddenInLocker || n.y > 1.3 || isFriendlyNpcRole(n.spec.role)) continue;
+    if (Math.hypot(n.x - ext.x, n.z - ext.z) < 4.5) {
+      n.mood = 'stunned';
+      n.moodTimer = Math.max(n.moodTimer, 8.5);
+      n.detectGauge = 0;
+      n.reactionKind = 'surprise_jump';
+      n.reactionTimer = 1.35;
+      dirty.moodsDirty = true;
+      blinded++;
+      sink.spawnDialogue(
+        n.x,
+        2.85,
+        n.z,
+        '「ゴホッ!! 消火器の白いCO2煙幕で前が見えん🧯💨」',
+        '"COUGH!! CO2 EXTINGUISHER SMOKE EVERYWHERE 🧯💨"',
+        'bg-slate-100 text-slate-950 border-sky-400',
+      );
+    }
+  }
+  // v9.3 Idea #5: Alarm Bell Lure × CO2 Extinguisher "PERFECT TRAP COMBO!!" Golden Wipe!
+  const recentBellLure = s.alarmBells.some(
+    (bl) => bl.ringTimer > 0 || bl.cooldown > 4.0,
+  );
+  const isPerfectTrapCombo = recentBellLure && blinded >= 2;
+  if (isPerfectTrapCombo) {
+    gameAudio.playGoldenShotFanfare();
+    sink.onLiveWipe?.({
+      camLabel: isEn ? '🏆 PERFECT TRAP COMBO!!' : '🏆 完璧トラップ大連鎖!!',
+      caption: isEn
+        ? `🔔×🧯 Bell Lure into CO2 Blast! Swept ${blinded} guards (+250pt!!)`
+        : `🔔×🧯 非常ベルおびき寄せ→CO2煙幕で看守${blinded}人を一網打尽 (+250pt!!)`,
+      tone: 'gold',
+    });
+  } else if (Math.hypot(ext.x - s.px, ext.z - s.pz) > 7.5) {
+    sink.onLiveWipe?.({
+      camLabel: isEn ? 'CAM-CO2 • SMOKE BLAST' : '監視ワイプ • 消火器大噴射',
+      caption: isEn
+        ? `🧯 CO2 Extinguisher popped! Blinded ${blinded} guard(s)!`
+        : `🧯 消火器が破裂!! 白煙で看守${blinded}人を目隠し!!`,
+      tone: 'electric',
+    });
+  }
+  sink.awardScoop(
+    240 + blinded * 60 + (isPerfectTrapCombo ? 250 : 0),
+    blinded > 0
+      ? `【🧯消火器CO2大噴射コンボ!!】白煙ブラインドで看守${blinded}人を一網打尽＆9.5秒間完全隠密!!`
+      : '【🧯消火器スモーク爆発!!】巨大CO2白煙で9.5秒間の緊急隠密ゾーン発生!!',
+    blinded > 0
+      ? `[🧯CO2 EXTINGUISHER BLAST!!] Blinded ${blinded} guard(s) in thick white smoke for 9.5s!!`
+      : '[🧯CO2 SMOKE SCREEN!!] Popped a fire extinguisher for 9.5s instant stealth cover!!',
+    'justice',
+    {
+      majorFlash: blinded > 0,
+      popupPos: [ext.x, 2.35, ext.z],
+      popupSuffix: '🧯CO2煙幕!',
+    },
+  );
+}
+
+/**
+ * v8.9 Idea #7 — Wall-Mounted Brass Emergency Alarm Bell Crowd-Gather Lure!
+ * Triggerable via [Space] melee/interact OR remote [E] Love Letter Snipe!
+ */
+export function ringWallAlarmBell(params: {
+  bell: {id: string; x: number; z: number; cooldown: number; ringTimer: number};
+  s: SimRuntime;
+  npcs: RuntimeNpc[];
+  dirty: VisualDirtyFlags;
+  isEn: boolean;
+  sink: SimEventSink;
+}): void {
+  const {bell, s, npcs, dirty, isEn, sink} = params;
+  if (bell.cooldown > 0) return;
+  bell.cooldown = 14.0;
+  bell.ringTimer = 3.2;
+  s.envTrapSetupTimer = Math.max(s.envTrapSetupTimer, 12.0);
+  gameAudio.playAlarmBellRing();
+  sink.onHapticPulse([20, 14, 24]);
+  sink.spawnBurst(bell.x, 1.85, bell.z, '#facc15', 22);
+  emitSoundWave(s, bell.x, bell.z, 13.5, '#facc15', 0.95);
+  let gathered = 0;
+  for (let i = 0; i < npcs.length; i++) {
+    const n = npcs[i];
+    if (n.hiddenInLocker || n.mood === 'stunned' || isFriendlyNpcRole(n.spec.role)) continue;
+    if (Math.hypot(n.x - bell.x, n.z - bell.z) < 12.5) {
+      n.mood = 'lured';
+      n.lureTargetX = bell.x + (Math.random() - 0.5) * 1.4;
+      n.lureTargetZ = bell.z + (Math.random() - 0.5) * 1.4;
+      n.detectGauge = 0;
+      n.turnLookTimer = 3.2;
+      dirty.moodsDirty = true;
+      gathered++;
+      sink.spawnDialogue(
+        n.x,
+        2.85,
+        n.z,
+        '「ジリリッ🔔 非常ベルだ！全員ベル前へ急行せよ!!」',
+        '"RINGGG 🔔 EMERGENCY BELL! ALL GUARDS TO THE BELL!!"',
+        'bg-amber-100 text-stone-950 border-amber-500',
+      );
+    }
+  }
+  sink.awardScoop(
+    110 + gathered * 35,
+    `【🔔非常ベル大集合陽動!!】轟音ベルで看守${gathered}人を1か所へおびき寄せた！今が激写＆煙幕チャンス!!`,
+    `[🔔EMERGENCY BELL LURE!!] Drew ${gathered} guard(s) into one spot! Prime photo & trap setup!!`,
+    'bribe',
+    {
+      majorFlash: gathered >= 2,
+      popupPos: [bell.x, 2.5, bell.z],
+      popupSuffix: `🔔${gathered}人集合!`,
+    },
   );
 }
 
 export function executeQuickSkills(params: {
   s: SimRuntime;
+  stage?: StageDefinition;
+  prox?: ProximityContext;
+  pools?: GadgetEntityPools;
   input: NormalizedFrameInput;
   npcs: RuntimeNpc[];
   dogs: RuntimeDog[];
@@ -166,10 +338,114 @@ export function executeQuickSkills(params: {
   lang: Lang;
   sink: SimEventSink;
 }): {rollExecuted: boolean} {
-  const {s, input, npcs, dogs, dirty, lang, sink} = params;
+  const {s, stage, prox, pools, input, npcs, dogs, dirty, lang, sink} = params;
   const isEn = lang === 'en';
   let rollExecuted = false;
   if (s.isHiding) return {rollExecuted};
+
+  // 0. Idea #5: Instant Disguise Checkpoint Salute Response (bypasses poseCooldown!)
+  if (input.poseTriggered && s.saluteCheckActive) {
+    const checker = npcs.find((n) => n.spec.id === s.saluteCheckNpcId) ?? null;
+    const checkerName = s.saluteCheckNpcName || (isEn ? 'Guard' : '看守');
+    s.saluteCheckActive = false;
+    s.saluteCheckTimer = 0;
+    s.saluteCheckNpcId = null;
+    s.saluteCheckNpcName = '';
+    s.disguiseTimer = Math.max(s.disguiseTimer, 11.0);
+    s.actionStyle = 'banquet_toast';
+    s.actionAnimDuration = 0.52;
+    s.actionAnimTimer = 0.52;
+    s.poseCooldown = Math.max(s.poseCooldown, 1.5);
+    gameAudio.playSaluteBugle();
+    gameAudio.playVoiceBark('salute_sir');
+    sink.onHapticPulse([20, 14, 28]);
+    sink.spawnBurst(s.px, s.py + 2.0, s.pz, '#facc15', 18);
+    if (checker) {
+      checker.mood = 'salute';
+      checker.moodTimer = 5.2;
+      checker.saluteCooldown = 12.0;
+      checker.detectGauge = 0;
+      dirty.moodsDirty = true;
+      sink.spawnBurst(checker.x, checker.y + 1.9, checker.z, '#34d399', 14);
+      sink.spawnDialogue(
+        checker.x,
+        checker.y + 3.0,
+        checker.z,
+        '「うむ、見事な敬礼だ!! よし通っていいぞ!! 🫡✨」',
+        '"Crisp salute! Carry on, officer!! 🫡✨"',
+        'bg-emerald-100 text-stone-950 border-emerald-500',
+      );
+      sink.onRelationEvent(
+        checkerName,
+        isEn ? 'Disguised You' : '変装中のあなた',
+        'salute',
+      );
+    }
+    sink.awardScoop(
+      160,
+      `【🫡完璧な検問敬礼突破!!】${checkerName}を堂々たる敬礼で完全に欺いた！+160pt!!`,
+      `[🫡SALUTE CHECKPOINT PASSED!!] Fooled ${checkerName} with a textbook salute! +160pt!!`,
+      'justice',
+      {
+        alignmentDelta: +8,
+        majorFlash: true,
+        popupPos: [s.px, s.py + 2.5, s.pz],
+        popupSuffix: '🫡突破+160!',
+      },
+    );
+    return {rollExecuted};
+  }
+
+  // 0b. Wave 1 #2: Disguise Fake-Order Bluff ("ウソ指示コマンド" — send a nearby guard away from their post!)
+  if (
+    input.poseTriggered &&
+    prox?.bluffTargetNpc &&
+    !s.saluteCheckActive &&
+    !s.draggingNpcId
+  ) {
+    const target = prox.bluffTargetNpc;
+    const tName = npcDisplayName(target.spec, lang);
+    const half = stage ? stage.arenaHalfSize : 16;
+    const farX = (s.px >= 0 ? -1 : 1) * (half - 3.6);
+    const farZ = (s.pz >= 0 ? -1 : 1) * (half - 3.6);
+    target.mood = 'lured';
+    target.lureTargetX = farX;
+    target.lureTargetZ = farZ;
+    target.moodTimer = 12.0;
+    target.bluffCooldown = 16.0;
+    target.detectGauge = 0;
+    dirty.moodsDirty = true;
+    s.lureCount += 1;
+    s.actionStyle = 'banquet_toast';
+    s.actionAnimDuration = 0.44;
+    s.actionAnimTimer = 0.44;
+    s.poseCooldown = Math.max(s.poseCooldown, 1.4);
+    gameAudio.playConfirmSelect();
+    gameAudio.playVoiceBark('salute_sir');
+    sink.onHapticPulse([18, 12, 22]);
+    sink.spawnBurst(target.x, target.y + 1.9, target.z, '#38bdf8', 16);
+    sink.spawnDialogue(
+      target.x,
+      target.y + 3.0,
+      target.z,
+      '「食堂で騒ぎですか!? 了解！持ち場を離れて急行します🫡💨」',
+      '"Disturbance in the cafeteria?! Copy that! Leaving my post now 🫡💨"',
+      'bg-sky-100 text-slate-950 border-sky-500',
+    );
+    sink.awardScoop(
+      110,
+      `【🗣️変装ウソ指示!!】${tName}に偽の応援指令を出し、持ち場から遠方へ走らせた！+110pt!!`,
+      `[🗣️BLUFF ORDER!!] Tricked ${tName} with a fake dispatch and cleared their post! +110pt!!`,
+      'justice',
+      {
+        alignmentDelta: +6,
+        countsCombo: false,
+        popupPos: [target.x, target.y + 2.45, target.z],
+        popupSuffix: '🗣️離脱+110!',
+      },
+    );
+    return {rollExecuted};
+  }
 
   // 1. Stylish Paparazzi Pose & Midnight Gala Banquet Toast (G)
   if (input.poseTriggered && s.poseCooldown <= 0) {
@@ -261,27 +537,66 @@ export function executeQuickSkills(params: {
     }
   }
 
-  // 2. Dodge Roll (V) — Supports 120ms Input Buffer!
+  // 2. Dodge Roll (V) OR v8.6 Idea #4 Smart Parkour Vault Over Low Tables/Desks!
   if ((input.rollTriggered || input.rollBuffered) && s.rollCooldown <= 0) {
     rollExecuted = true;
-    s.rollTimer = FEEL_TUNING.dodgeDurationSec;
-    s.rollCooldown = FEEL_TUNING.dodgeCooldownSec;
-    s.invulnTimer = Math.max(s.invulnTimer, FEEL_TUNING.dodgeInvulnSec);
     const dirX = input.rawMag > 0.15 ? input.rawX : -Math.sin(s.rotY);
     const dirZ = input.rawMag > 0.15 ? input.rawZ : -Math.cos(s.rotY);
-    s.rollVx = dirX * FEEL_TUNING.dodgeSpeed;
-    s.rollVz = dirZ * FEEL_TUNING.dodgeSpeed;
-    s.actionAnimTimer = FEEL_TUNING.dodgeDurationSec;
-    gameAudio.playDodgeWhoosh();
-    sink.onHapticPulse(18);
-    sink.spawnBurst(s.px, 0.6, s.pz, '#38bdf8', 14);
-    sink.spawnPopup(
-      s.px,
-      2.0,
-      s.pz,
-      isEn ? '🌀 DODGE ROLL!' : '🌀 緊急回避!!',
-      'text-cyan-100 bg-sky-900 border-cyan-300',
-    );
+    const dMag = Math.max(0.001, Math.hypot(dirX, dirZ));
+    const vxN = dirX / dMag;
+    const vzN = dirZ / dMag;
+
+    // Check if player is facing a low table or desk within 1.55m -> Athletic One-Hand Parkour Vault OVER it!
+    const vaultTarget =
+      stage && s.py < 0.85 && s.springHopTimer <= 0 && !s.inCardboardBox
+        ? stage.walls.find((w) => {
+            if (w.kind !== 'table' && w.kind !== 'desk') return false;
+            const probeX = s.px + vxN * 1.15;
+            const probeZ = s.pz + vzN * 1.15;
+            return (
+              Math.abs(probeX - w.x) < w.w * 0.5 + 0.52 &&
+              Math.abs(probeZ - w.z) < w.d * 0.5 + 0.52
+            );
+          })
+        : undefined;
+
+    if (vaultTarget) {
+      s.springHopTimer = 0.44;
+      s.vaultLeapAwarded = false;
+      s.vy = 9.4;
+      s.springHopVx = vxN * 9.8;
+      s.springHopVz = vzN * 9.8;
+      s.rollCooldown = FEEL_TUNING.dodgeCooldownSec;
+      s.invulnTimer = Math.max(s.invulnTimer, 0.48);
+      s.actionAnimTimer = 0.4;
+      gameAudio.playSpringHop();
+      sink.onHapticPulse([16, 10, 22]);
+      sink.spawnBurst(s.px, 0.45, s.pz, '#34d399', 14);
+      sink.spawnPopup(
+        s.px,
+        2.15,
+        s.pz,
+        isEn ? '🏃‍♂️ PARKOUR VAULT!!' : '🏃‍♂️ 華麗ヴォルト跳躍!!',
+        'text-emerald-100 bg-emerald-950 border-emerald-300',
+      );
+    } else {
+      s.rollTimer = FEEL_TUNING.dodgeDurationSec;
+      s.rollCooldown = FEEL_TUNING.dodgeCooldownSec;
+      s.invulnTimer = Math.max(s.invulnTimer, FEEL_TUNING.dodgeInvulnSec);
+      s.rollVx = vxN * FEEL_TUNING.dodgeSpeed;
+      s.rollVz = vzN * FEEL_TUNING.dodgeSpeed;
+      s.actionAnimTimer = FEEL_TUNING.dodgeDurationSec;
+      gameAudio.playDodgeWhoosh();
+      sink.onHapticPulse(18);
+      sink.spawnBurst(s.px, 0.6, s.pz, '#38bdf8', 14);
+      sink.spawnPopup(
+        s.px,
+        2.0,
+        s.pz,
+        isEn ? '🌀 DODGE ROLL!' : '🌀 緊急回避!!',
+        'text-cyan-100 bg-sky-900 border-cyan-300',
+      );
+    }
     // Stylish breeze from a close dodge roll makes nearby skirt-wearing NPCs hold their fluttering hem!
     for (let i = 0; i < npcs.length; i++) {
       const n = npcs[i];
@@ -370,6 +685,9 @@ export function executeQuickSkills(params: {
       closestNpc.lureTargetX = s.px;
       closestNpc.lureTargetZ = s.pz;
       closestNpc.detectGauge = 0;
+      // v8.9 Idea #3: Whistle / Wall-Knock makes guard turn toward camera for +150pt Turn-Look Photo Combo!
+      closestNpc.rotY = Math.atan2(s.px - closestNpc.x, s.pz - closestNpc.z) + Math.PI;
+      closestNpc.turnLookTimer = 3.2;
       dirty.moodsDirty = true;
       sink.spawnDialogue(
         closestNpc.x,
@@ -436,7 +754,10 @@ export function executeQuickSkills(params: {
       ) {
         continue;
       }
-      if (Math.hypot(n.x - s.px, n.z - s.pz) < FEEL_TUNING.flashRange) {
+      if (
+        Math.abs(n.y - s.py) < 2.2 &&
+        Math.hypot(n.x - s.px, n.z - s.pz) < FEEL_TUNING.flashRange
+      ) {
         n.mood = 'stunned';
         n.moodTimer =
           n.trait === 'scaredy'
@@ -456,6 +777,75 @@ export function executeQuickSkills(params: {
         dirty.dogsDirty = true;
         stunnedCount++;
       }
+    }
+    // v8.6 Idea #5: Flashbang Strobe pops nearby Red Fire Extinguishers into CO2 Smoke Blasts!
+    if (pools && s.extinguishers.length > 0) {
+      for (let ei = 0; ei < s.extinguishers.length; ei++) {
+        const ext = s.extinguishers[ei];
+        if (!ext.popped && Math.hypot(ext.x - s.px, ext.z - s.pz) < FEEL_TUNING.flashRange) {
+          detonateFireExtinguisher({ext, s, npcs, pools, dirty, isEn, sink});
+        }
+      }
+    }
+    // v8.5 Idea #5: Systemic Environmental Chain — Flashbang Strobe + Water Puddle = Electric Shock Chain!
+    let puddleElectroCount = 0;
+    for (let pi = 0; pi < s.puddles.length; pi++) {
+      const pd = s.puddles[pi];
+      if (Math.hypot(pd.x - s.px, pd.z - s.pz) < FEEL_TUNING.flashRange + pd.r) {
+        sink.spawnBurst(pd.x, 0.55, pd.z, '#38bdf8', 20);
+        for (let i = 0; i < npcs.length; i++) {
+          const n = npcs[i];
+          if (
+            n.hiddenInLocker ||
+            n.y > 1.2 ||
+            isFriendlyNpcRole(n.spec.role)
+          ) {
+            continue;
+          }
+          if (Math.hypot(n.x - pd.x, n.z - pd.z) < pd.r + 3.2) {
+            n.mood = 'stunned';
+            n.koHp = 0;
+            n.moodTimer = 11.5;
+            n.detectGauge = 0;
+            n.reactionKind = 'surprise_jump';
+            n.reactionTimer = 1.4;
+            dirty.moodsDirty = true;
+            puddleElectroCount++;
+            sink.spawnBurst(n.x, 1.45, n.z, '#7dd3fc', 18);
+            sink.spawnDialogue(
+              n.x,
+              2.85,
+              n.z,
+              '「ビリビリッ⚡ 水たまりに閃光が通電したぁ!!」',
+              '"BZZZT ⚡ THE WATER PUDDLE CONDUCTED THE SHOCK!!"',
+              'bg-sky-100 text-slate-950 border-cyan-500',
+            );
+          }
+        }
+      }
+    }
+    if (puddleElectroCount > 0) {
+      s.envTrapSetupTimer = Math.max(s.envTrapSetupTimer, 12.0);
+      gameAudio.playElectricZap();
+      sink.onSpeedlineFlash?.('viral');
+      sink.onLiveWipe?.({
+        camLabel: isEn ? 'CAM-ELEC • PUDDLE CHAIN' : '監視ワイプ • 水たまり感電連鎖',
+        caption: isEn
+          ? `⚡ Puddle Electro-Chain zapped ${puddleElectroCount} guard(s)!`
+          : `⚡ 水たまり通電コンボで看守${puddleElectroCount}人をビリビリ一網打尽!!`,
+        tone: 'electric',
+      });
+      sink.awardScoop(
+        220 * puddleElectroCount,
+        `【⚡環境連鎖・水たまり感電コンボ!!】閃光×水たまりで看守${puddleElectroCount}人をビリビリKO!!`,
+        `[⚡SYSTEMIC ELECTRIC PUDDLE CHAIN!!] Strobe + Puddle zapped ${puddleElectroCount} guard(s)!!`,
+        'justice',
+        {
+          majorFlash: true,
+          popupPos: [s.px, 2.75, s.pz],
+          popupSuffix: '⚡感電連鎖!',
+        },
+      );
     }
     if (stunnedCount > 0) {
       sink.onBingoMark('flashbang');
@@ -501,6 +891,7 @@ export function executeAmbushOrWorldInteract(params: {
   visualSfxOn: boolean;
   playMode: PlayMode;
   effChallenges: ChallengeModifierId[];
+  roguePerks?: RoguePerkId[];
   activeDirective: DirectiveCardId | null;
   lang: Lang;
   sink: SimEventSink;
@@ -522,11 +913,219 @@ export function executeAmbushOrWorldInteract(params: {
     visualSfxOn,
     playMode,
     effChallenges,
+    roguePerks = [],
     activeDirective,
     lang,
     sink,
   } = params;
   const isEn = lang === 'en';
+
+  // v8.6 Idea #5: Melee/Ambush Strike on nearby Interactive Red Fire Extinguisher!
+  if (!prox.nearestNpc && s.py < 1.1 && s.extinguishers.length > 0) {
+    const nearExt = s.extinguishers.find(
+      (ex) => !ex.popped && Math.hypot(ex.x - s.px, ex.z - s.pz) < 2.25,
+    );
+    if (nearExt) {
+      s.actionAnimTimer = 0.28;
+      detonateFireExtinguisher({ext: nearExt, s, npcs, pools, dirty, isEn, sink});
+      return;
+    }
+  }
+
+  // v8.9 Idea #7: Ring nearby Wall-Mounted Brass Emergency Alarm Bell!
+  if (!prox.nearestNpc && s.py < 1.3 && s.alarmBells.length > 0) {
+    const nearBell = s.alarmBells.find(
+      (bl) => bl.cooldown <= 0 && Math.hypot(bl.x - s.px, bl.z - s.pz) < 2.45,
+    );
+    if (nearBell) {
+      s.actionAnimTimer = 0.28;
+      ringWallAlarmBell({bell: nearBell, s, npcs, dirty, isEn, sink});
+      return;
+    }
+  }
+
+  // Wave 3 #8a: 2F High-Ground Hanging Sign Drop Trap!
+  if (prox.nearSignLatch && dungeonArch?.hangingSign && !s.hangingSignDropped) {
+    const sign = dungeonArch.hangingSign;
+    s.hangingSignDropped = true;
+    s.hangingSignResetTimer = 18.0;
+    s.actionStyle = 'banquet_toast';
+    s.actionAnimDuration = 0.36;
+    s.actionAnimTimer = 0.36;
+    s.shakeTimer = Math.max(s.shakeTimer, 0.36);
+    s.cameraTrauma = Math.max(s.cameraTrauma, 0.72);
+    gameAudio.playFirecrackerPop();
+    gameAudio.playJumpLandingThud();
+    sink.onHapticPulse([32, 18, 46]);
+    sink.spawnBurst(sign.x, 0.9, sign.z, '#facc15', 28);
+    sink.spawnBurst(sign.x, 0.6, sign.z, '#f43f5e', 20);
+    emitSoundWave(s, sign.x, sign.z, 13.5, '#facc15', 1.0);
+
+    let hitCount = 0;
+    for (let i = 0; i < npcs.length; i++) {
+      const n = npcs[i];
+      if (
+        n.hiddenInLocker ||
+        n.mood === 'stunned' ||
+        n.y > 1.2 ||
+        isFriendlyNpcRole(n.spec.role)
+      ) {
+        continue;
+      }
+      const d = Math.hypot(n.x - sign.x, n.z - sign.z);
+      if (d < 4.5) {
+        n.mood = 'stunned';
+        n.koHp = 0;
+        n.moodTimer = 11.0;
+        n.detectGauge = 0;
+        n.reactionKind = 'banana_wipeout';
+        n.reactionTimer = 1.6;
+        hitCount += 1;
+        sink.spawnBurst(n.x, 1.5, n.z, '#fef08a', 14);
+        sink.spawnDialogue(
+          n.x,
+          2.8,
+          n.z,
+          '「うわっ!! 2階からネオン看板が降ってきたぁ!! 🏗️💥」',
+          '"WHOA!! THE 2F NEON SIGN DROPPED RIGHT ON US!! 🏗️💥"',
+          'bg-amber-100 text-red-950 border-red-500',
+        );
+      } else if (d < 13.5 && n.mood === 'patrol') {
+        n.mood = 'lured';
+        n.lureTargetX = sign.x;
+        n.lureTargetZ = sign.z;
+      }
+    }
+    dirty.moodsDirty = true;
+    if (hitCount > 0) {
+      s.ambushCount += hitCount;
+      const pts = 290 + (hitCount - 1) * 110;
+      sink.awardScoop(
+        pts,
+        `【🏗️2F吊り看板落とし一網打尽!!】頭上から看板を落とし看守${hitCount}人を一撃KO +${pts}pt!!`,
+        `[🏗️2F HANGING SIGN DROP!!] Flattened ${hitCount} guard(s) from the 2F catwalk +${pts}pt!!`,
+        'ambush',
+        {
+          alignmentDelta: -10,
+          majorFlash: true,
+          popupPos: [sign.x, 2.5, sign.z],
+          popupSuffix: `🏗️${hitCount}体KO!`,
+        },
+      );
+      sink.checkStageMissionComplete();
+    } else {
+      sink.awardScoop(
+        140,
+        '【🏗️吊り看板大クラッシュ!!】大爆音で1Fの看守たちを看板下へおびき寄せた！+140pt',
+        '[🏗️HANGING SIGN CRASH!!] Loud crash lured 1F guards to investigate! +140pt',
+        'justice',
+        {
+          countsCombo: false,
+          popupPos: [sign.x, 2.3, sign.z],
+          popupSuffix: '🏗️陽動+140!',
+        },
+      );
+    }
+    return;
+  }
+
+  // Wave 3 #8b: 2F High-Ground Zipline Glide across the hall!
+  if (prox.nearZiplineEnd && dungeonArch?.zipline && !s.ziplineActive) {
+    const zp = dungeonArch.zipline;
+    const fromA = prox.nearZiplineEnd === 'a';
+    s.ziplineActive = true;
+    s.ziplineProgress = 0;
+    s.ziplineStart = fromA ? [zp.ax, zp.ay, zp.az] : [zp.bx, zp.by, zp.bz];
+    s.ziplineEnd = fromA ? [zp.bx, zp.by, zp.bz] : [zp.ax, zp.ay, zp.az];
+    s.cameraPunch = Math.max(s.cameraPunch, 0.3);
+    gameAudio.playDodgeWhoosh();
+    gameAudio.playPowerupChime();
+    sink.onHapticPulse([20, 12, 26]);
+    sink.spawnBurst(s.px, s.py + 1.8, s.pz, '#38bdf8', 18);
+    sink.awardScoop(
+      120,
+      '【🚡2Fジップライン華麗滑走!!】看守たちの頭上を飛び越え対岸キャットウォークへ急行！+120pt',
+      '[🚡2F ZIPLINE GLIDE!!] Zipped high over the patrolling guards across the hall! +120pt',
+      'justice',
+      {
+        countsCombo: false,
+        popupPos: [s.px, s.py + 2.4, s.pz],
+        popupSuffix: '🚡滑走+120!',
+      },
+    );
+    return;
+  }
+
+  // Wave 1 #1: Stash Dragged KO Guard inside Locker OR Drop Gently!
+  if (s.draggingNpcId) {
+    const dragged = npcs.find((n) => n.spec.id === s.draggingNpcId) ?? null;
+    if (dragged && dragged.mood === 'stunned' && prox.nearestHideWall) {
+      dragged.hiddenInLocker = true;
+      dragged.moodTimer = 999;
+      dragged.x = prox.nearestHideWall.x;
+      dragged.z = prox.nearestHideWall.z;
+      dragged.detectGauge = 0;
+      if (dragged.groupRef) dragged.groupRef.visible = false;
+      if (dragged.coneMeshRef) dragged.coneMeshRef.visible = false;
+      s.draggingNpcId = null;
+      s.bodiesHiddenCount += 1;
+      s.actionAnimTimer = 0.34;
+      dirty.moodsDirty = true;
+      gameAudio.playConfirmSelect();
+      gameAudio.playPowerupChime();
+      sink.onHapticPulse([24, 15, 32]);
+      sink.spawnBurst(
+        prox.nearestHideWall.x,
+        1.4,
+        prox.nearestHideWall.z,
+        '#34d399',
+        22,
+      );
+      sink.awardScoop(
+        180,
+        `【📦完全犯罪ステルス!!】気絶した${dragged.spec.name}をロッカーへ完璧に隠した！発見リスクゼロ +180pt!!`,
+        `[📦CLEAN BODY STASH!!] Hid KO’d ${dragged.spec.nameEn} inside the locker! Zero discovery risk +180pt!!`,
+        'justice',
+        {
+          alignmentDelta: +8,
+          majorFlash: true,
+          popupPos: [prox.nearestHideWall.x, 2.35, prox.nearestHideWall.z],
+          popupSuffix: '📦隠蔽+180!',
+        },
+      );
+      return;
+    }
+    s.draggingNpcId = null;
+    gameAudio.playCrispClick();
+    sink.spawnPopup(
+      s.px,
+      s.py + 2.1,
+      s.pz,
+      isEn ? '🤚 Dropped guard' : '🤚 気絶看守を降ろした',
+      'text-slate-100 bg-slate-900 border-slate-400',
+    );
+    return;
+  }
+
+  // Wave 1 #1: Pick up & Drag nearby KO'd Guard to hide in a Locker!
+  if (!prox.nearestNpc && prox.nearestStunnedNpc) {
+    const st = prox.nearestStunnedNpc;
+    s.draggingNpcId = st.spec.id;
+    st.moodTimer = Math.max(st.moodTimer, 18.0);
+    s.actionAnimTimer = 0.25;
+    gameAudio.playCrispClick();
+    sink.onHapticPulse(18);
+    sink.spawnPopup(
+      st.x,
+      st.y + 2.1,
+      st.z,
+      isEn
+        ? `🤚 Dragging ${st.spec.nameEn} → Locker!`
+        : `🤚 ${st.spec.name}を引きずり中 → ロッカーへ!`,
+      'text-emerald-100 bg-emerald-950 border-emerald-400',
+    );
+    return;
+  }
 
   if (prox.isNearChicken) {
     s.chickenPanicTimer = activeDirective === 'chicken_festival' ? 14.0 : 7.0;
@@ -569,6 +1168,58 @@ export function executeAmbushOrWorldInteract(params: {
     const nName = npcDisplayName(npc.spec, lang);
     if (usingTouch) {
       s.rotY = Math.atan2(npc.x - s.px, npc.z - s.pz) + Math.PI;
+    }
+
+    // v9.5 Idea #4: Under-Table Sneak Foot-Tickle Trip Takedown (from low crawl cover!)
+    if (s.inCrawlCover && !isFriendlyNpcRole(npc.spec.role)) {
+      s.actionStyle = 'punch_left';
+      s.actionAnimDuration = 0.34;
+      s.actionAnimTimer = 0.34;
+      npc.mood = 'stunned';
+      npc.koHp = 0;
+      npc.moodTimer = 9.5;
+      npc.detectGauge = 0;
+      npc.partnerId = null;
+      npc.reactionKind = 'banana_wipeout';
+      npc.reactionDuration = 1.5;
+      npc.reactionTimer = 1.5;
+      npc.bowlingSpinVel = 20;
+      const tdx = (npc.x - s.px) / Math.max(0.1, prox.nearestNpcDist);
+      const tdz = (npc.z - s.pz) / Math.max(0.1, prox.nearestNpcDist);
+      npc.knockbackVx = tdx * 7.8;
+      npc.knockbackVz = tdz * 7.8;
+      npc.hitStaggerTimer = 0.45;
+      dirty.moodsDirty = true;
+      s.ambushCount += 1;
+      s.hitstopTimer = Math.max(s.hitstopTimer, 0.064);
+      s.shakeTimer = Math.max(s.shakeTimer, 0.24);
+      gameAudio.playMeleePunch();
+      sink.onHapticPulse([22, 14, 30]);
+      sink.onSpeedlineFlash?.('ambush');
+      launchNpcFlyingGear(npc, s.px, s.pz, sink, 1.15);
+      sink.spawnBurst(npc.x, 0.4, npc.z, '#fde047', 18);
+      sink.spawnDialogue(
+        npc.x,
+        2.9,
+        npc.z,
+        '「ひゃっ!? 机の下に誰かいるっ!! 足首つかまれたぁ🦶💥」',
+        '"YIKES!! SOMEONE’S UNDER THE TABLE!! MY ANKLE 🦶💥"',
+        'bg-amber-100 text-stone-950 border-rose-500',
+      );
+      sink.awardScoop(
+        190,
+        `【🕵️机下足元くすぐり転倒!!】テーブルの下から${npc.spec.name}の足元を引っかけて帽子ごと仰天転倒!! +190pt!!`,
+        `[🕵️UNDER-TABLE ANKLE TRIP!!] Tripped ${npc.spec.nameEn} right from under the table +190pt!!`,
+        'ambush',
+        {
+          alignmentDelta: -10,
+          majorFlash: true,
+          popupPos: [npc.x, 2.35, npc.z],
+          popupSuffix: '🦶机下転倒!',
+        },
+      );
+      sink.checkStageMissionComplete();
+      return;
     }
     const npcFwdX = -Math.sin(npc.rotY);
     const npcFwdZ = -Math.cos(npc.rotY);
@@ -654,10 +1305,23 @@ export function executeAmbushOrWorldInteract(params: {
     const kbNx = (npc.x - s.px) / kbDist;
     const kbNz = (npc.z - s.pz) / kbDist;
     const isKick = s.actionStyle === 'roundhouse_kick';
-    const kbScale = frontalGuardBrace ? 0.38 : 1.0;
-    npc.knockbackVx = kbNx * (isKick || usingBaton ? 10.5 : 5.5) * kbScale;
-    npc.knockbackVz = kbNz * (isKick || usingBaton ? 10.5 : 5.5) * kbScale;
-    npc.hitStaggerTimer = frontalGuardBrace ? 0.16 : 0.38;
+    const hasBowling = roguePerks.includes('guard_bowling');
+    const hasSlapstick = roguePerks.includes('slapstick_mayhem');
+    const kbScale =
+      (frontalGuardBrace ? 0.38 : 1.0) *
+      (hasBowling ? 1.48 : 1.0) *
+      (hasSlapstick ? 1.45 : 1.0);
+    const baseLaunch = isKick || usingBaton ? 11.8 : isStealthBack ? 9.2 : 6.4;
+    npc.knockbackVx = kbNx * baseLaunch * kbScale;
+    npc.knockbackVz = kbNz * baseLaunch * kbScale;
+    npc.hitStaggerTimer = frontalGuardBrace
+      ? 0.16
+      : hasBowling || hasSlapstick
+        ? 0.72
+        : 0.48;
+    npc.bowlingSpinVel = frontalGuardBrace
+      ? 0
+      : (hasBowling ? 26 : 16) * (Math.random() > 0.5 ? 1 : -1);
     if (isKick || usingBaton) {
       // High-speed kick/cleave draft ripples nearby characters' cloth & hair!
       for (let wi = 0; wi < npcs.length; wi++) {
@@ -748,6 +1412,8 @@ export function executeAmbushOrWorldInteract(params: {
     }
 
     // === FULL KNOCKOUT ACHIEVED (KO HP = 0)! ===
+    const stoppedRivalRace =
+      npc.spec.role === 'rival_paparazzi' && npc.mood === 'poach';
     s.meleeComboStep = 0;
     npc.mood = 'stunned';
     npc.partnerId = null;
@@ -756,6 +1422,26 @@ export function executeAmbushOrWorldInteract(params: {
     dirty.moodsDirty = true;
     s.ambushCount += 1;
     sink.onCareerDelta({totalAmbushes: 1});
+    // v8.0 Slapstick Mayhem Perk: Drop a bonus Banana Peel under every KO'd guard!
+    if (hasSlapstick) {
+      pools.bananaTraps.push({
+        id: s.nextLureId++,
+        x: npc.x,
+        z: npc.z,
+        timer: 22.0,
+      });
+      dirty.bananasDirty = true;
+    }
+    if (npc.spec.role === 'director' || npc.spec.role === 'inspector_boss') {
+      sink.onKimeKoma?.({
+        title: isEn ? 'BOSS KNOCKED OUT!!' : 'ボス電撃KO!!',
+        subtitle: isEn
+          ? `${npc.spec.nameEn} sent spinning into tomorrow’s front page!`
+          : `${npc.spec.name}がド派手に吹っ飛び朝刊一面確定!!`,
+        badge: '👑 KO!!',
+        tone: 'boss',
+      });
+    }
     // Physically detach & launch hat, baton & fluttering memo papers into the air on KO!
     launchNpcFlyingGear(npc, s.px, s.pz, sink, usingBaton || isKick ? 1.32 : 1.0);
     // Stolen Baton Wide Cleave: knocks out a 2nd nearby guard within 3.15m!
@@ -791,19 +1477,19 @@ export function executeAmbushOrWorldInteract(params: {
     sink.onCastMetric(npc.spec.role, 'encounters');
 
     if (npc.spec.role === 'director') {
-      pts += 260;
+      pts += s.bossPhase === 2 ? 610 : 260;
       alignDelta = -32;
       s.directorHit = true;
       unlockedCard = 'director_scandal';
     } else if (npc.spec.role === 'inspector_boss') {
-      pts += 420;
+      pts += s.bossPhase === 2 ? 770 : 420;
       alignDelta = -30;
       unlockedCard = 'inspector_grande_scoop';
     } else if (npc.spec.role === 'vip_rich') {
       pts += 320;
       alignDelta = -18;
     } else if (npc.spec.role === 'rival_paparazzi') {
-      pts += 150;
+      pts += stoppedRivalRace ? 260 : 150;
       alignDelta = +14;
       tone = 'justice';
       unlockedCard = 'rival_paparazzi_ko';
@@ -936,12 +1622,34 @@ export function executeAmbushOrWorldInteract(params: {
         {countsCombo: false, popupPos: [gm.targetX, 2.2, gm.targetZ]},
       );
     } else if (gm.kind === 'magic_door') {
-      const rx = (Math.random() > 0.5 ? 1 : -1) * 9.5;
-      const rz = (Math.random() > 0.5 ? 1 : -1) * 8.5;
+      const archWalls = dungeonRt?.allArchWalls;
+      const cands: Array<[number, number]> = [
+        [9.2, 8.0],
+        [-9.2, 8.0],
+        [9.2, -7.2],
+        [-9.2, -7.2],
+        [stage.spawnPos[0], stage.spawnPos[1]],
+      ];
+      let rx = stage.spawnPos[0];
+      let rz = stage.spawnPos[1];
+      const startIdx = Math.floor(Math.random() * 4);
+      for (let ci = 0; ci < cands.length; ci++) {
+        const [cx, cz] = cands[(startIdx + ci) % cands.length];
+        if (!isBlockedByWalls(cx, cz, stage.walls, 0.65, archWalls)) {
+          rx = cx;
+          rz = cz;
+          break;
+        }
+      }
       gameAudio.playPowerupChime();
-      body.setTranslation(toVec3({x: rx, y: 0.15, z: rz}), true);
+      body.setTranslation(toVec3({x: rx, y: 0.05, z: rz}), true);
+      body.setLinvel({x: 0, y: 0, z: 0}, true);
       s.px = rx;
+      s.py = 0;
+      s.vy = 0;
       s.pz = rz;
+      s.vx = 0;
+      s.vz = 0;
       sink.spawnBurst(rx, 1.2, rz, '#c026d3', 20);
     } else if (gm.kind === 'hourglass_switch') {
       s.slowMoTimer = 12.0;
@@ -1553,6 +2261,8 @@ export function executeAmbushOrWorldInteract(params: {
 export function executeRomanceOrGadgetAction(params: {
   s: SimRuntime;
   stage: StageDefinition;
+  dungeonArch?: StageDungeonArch;
+  dungeonRt?: DungeonArchRuntime;
   prox: ProximityContext;
   npcs: RuntimeNpc[];
   dogs: RuntimeDog[];
@@ -1569,6 +2279,7 @@ export function executeRomanceOrGadgetAction(params: {
   visualSfxOn: boolean;
   playMode: PlayMode;
   effChallenges: ChallengeModifierId[];
+  roguePerks?: RoguePerkId[];
   activeDirective: DirectiveCardId | null;
   lang: Lang;
   sink: SimEventSink;
@@ -1576,6 +2287,8 @@ export function executeRomanceOrGadgetAction(params: {
   const {
     s,
     stage,
+    dungeonArch,
+    dungeonRt,
     prox,
     npcs,
     dogs,
@@ -1592,11 +2305,13 @@ export function executeRomanceOrGadgetAction(params: {
     visualSfxOn,
     playMode,
     effChallenges,
+    roguePerks = [],
     activeDirective,
     lang,
     sink,
   } = params;
   const isEn = lang === 'en';
+  const archWalls = dungeonRt?.allArchWalls;
   const masteryBonus = (key: string) => ((gadgetMastery[key] ?? 0) >= 15 ? 1.2 : 1.0);
 
   // Priority 1: Graffiti Art
@@ -1960,32 +2675,35 @@ export function executeRomanceOrGadgetAction(params: {
     sink.onHapticPulse(25);
     const fwdX = -Math.sin(s.rotY);
     const fwdZ = -Math.cos(s.rotY);
-    let destX = THREE.MathUtils.clamp(
-      s.px + fwdX * 8.5,
-      -stage.arenaHalfSize + 1.2,
-      stage.arenaHalfSize - 1.2,
-    );
-    let destZ = THREE.MathUtils.clamp(
-      s.pz + fwdZ * 8.5,
-      -stage.arenaHalfSize + 1.2,
-      stage.arenaHalfSize - 1.2,
-    );
-    if (isBlockedByWalls(destX, destZ, stage.walls, 0.55)) {
-      destX = THREE.MathUtils.clamp(
-        s.px + fwdX * 4.5,
-        -stage.arenaHalfSize + 1.2,
-        stage.arenaHalfSize - 1.2,
+    let destX = s.px;
+    let destZ = s.pz;
+    const stepDists = [8.5, 6.8, 5.2, 3.6, 2.2];
+    for (let si = 0; si < stepDists.length; si++) {
+      const cx = THREE.MathUtils.clamp(
+        s.px + fwdX * stepDists[si],
+        -stage.arenaHalfSize + 1.1,
+        stage.arenaHalfSize - 1.1,
       );
-      destZ = THREE.MathUtils.clamp(
-        s.pz + fwdZ * 4.5,
-        -stage.arenaHalfSize + 1.2,
-        stage.arenaHalfSize - 1.2,
+      const cz = THREE.MathUtils.clamp(
+        s.pz + fwdZ * stepDists[si],
+        -stage.arenaHalfSize + 1.1,
+        stage.arenaHalfSize - 1.1,
       );
+      if (!isBlockedByWalls(cx, cz, stage.walls, 0.52, archWalls)) {
+        destX = cx;
+        destZ = cz;
+        break;
+      }
     }
-    sink.spawnBurst(s.px, 1.2, s.pz, '#38bdf8', 18);
-    body.setTranslation(toVec3({x: destX, y: 0.2, z: destZ}), true);
+    const landY = dungeonArch
+      ? sampleDungeonFloorElevation(destX, destZ, s.py, dungeonArch)
+      : 0;
+    sink.spawnBurst(s.px, s.py + 1.2, s.pz, '#38bdf8', 18);
+    body.setTranslation(toVec3({x: destX, y: landY + 0.05, z: destZ}), true);
     body.setLinvel({x: 0, y: 0, z: 0}, true);
     s.px = destX;
+    s.py = landY;
+    s.vy = 0;
     s.pz = destZ;
     sink.spawnBurst(destX, 1.3, destZ, '#facc15', 22);
     sink.awardScoop(
@@ -2128,7 +2846,7 @@ export function executeRomanceOrGadgetAction(params: {
       ) {
         continue;
       }
-      if (Math.hypot(n.x - s.px, n.z - s.pz) < 7.5) {
+      if (Math.abs(n.y - s.py) < 2.2 && Math.hypot(n.x - s.px, n.z - s.pz) < 7.5) {
         n.mood = 'stunned';
         n.moodTimer = 9.0;
         n.detectGauge = 0;
@@ -2388,16 +3106,20 @@ export function executeRomanceOrGadgetAction(params: {
   if (gMode === 'holo' && s.holos > 0) {
     s.holos -= 1;
     s.actionAnimTimer = 0.28;
-    const hX = THREE.MathUtils.clamp(
+    let hX = THREE.MathUtils.clamp(
       s.px - Math.sin(s.rotY) * 1.4,
       -stage.arenaHalfSize + 1.2,
       stage.arenaHalfSize - 1.2,
     );
-    const hZ = THREE.MathUtils.clamp(
+    let hZ = THREE.MathUtils.clamp(
       s.pz - Math.cos(s.rotY) * 1.4,
       -stage.arenaHalfSize + 1.2,
       stage.arenaHalfSize - 1.2,
     );
+    if (isBlockedByWalls(hX, hZ, stage.walls, 0.45, archWalls)) {
+      hX = s.px;
+      hZ = s.pz;
+    }
     pools.holos.push({id: s.nextLureId++, x: hX, z: hZ, rotY: s.rotY, timer: 9.0});
     dirty.holosDirty = true;
     gameAudio.playHoloDeploy();
@@ -2461,9 +3183,13 @@ export function executeRomanceOrGadgetAction(params: {
       -stage.arenaHalfSize + 1.4,
       stage.arenaHalfSize - 1.4,
     );
-    if (isBlockedByWalls(fx, fz, stage.walls, 0.45)) {
+    if (isBlockedByWalls(fx, fz, stage.walls, 0.45, archWalls)) {
       fx = s.px + fwdX * 2.0;
       fz = s.pz + fwdZ * 2.0;
+      if (isBlockedByWalls(fx, fz, stage.walls, 0.45, archWalls)) {
+        fx = s.px;
+        fz = s.pz;
+      }
     }
     pools.firecrackers.push({id: s.nextLureId++, x: fx, z: fz, timer: 2.4});
     dirty.firecrackersDirty = true;
@@ -2526,16 +3252,20 @@ export function executeRomanceOrGadgetAction(params: {
   if (gMode === 'decoy' && s.decoys > 0) {
     s.decoys -= 1;
     s.actionAnimTimer = 0.28;
-    const dX = THREE.MathUtils.clamp(
+    let dX = THREE.MathUtils.clamp(
       s.px - Math.sin(s.rotY) * 1.3,
       -stage.arenaHalfSize + 1.2,
       stage.arenaHalfSize - 1.2,
     );
-    const dZ = THREE.MathUtils.clamp(
+    let dZ = THREE.MathUtils.clamp(
       s.pz - Math.cos(s.rotY) * 1.3,
       -stage.arenaHalfSize + 1.2,
       stage.arenaHalfSize - 1.2,
     );
+    if (isBlockedByWalls(dX, dZ, stage.walls, 0.45, archWalls)) {
+      dX = s.px;
+      dZ = s.pz;
+    }
     pools.decoys.push({id: s.nextLureId++, x: dX, z: dZ, rotY: s.rotY, timer: 14.0});
     dirty.decoysDirty = true;
     gameAudio.playConfirmSelect();
@@ -2558,7 +3288,7 @@ export function executeRomanceOrGadgetAction(params: {
     return;
   }
   if (gMode === 'snack' && s.snacks > 0 && !prox.nearestDog) {
-    tossSnackLure(s, stage, pools, dirty, isEn, sink);
+    tossSnackLure(s, stage, pools, dirty, isEn, sink, archWalls);
     return;
   }
 
@@ -2702,10 +3432,62 @@ export function executeRomanceOrGadgetAction(params: {
     return;
   }
 
-  // Priority 9: Nearest NPC Interaction (Allies, Bribes, 5 Letter Types, Love Triangles & Couples)
-  if (prox.nearestNpc) {
+  // Priority 9: Nearest NPC OR v8.1 Mid-Range Love Letter Snipe OR v8.7 Wall-Bounce Trick Shot!
+  const socialTarget = prox.nearestNpc ?? prox.snipeNpc;
+  if (socialTarget) {
+    const isLongSnipe = !prox.nearestNpc && Boolean(prox.snipeNpc);
+    const isBounceSnipe = isLongSnipe && prox.snipeViaWallBounce && Boolean(prox.snipeBouncePos);
+    if (isBounceSnipe && prox.snipeBouncePos) {
+      const [bx, bz] = prox.snipeBouncePos;
+      s.rotY = Math.atan2(bx - s.px, bz - s.pz) + Math.PI;
+      s.hitstopTimer = Math.max(s.hitstopTimer, 0.068);
+      s.cameraPunch = Math.max(s.cameraPunch, 0.42);
+      gameAudio.playShieldPing();
+      sink.onSpeedlineFlash?.('romance');
+      sink.spawnBurst(bx, 1.4, bz, '#38bdf8', 16);
+      sink.spawnBurst(bx, 1.5, bz, '#f472b6', 14);
+      sink.spawnPopup(
+        bx,
+        2.3,
+        bz,
+        isEn ? '🎱 WALL BOUNCE!' : '🎱 壁反射!!',
+        'text-cyan-100 bg-indigo-950 border-cyan-300',
+      );
+      sink.spawnPopup(
+        socialTarget.x,
+        socialTarget.y + 2.9,
+        socialTarget.z,
+        isEn ? '🎱 TRICK-SHOT LOVE +120pt!!' : '🎱 バウンド恋文トリック +120pt!!',
+        'text-amber-100 bg-rose-600 border-amber-300',
+      );
+      s.stageScoop += 120;
+    } else if (isLongSnipe) {
+      const is2FSnipe = prox.snipeFromHighGround;
+      s.rotY = Math.atan2(socialTarget.x - s.px, socialTarget.z - s.pz) + Math.PI;
+      s.hitstopTimer = Math.max(s.hitstopTimer, 0.055);
+      s.cameraPunch = Math.max(s.cameraPunch, 0.34);
+      if (is2FSnipe) {
+        sink.spawnBurst(s.px, s.py + 1.4, s.pz, '#facc15', 10);
+      }
+      sink.spawnPopup(
+        socialTarget.x,
+        socialTarget.y + 2.8,
+        socialTarget.z,
+        is2FSnipe
+          ? isEn
+            ? '🦅 2F HIGH-GROUND SNIPE +90pt!!'
+            : '🦅 2F高所ラブレター狙撃 +90pt!!'
+          : isEn
+            ? '💌 LONG SNIPE +40pt!'
+            : '💌 遠距離恋文スナイプ +40pt!!',
+        is2FSnipe
+          ? 'text-amber-100 bg-indigo-950 border-amber-300'
+          : 'text-pink-100 bg-rose-600 border-yellow-200',
+      );
+      s.stageScoop += is2FSnipe ? 90 : 40;
+    }
     executeNpcSocialAction({
-      npc: prox.nearestNpc,
+      npc: socialTarget,
       s,
       stage,
       npcs,
@@ -2715,17 +3497,110 @@ export function executeRomanceOrGadgetAction(params: {
       upgrades,
       usingTouch,
       extraAssist,
+      roguePerks,
+      pools,
       lang,
       sink,
     });
     return;
   }
 
+  // Priority 9b: v8.8 Idea #5 — Remote Love Letter Snipe Detonation on Red CO2 Fire Extinguisher!
+  if (!prox.nearestNpc && !prox.snipeNpc && s.extinguishers.length > 0) {
+    const fwdX = -Math.sin(s.rotY);
+    const fwdZ = -Math.cos(s.rotY);
+    let targetExt: (typeof s.extinguishers)[number] | null = null;
+    let bestExtD = 8.4;
+    for (let ei = 0; ei < s.extinguishers.length; ei++) {
+      const ex = s.extinguishers[ei];
+      if (ex.popped) continue;
+      const dx = ex.x - s.px;
+      const dz = ex.z - s.pz;
+      const d = Math.hypot(dx, dz);
+      if (d < 1.0 || d >= bestExtD) continue;
+      const dot = (dx * fwdX + dz * fwdZ) / d;
+      if (dot > 0.32) {
+        bestExtD = d;
+        targetExt = ex;
+      }
+    }
+    if (targetExt) {
+      s.rotY = Math.atan2(targetExt.x - s.px, targetExt.z - s.pz) + Math.PI;
+      s.actionAnimTimer = 0.3;
+      s.loveHandFlashTimer = 0.65;
+      gameAudio.playLoveLetterToss();
+      sink.spawnFlyingProp({
+        kind: 'love_letter',
+        x: s.px,
+        y: s.py + 1.38,
+        z: s.pz,
+        dirX: targetExt.x - s.px,
+        dirZ: targetExt.z - s.pz,
+        power: 1.05,
+      });
+      sink.spawnPopup(
+        targetExt.x,
+        2.75,
+        targetExt.z,
+        isEn ? '💌🧯 REMOTE CO2 SNIPE!' : '💌🧯 遠隔恋文・消火器起爆!!',
+        'text-cyan-100 bg-rose-700 border-amber-300',
+      );
+      detonateFireExtinguisher({
+        ext: targetExt,
+        s,
+        npcs,
+        pools,
+        dirty,
+        isEn,
+        sink,
+      });
+      return;
+    }
+  }
+
+  // Priority 9c: v8.9 Idea #7 — Remote Love Letter Snipe to Ring Wall-Mounted Alarm Bell!
+  if (!prox.nearestNpc && !prox.snipeNpc && s.alarmBells.length > 0) {
+    const fwdX = -Math.sin(s.rotY);
+    const fwdZ = -Math.cos(s.rotY);
+    let targetBell: (typeof s.alarmBells)[number] | null = null;
+    let bestBellD = 9.0;
+    for (let bi = 0; bi < s.alarmBells.length; bi++) {
+      const bl = s.alarmBells[bi];
+      if (bl.cooldown > 0) continue;
+      const dx = bl.x - s.px;
+      const dz = bl.z - s.pz;
+      const d = Math.hypot(dx, dz);
+      if (d < 1.0 || d >= bestBellD) continue;
+      const dot = (dx * fwdX + dz * fwdZ) / d;
+      if (dot > 0.3) {
+        bestBellD = d;
+        targetBell = bl;
+      }
+    }
+    if (targetBell) {
+      s.rotY = Math.atan2(targetBell.x - s.px, targetBell.z - s.pz) + Math.PI;
+      s.actionAnimTimer = 0.3;
+      s.loveHandFlashTimer = 0.65;
+      gameAudio.playLoveLetterToss();
+      sink.spawnFlyingProp({
+        kind: 'love_letter',
+        x: s.px,
+        y: s.py + 1.38,
+        z: s.pz,
+        dirX: targetBell.x - s.px,
+        dirZ: targetBell.z - s.pz,
+        power: 1.05,
+      });
+      ringWallAlarmBell({bell: targetBell, s, npcs, dirty, isEn, sink});
+      return;
+    }
+  }
+
   // Priority 10: Open-space Auto Fallback (Banana Peel -> Snack Toss)
   if (s.bananas > 0) {
     dropBananaPeel(s, pools, dirty, isEn, sink);
   } else if (s.snacks > 0) {
-    tossSnackLure(s, stage, pools, dirty, isEn, sink);
+    tossSnackLure(s, stage, pools, dirty, isEn, sink, archWalls);
   }
 }
 
@@ -2762,6 +3637,7 @@ function tossSnackLure(
   dirty: VisualDirtyFlags,
   isEn: boolean,
   sink: SimEventSink,
+  extraWalls?: import('../types').WallBox[],
 ): void {
   s.snacks -= 1;
   s.lureCount += 1;
@@ -2778,9 +3654,13 @@ function tossSnackLure(
     -stage.arenaHalfSize + 1.4,
     stage.arenaHalfSize - 1.4,
   );
-  if (isBlockedByWalls(targetX, targetZ, stage.walls, 0.45)) {
+  if (isBlockedByWalls(targetX, targetZ, stage.walls, 0.45, extraWalls)) {
     targetX = s.px + fwdX * 1.8;
     targetZ = s.pz + fwdZ * 1.8;
+    if (isBlockedByWalls(targetX, targetZ, stage.walls, 0.45, extraWalls)) {
+      targetX = s.px;
+      targetZ = s.pz;
+    }
   }
   pools.lures.push({id: s.nextLureId++, x: targetX, z: targetZ, timer: 8.5});
   dirty.luresDirty = true;
@@ -2803,6 +3683,8 @@ function executeNpcSocialAction(params: {
   upgrades: UpgradeLevels;
   usingTouch: boolean;
   extraAssist: boolean;
+  roguePerks?: RoguePerkId[];
+  pools?: GadgetEntityPools;
   lang: Lang;
   sink: SimEventSink;
 }): void {
@@ -2817,6 +3699,8 @@ function executeNpcSocialAction(params: {
     upgrades,
     usingTouch,
     extraAssist,
+    roguePerks = [],
+    pools,
     lang,
     sink,
   } = params;
@@ -3357,7 +4241,16 @@ function executeNpcSocialAction(params: {
     npc.moodTimer = 18;
     npc.detectGauge = 0;
     dirty.moodsDirty = true;
-    gameAudio.playConfirmSelect();
+    gameAudio.playLoveLetterToss();
+    sink.spawnFlyingProp({
+      kind: 'gossip_letter',
+      x: s.px,
+      y: s.py + 1.38,
+      z: s.pz,
+      dirX: npc.x - s.px,
+      dirZ: npc.z - s.pz,
+      power: 0.95,
+    });
     sink.spawnBurst(npc.x, 1.7, npc.z, '#f97316', 16);
     sink.spawnDialogue(
       npc.x,
@@ -3392,7 +4285,16 @@ function executeNpcSocialAction(params: {
     s.rumorChainCount += 1;
     s.rumorChainTimer = 12.0;
     s.snsBuzz = Math.min(100, s.snsBuzz + 25);
-    gameAudio.playLevelUpStinger();
+    gameAudio.playLoveLetterToss();
+    sink.spawnFlyingProp({
+      kind: 'love_letter',
+      x: s.px,
+      y: s.py + 1.38,
+      z: s.pz,
+      dirX: npc.x - s.px,
+      dirZ: npc.z - s.pz,
+      power: 0.92,
+    });
     sink.spawnBurst(npc.x, 1.9, npc.z, '#facc15', 18);
     sink.spawnDialogue(
       npc.x,
@@ -3448,7 +4350,16 @@ function executeNpcSocialAction(params: {
         if (spread >= 2) break;
       }
     }
-    gameAudio.playGossipChatter();
+    gameAudio.playLoveLetterToss();
+    sink.spawnFlyingProp({
+      kind: 'gossip_letter',
+      x: s.px,
+      y: s.py + 1.38,
+      z: s.pz,
+      dirX: npc.x - s.px,
+      dirZ: npc.z - s.pz,
+      power: 0.95,
+    });
     sink.spawnBurst(npc.x, 1.9, npc.z, '#c084fc', 20);
     sink.spawnDialogue(
       npc.x,
@@ -3557,22 +4468,151 @@ function executeNpcSocialAction(params: {
   s.romanceCount += 1;
   s.rumorChainCount += 1;
   s.rumorChainTimer = 12.0;
+  // v9.2 Idea #4 + v9.3 Idea #3: Cupid Chain (+35pt/chain) & ×3+ Heart-Shower Pheromone Aura (+30% Romance 8s!)
+  s.cupidChainCount = s.cupidChainTimer > 0 ? s.cupidChainCount + 1 : 1;
+  s.cupidChainTimer = 11.5;
+  if (s.cupidChainCount >= 3) {
+    const firstAura = s.pheromoneAuraTimer <= 0;
+    s.pheromoneAuraTimer = 8.0;
+    if (firstAura) {
+      gameAudio.playPowerupChime();
+      sink.spawnBurst(s.px, s.py + 1.5, s.pz, '#f472b6', 24);
+      sink.spawnBurst(s.px, s.py + 1.8, s.pz, '#fde047', 14);
+      sink.spawnPopup(
+        s.px,
+        s.py + 2.55,
+        s.pz,
+        isEn ? '💘 PHEROMONE AURA (+30% 8s!!)' : '💘 フェロモンオーラ発動 (+30% 8秒!!)',
+        'text-pink-100 bg-fuchsia-700 border-amber-300',
+      );
+    }
+  }
   sink.onDailyMissionEvent('romance_3');
   sink.onCareerDelta({totalRomances: 1});
   npc.mood = 'charmed';
   npc.moodTimer = (extraAssist ? 22 : 18) + aromaExtra;
   npc.detectGauge = 0;
+  // v8.9 Idea #3: Charmed target spins to face you in surprise for 3.2s -> +150pt Turn-Look [P] Photo Combo!
+  npc.rotY = Math.atan2(s.px - npc.x, s.pz - npc.z) + Math.PI;
+  npc.turnLookTimer = 3.2;
   dirty.moodsDirty = true;
+  // v8.4 Briefly flourish the glossy 3D Love Letter in hand even when Camera is default!
+  s.loveHandFlashTimer = 0.75;
+  sink.onSpeedlineFlash?.('romance');
+  // v8.0 Unmistakable Glossy 3D Wax-Sealed Love Letter Envelope arcs visibly right into target!
+  gameAudio.playLoveLetterToss();
   gameAudio.playRomanceChime();
-  gameAudio.playVoiceCallout('love');
-  sink.spawnBurst(npc.x, 1.6, npc.z, '#f472b6', 16);
+  gameAudio.playVoiceBark(
+    npc.spec.role === 'director' ? 'director_ohoho' : 'romance_kya',
+  );
+  sink.spawnFlyingProp({
+    kind: 'love_letter',
+    x: s.px,
+    y: s.py + 1.42,
+    z: s.pz,
+    dirX: npc.x - s.px,
+    dirZ: npc.z - s.pz,
+    power: 0.88,
+  });
+  const chainHearts = 18 + Math.min(20, s.cupidChainCount * 5);
+  sink.spawnBurst(npc.x, 1.6, npc.z, '#f472b6', chainHearts);
+  sink.spawnBurst(npc.x, 2.0, npc.z, '#fef08a', 6 + Math.min(12, s.cupidChainCount * 3));
+  if (s.cupidChainCount >= 2) {
+    sink.spawnPopup(
+      npc.x,
+      npc.y + 2.65,
+      npc.z,
+      isEn
+        ? `💘 CUPID CHAIN ×${s.cupidChainCount} (+${(s.cupidChainCount - 1) * 35}pt!)`
+        : `💘 キューピッド連鎖 ×${s.cupidChainCount} (+${(s.cupidChainCount - 1) * 35}pt!)`,
+      'text-pink-100 bg-rose-600 border-amber-300',
+    );
+  }
   sink.spawnDialogue(
     npc.x,
     2.95,
     npc.z,
-    '「ま、まさか私に恋文…!? ドキドキ♡」',
-    '"A love letter... for ME?! ♡"',
+    '「ま、まさか私に恋文💌…!? 好きだぁぁ!! ドキドキ♡」',
+    '"A love letter 💌... for ME?! I’M IN LOVE!! ♡"',
   );
+
+  // v9.5 Idea #3: Alarm Bell 🔔 × Love Letter Snipe "Bell-Front Group Matchmaking Combo (+220pt!)"
+  const activeBell = s.alarmBells.find(
+    (bl) =>
+      (bl.ringTimer > 0 || bl.cooldown > 4.0) &&
+      Math.hypot(bl.x - npc.x, bl.z - npc.z) < 5.2,
+  );
+  if (activeBell) {
+    const bellBystander = npcs.find(
+      (cand) =>
+        cand.spec.id !== npc.spec.id &&
+        !cand.hiddenInLocker &&
+        cand.mood !== 'stunned' &&
+        !isFriendlyNpcRole(cand.spec.role) &&
+        cand.spec.role !== 'clean_bot' &&
+        Math.hypot(cand.x - npc.x, cand.z - npc.z) < 4.2,
+    );
+    if (bellBystander && bellBystander.mood !== 'charmed' && bellBystander.mood !== 'rendezvous') {
+      bellBystander.mood = 'charmed';
+      bellBystander.moodTimer = Math.max(bellBystander.moodTimer, 18 + aromaExtra);
+      bellBystander.detectGauge = 0;
+      bellBystander.turnLookTimer = 3.2;
+      dirty.moodsDirty = true;
+      sink.spawnBurst(bellBystander.x, 1.85, bellBystander.z, '#f472b6', 20);
+      sink.spawnPopup(
+        activeBell.x,
+        2.75,
+        activeBell.z,
+        isEn ? '🔔💘 BELL MATCHMAKING +220pt!!' : '🔔💘 ベル前お見合い大連鎖 +220pt!!',
+        'text-amber-100 bg-rose-600 border-amber-300',
+      );
+      s.stageScoop += 220;
+    }
+  }
+
+  // v8.0 Double Love Volley Perk: launch a 2nd homing Love Letter at another nearby guard automatically!
+  if (roguePerks.includes('rapid_love_volley')) {
+    let secondNpc: RuntimeNpc | null = null;
+    let bestD = 9.5;
+    for (let vi = 0; vi < npcs.length; vi++) {
+      const cand = npcs[vi];
+      if (
+        cand.spec.id === npc.spec.id ||
+        cand.hiddenInLocker ||
+        cand.mood === 'stunned' ||
+        isFriendlyNpcRole(cand.spec.role)
+      ) {
+        continue;
+      }
+      const d = Math.hypot(cand.x - npc.x, cand.z - npc.z);
+      if (d < bestD) {
+        bestD = d;
+        secondNpc = cand;
+      }
+    }
+    if (secondNpc) {
+      secondNpc.mood = 'charmed';
+      secondNpc.moodTimer = Math.max(secondNpc.moodTimer, 18 + aromaExtra);
+      secondNpc.detectGauge = 0;
+      sink.spawnFlyingProp({
+        kind: 'love_letter',
+        x: s.px,
+        y: s.py + 1.5,
+        z: s.pz,
+        dirX: secondNpc.x - s.px,
+        dirZ: secondNpc.z - s.pz,
+        power: 1.05,
+      });
+      sink.spawnBurst(secondNpc.x, 1.8, secondNpc.z, '#f472b6', 18);
+      sink.spawnPopup(
+        secondNpc.x,
+        2.5,
+        secondNpc.z,
+        isEn ? '💌 DOUBLE VOLLEY!' : '💌 二股ラブレター直撃!!',
+        'text-pink-100 bg-fuchsia-900 border-pink-300',
+      );
+    }
+  }
 
   sink.bumpMvp(npc.spec.id, npc.spec.name, npc.spec.nameEn, npc.spec.role);
   let pts = getConfig('romancePoints');
@@ -3591,12 +4631,12 @@ function executeNpcSocialAction(params: {
 
   sink.onCastMetric(npc.spec.role, 'romances');
   if (npc.spec.role === 'director') {
-    pts += 260;
+    pts += s.bossPhase === 2 ? 610 : 260;
     s.directorHit = true;
     unlockedCard = 'director_scandal';
     sink.onAchievementEvent('director_charmed');
   } else if (npc.spec.role === 'inspector_boss') {
-    pts += 420;
+    pts += s.bossPhase === 2 ? 770 : 420;
     majorFlash = true;
     unlockedCard = 'inspector_grande_scoop';
   } else if (npc.spec.role === 'vip_rich') {
@@ -3658,22 +4698,49 @@ function executeNpcSocialAction(params: {
           'bg-rose-100 text-rose-950 border-rose-500',
         );
         s.triangleCount += 1;
-        pts += 480;
+        s.shurabaChainCount += 1;
+        s.shurabaChainTimer = 18.0;
+        const shurabaMult = Math.min(4, s.shurabaChainCount);
+        pts += 480 * shurabaMult;
         alignDelta = +18;
         majorFlash = true;
         triangleTriggered = true;
         unlockedCard = unlockedCard ?? 'love_triangle';
-        s.shakeTimer = 0.35;
+        s.shakeTimer = 0.38;
+        s.cameraTrauma = Math.max(s.cameraTrauma, 0.72);
         gameAudio.playLevelUpStinger();
-        sink.spawnBurst(cx, 1.9, cz, '#f43f5e', 28);
-        sink.spawnBurst(cx, 2.2, cz, '#facc15', 16);
+        sink.spawnBurst(cx, 1.9, cz, '#f43f5e', 30);
+        sink.spawnBurst(cx, 2.2, cz, '#facc15', 18);
+        if (pools && roguePerks.includes('slapstick_mayhem')) {
+          pools.bananaTraps.push({
+            id: s.nextLureId++,
+            x: cx,
+            z: cz,
+            timer: 22.0,
+          });
+          dirty.bananasDirty = true;
+        }
+        const snsTri = buildReiwaSnsComment('triangle', lang);
+        s.viralLikes += snsTri.likesDelta * shurabaMult;
+        s.viralTrendTag = snsTri.tag;
+        sink.onLiveComment(snsTri.text, 'romance');
+        sink.onKimeKoma?.({
+          title: isEn
+            ? `LOVE TRIANGLE CHAIN ×${shurabaMult}!!`
+            : `修羅場ドミノ連鎖 ×${shurabaMult}!!`,
+          subtitle: isEn
+            ? `${npc.spec.nameEn} crashed the secret rendezvous!!`
+            : `${npc.spec.name}が密会現場に乱入！監獄が大炎上!!`,
+          badge: `💔 ×${shurabaMult}`,
+          tone: 'romance',
+        });
         sink.onRelationEvent(
           npcDisplayName(npc.spec, lang),
           npcDisplayName(c1.spec, lang),
           'triangle',
         );
-        hJa = `【SSR超特大修羅場】${npc.spec.name}が密会に乱入！禁断の三角関係勃発♡!!`;
-        hEn = `[SSR LOVE TRIANGLE!!] ${npc.spec.nameEn} crashed the rendezvous! Chaos +480!`;
+        hJa = `【SSR修羅場チェイン×${shurabaMult}!!】${npc.spec.name}が密会に乱入！禁断の三角関係勃発♡!!`;
+        hEn = `[SSR SHURABA CHAIN ×${shurabaMult}!!] ${npc.spec.nameEn} crashed the rendezvous! Chaos +${480 * shurabaMult}!`;
         break;
       }
     }
@@ -3755,12 +4822,19 @@ function executeNpcSocialAction(params: {
   }
 
   const rumorBonus = Math.max(0, (s.rumorChainCount - 1) * 60);
+  const cupidChainBonus = Math.max(0, (s.cupidChainCount - 1) * 35);
   if (s.rumorChainCount >= 3 && !s.rumorCardAwarded && !unlockedCard) {
     s.rumorCardAwarded = true;
     unlockedCard = 'rumor_domino_chain';
     majorFlash = true;
   }
-  sink.awardScoop(pts + rumorBonus, hJa, hEn, 'romance', {
+  const auraMult = s.pheromoneAuraTimer > 0 ? 1.3 : 1.0;
+  sink.awardScoop(
+    Math.round((pts + rumorBonus + cupidChainBonus) * auraMult),
+    hJa,
+    hEn,
+    'romance',
+    {
     alignmentDelta: alignDelta,
     majorFlash,
     cardId: unlockedCard,

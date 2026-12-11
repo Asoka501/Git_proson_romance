@@ -48,6 +48,31 @@
 
 ---
 
+## 📈 実ブラウザ WebGL2 計測ログ & 上限監査台帳（`c019438` ベースライン → `v7.27` 改修）
+記録日: 2026-12-09 ／ 検証環境: Chromium WebGL2（SwiftShader / 1280×720・390×844）
+
+### 1. ベースライン実測値（`c019438`）と `v7.27` 対策・再計測ターゲット
+| 計測項目 | `c019438` 実測値 | 推奨上限目安（モバイル / PC内蔵） | **`v7.27` 実施対策** | `v7.27` 再計測値（確認用） |
+|---|---|---|---|---|
+| **WebGL2 コンテキスト生成数** | 短時間遷移で **4個**（遷移ごとに再生成＋プローブ毎回1個） | 1個固定（上限8〜16個） | `<Physics key={runKey}>`・`<Scene key={runKey}>` へ移設＋プローブ結果キャッシュ化 | 目標: **1個（スタジオ起動時のみ一時2個）** / 実測: `___` |
+| **タイトル／ポーズ／スタジオ中 GPU描画** | **1,793 calls / 473,436 tris**（毎フレーム継続描画） | **0 calls / frame**（静止待機） | `frameloop={isPaused ? 'demand' : 'always'}` ＋ `DemandInvalidator` 導入 | 目標: **0 calls（変更時のみ1f）** / 実測: `___` |
+| **使用シェーダープログラム数 / frame** | **58 プログラム**（残存 `MeshPhysicalMaterial` 70+） | 15〜25 / 40以下 | キャラ・監視室・報道ヘリ・小物の全 `MeshPhysicalMaterial` を標準シェーダーへ統一（ゼロPhysical化） | 目標: **20〜28 プログラム以下** / 実測: `___` |
+| **Night 1 プレイ中（🪩ネオン）** | **1,198 calls / 339,812 tris** | 100〜250 / 400〜800 | 鉄格子 `InstancedPrisonBars` 統合・16m以遠NPC顔マイクロパーツLOD・キャラ7共有マテリアル＋LOD・小物影削減 | 目標: **650〜850 calls 以下** / 実測: `___` |
+| **検証ジム（⚡軽量3D + 🔋Eco）** | **1,263 calls / 341,314 tris**（影0） | 低スペック 60fps | `⚡軽量3D` 時に主人公も軽量LOD化＋影オフ＋鉄格子バッチ化＋ゼロPhysical化 | 目標: **550〜750 calls 以下** / 実測: `___` |
+| **JSヒープ / VRAM推移（20夜耐性）** | 65.8 MB → 短時間で **119.0 MB**（無制限キャッシュ） | < 256〜512 MB（頭打ち） | `LruDisposeCache` による上限付き自動 `.dispose()` を全4テクスチャ生成層へ導入 | 目標: **頭打ち安定** / 実測: `___` |
+| **3Dフォトスタジオ バックバッファ** | `preserveDrawingBuffer: true` 常時有効 | `false`（撮影時のみ同期描画） | `preserveDrawingBuffer: false` ＋撮影ボタン押下時のみ `gl.render()` 同期実行 | 目標: **常時コピー負荷0** / 実測: `___` |
+| **コンソールエラー・警告・通信** | `/favicon.ico` 404・`PCFSoftShadowMap`警告・フォント85+通信 | エラー0・警告0 | SVGファビコン追加・`PCFShadowMap`明示・フォント5→2ウェイト削減・`id/name`付与・モバイルHUD `36px` 化 | 目標: **404=0 / 警告=0** / 実測: `___` |
+
+### 2. 今後の残課題（Phase 2B / Phase 3 候補）
+- [x] `HumanoidCharacter.tsx` 内のインライン JSX プリミティブジオメトリ（`sphereGeometry` / `cylinderGeometry` / `boxGeometry` / `torusGeometry` 等）をモジュール共有の単位ジオメトリへ完全統合（`v7.33` `getSharedCharacterPrimitives` / `getSharedCharTorus` / `getSharedCharTaperCyl` 実装済）
+- [x] `PrisonEnvironment.tsx` の壁巾木笠木・テーブル脚など静的メッシュの `InstancedMesh` バッチ化（`v7.28` 実装済）
+- [x] `App.tsx`（巨大単一コンポーネント）から 8.3Hz 更新の HUD `stats` 状態を独立ストア／購読コンポーネントへ分離（`v7.30` `engine/hudStore.ts` + `components/LivePlayingHud.tsx` 実装済）
+- [x] 外部 GCS 依存の BGM 3曲の100%自前WebAudio化＋フォルマント掛け声ボイス7種 ＋ 撮影写真の IndexedDB 永続保存対応（`v7.29` / `v7.30` 実装済）
+
+---
+
+---
+
 ## Milestone 0 / Sprint 0.1：コアロジックのモジュール分離（全22項目）
 ステータス: **実装済み（v5.4）— UAT採点待ち**
 

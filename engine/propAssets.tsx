@@ -4,8 +4,9 @@
  */
 import React, {useMemo} from 'react';
 import * as THREE from 'three';
+import {LruDisposeCache} from './lruTextureCache';
 
-const texCache = new Map<string, THREE.CanvasTexture>();
+const texCache = new LruDisposeCache<THREE.CanvasTexture>(32, (t) => t.dispose());
 
 function makeSeededRand(seed: number): () => number {
   let a = seed >>> 0;

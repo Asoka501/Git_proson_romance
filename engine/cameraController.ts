@@ -135,6 +135,10 @@ export interface StepAaaCameraParams {
   shoulderSide: 1 | -1;
   viewfinderActive: boolean;
   viewfinderZoom: number;
+  /** v9.4 Idea #1: Selfie Camera Flip Mode inside [P] Optical Viewfinder! */
+  selfieMode?: boolean;
+  /** Idea #6: Control Room Hijacked CCTV Feed index (-1 = off, 0..N-1 = stage.cameras[idx]) */
+  cctvCamIndex?: number;
   recenterRequestRef?: {current: number};
   isSneaking: boolean;
   shakeLevel: ShakeLevel;
@@ -161,6 +165,8 @@ export function stepAaaGameplayCamera(params: StepAaaCameraParams): void {
     shoulderSide,
     viewfinderActive,
     viewfinderZoom,
+    selfieMode = false,
+    cctvCamIndex = -1,
     recenterRequestRef,
     isSneaking,
     shakeLevel,
@@ -354,9 +360,37 @@ export function stepAaaGameplayCamera(params: StepAaaCameraParams): void {
         : stage.walls;
 
   // =========================================================================
+  // MODE A0: IDEA #6 — CONTROL ROOM HIJACKED LIVE 3D CCTV SURVEILLANCE FEED!
+  // =========================================================================
+  if (cctvCamIndex >= 0 && stage.cameras.length > 0) {
+    const spec = stage.cameras[cctvCamIndex % stage.cameras.length];
+    const panYaw = spec.startAngle + Math.sin(elapsedTime * 0.45) * 0.65 + yaw * 0.45;
+    const tiltPitch = THREE.MathUtils.clamp(0.46 + activeOrbitPitch * 0.5, 0.2, 0.85);
+    const cosP = Math.cos(tiltPitch);
+    const dirX = -Math.sin(panYaw) * cosP;
+    const dirY = -Math.sin(tiltPitch);
+    const dirZ = -Math.cos(panYaw) * cosP;
+
+    desiredPos.set(spec.x + dirX * 0.4, 3.45, spec.z + dirZ * 0.4);
+    desiredLook.set(
+      desiredPos.x + dirX * 10.5,
+      Math.max(0.25, desiredPos.y + dirY * 10.5),
+      desiredPos.z + dirZ * 10.5,
+    );
+    targetFov = 62 + portraitFovBoost;
+
+    if (!rig.initialized) {
+      rig.pos.copy(desiredPos);
+      rig.lookAt.copy(desiredLook);
+      rig.initialized = true;
+    } else {
+      rig.pos.lerp(desiredPos, 1 - Math.exp(-16 * safeDt));
+      rig.lookAt.lerp(desiredLook, 1 - Math.exp(-16 * safeDt));
+    }
+  } else if (viewfinderActive) {
+  // =========================================================================
   // MODE A: REAL 3D OPTICAL VIEWFINDER CAMERA (DSLR Telephoto Sway & Hold-Breath!)
   // =========================================================================
-  if (viewfinderActive) {
     const eyeY = elevY + Math.max(1.08, 1.62 - s.locomotion.hipDropY * 0.85);
     const pitchClamped = THREE.MathUtils.clamp(activeOrbitPitch, -0.58, 0.65);
     const zClamped = THREE.MathUtils.clamp(viewfinderZoom, 1.0, 3.2);
@@ -367,25 +401,121 @@ export function stepAaaGameplayCamera(params: StepAaaCameraParams): void {
     const handSwayYaw = Math.sin(elapsedTime * 1.85) * 0.0042 * teleScale;
     const handSwayPitch = Math.cos(elapsedTime * 2.35) * 0.0034 * teleScale;
 
-    const rawCamX = s.px + fwdX * 0.16;
-    const rawCamZ = s.pz + fwdZ * 0.16;
+    // v9.0 Idea #7: Quick Wall-Corner Peek Camera (safely leans lens around cover corners!)
+    let peekShiftX = 0;
+    let peekShiftZ = 0;
+    let cornerPeeking = false;
+    const nearWallCover =
+      s.locomotion.wallHugBlend > 0.22 ||
+      camWalls.some(
+        (w) =>
+          w.kind !== 'table' &&
+          w.kind !== 'desk' &&
+          Math.abs(s.px - w.x) < w.w * 0.5 + 1.1 &&
+          Math.abs(s.pz - w.z) < w.d * 0.5 + 1.1,
+      );
+    if (nearWallCover && !s.inCrawlCover) {
+      const peekDist = 0.64;
+      const rightFrac = raycastCameraSpringArm(
+        s.px,
+        s.pz,
+        s.px + rightX * peekDist,
+        s.pz + rightZ * peekDist,
+        camWalls,
+        stage.arenaHalfSize,
+        0.24,
+        false,
+      );
+      const leftFrac = raycastCameraSpringArm(
+        s.px,
+        s.pz,
+        s.px - rightX * peekDist,
+        s.pz - rightZ * peekDist,
+        camWalls,
+        stage.arenaHalfSize,
+        0.24,
+        false,
+      );
+      if (Math.max(rightFrac, leftFrac) > 0.75) {
+        const bestSign =
+          rightFrac > leftFrac + 0.08
+            ? 1
+            : leftFrac > rightFrac + 0.08
+              ? -1
+              : shoulderSide;
+        const bestFrac = bestSign > 0 ? rightFrac : leftFrac;
+        peekShiftX = rightX * peekDist * bestSign * bestFrac;
+        peekShiftZ = rightZ * peekDist * bestSign * bestFrac;
+        cornerPeeking = true;
+      }
+    }
+    s.cornerPeekActive = cornerPeeking;
+
+    let rawCamX = s.px + fwdX * 0.16 + peekShiftX;
+    let rawCamZ = s.pz + fwdZ * 0.16 + peekShiftZ;
+    let vfEyeY = eyeY;
+    // v9.1 Idea #8: Locker / Crate Peephole Secret Spy Camera (position lens right at exterior slit!)
+    if (s.isHiding) {
+      const hideWall = stage.walls.find((w) => w.id === s.hideWallId) ?? null;
+      const outDx = s.hideReturnX - (hideWall ? hideWall.x : s.px);
+      const outDz = s.hideReturnZ - (hideWall ? hideWall.z : s.pz);
+      const outLen = Math.hypot(outDx, outDz) || 1;
+      const outNx = outDx / outLen;
+      const outNz = outDz / outLen;
+      const peepDist = hideWall ? Math.max(hideWall.w, hideWall.d) * 0.5 + 0.16 : 0.74;
+      rawCamX = (hideWall ? hideWall.x : s.px) + outNx * peepDist;
+      rawCamZ = (hideWall ? hideWall.z : s.pz) + outNz * peepDist;
+      vfEyeY = 1.44;
+    } else if (s.inCardboardBox) {
+      vfEyeY = elevY + 0.96;
+    }
     const safeBound = stage.arenaHalfSize - 0.45;
-    desiredPos.set(
-      THREE.MathUtils.clamp(rawCamX, -safeBound, safeBound) + shakeOffsetX * 0.3,
-      eyeY + Math.sin(elapsedTime * 2.1) * 0.005 * breathSteady + shakeOffsetY * 0.3,
-      THREE.MathUtils.clamp(rawCamZ, -safeBound, safeBound),
-    );
-    const lookYaw = yaw + handSwayYaw;
-    const lookPitch = pitchClamped - rig.shutterRecoil + handSwayPitch;
-    const cosP = Math.cos(lookPitch);
-    const lfX = -Math.sin(lookYaw) * cosP;
-    const lfY = -Math.sin(lookPitch);
-    const lfZ = -Math.cos(lookYaw) * cosP;
-    desiredLook.set(
-      desiredPos.x + lfX * 12.0,
-      desiredPos.y + lfY * 12.0,
-      desiredPos.z + lfZ * 12.0,
-    );
+    if (selfieMode && !s.isHiding) {
+      // v9.4 Idea #1: Prison Selfie Mode! Camera floats in front of player looking BACK at player + chaos behind!
+      const selfieDist = 2.25;
+      const rawSelfX = s.px + fwdX * selfieDist + rightX * 0.42;
+      const rawSelfZ = s.pz + fwdZ * selfieDist + rightZ * 0.42;
+      const selfFrac = raycastCameraSpringArm(
+        s.px,
+        s.pz,
+        rawSelfX,
+        rawSelfZ,
+        camWalls,
+        stage.arenaHalfSize,
+        0.32,
+        false,
+      );
+      const sx = s.px + (rawSelfX - s.px) * Math.max(0.48, selfFrac);
+      const sz = s.pz + (rawSelfZ - s.pz) * Math.max(0.48, selfFrac);
+      desiredPos.set(
+        THREE.MathUtils.clamp(sx, -safeBound, safeBound) + shakeOffsetX * 0.25,
+        vfEyeY + 0.16 + Math.sin(elapsedTime * 2.1) * 0.006,
+        THREE.MathUtils.clamp(sz, -safeBound, safeBound),
+      );
+      desiredLook.set(
+        s.px - fwdX * 6.5 - rightX * 0.18,
+        Math.max(0.65, vfEyeY - 0.12 - Math.sin(pitchClamped) * 3.0),
+        s.pz - fwdZ * 6.5 - rightZ * 0.18,
+      );
+      targetFov = THREE.MathUtils.clamp(60 / Math.pow(zClamped, 0.55), 32, 62);
+    } else {
+      desiredPos.set(
+        THREE.MathUtils.clamp(rawCamX, -safeBound, safeBound) + shakeOffsetX * 0.3,
+        vfEyeY + Math.sin(elapsedTime * 2.1) * 0.005 * breathSteady + shakeOffsetY * 0.3,
+        THREE.MathUtils.clamp(rawCamZ, -safeBound, safeBound),
+      );
+      const lookYaw = yaw + handSwayYaw;
+      const lookPitch = pitchClamped - rig.shutterRecoil + handSwayPitch;
+      const cosP = Math.cos(lookPitch);
+      const lfX = -Math.sin(lookYaw) * cosP;
+      const lfY = -Math.sin(lookPitch);
+      const lfZ = -Math.cos(lookYaw) * cosP;
+      desiredLook.set(
+        desiredPos.x + lfX * 12.0,
+        desiredPos.y + lfY * 12.0,
+        desiredPos.z + lfZ * 12.0,
+      );
+    }
 
     if (!rig.initialized) {
       rig.pos.copy(desiredPos);

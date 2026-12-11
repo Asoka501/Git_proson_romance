@@ -233,6 +233,7 @@ export type GadgetMode =
   | 'snack';
 
 export type TouchButtonSize = 'sm' | 'md' | 'lg';
+export type TouchLayoutPreset = 'standard' | 'onehand' | 'tablet';
 
 export type LetterType =
   | 'love'
@@ -565,6 +566,9 @@ export interface RadarBlip {
     | 'duct'
     | 'drone'
     | 'switch'
+    | 'bell'
+    | 'extinguisher'
+    | 'golden_film'
     | 'postbox';
 }
 
@@ -913,6 +917,40 @@ export interface PrisonStats {
   hasBaton: boolean;
   mailboxUnlocked: boolean;
   disguiseTimer: number;
+  saluteCheckActive: boolean;
+  saluteCheckTimer: number;
+  saluteCheckNpcName: string;
+  controlRoomOverridden: boolean;
+  fakeAlarmCooldown: number;
+  draggingNpcName: string;
+  canBluffNpcName: string;
+  shiftChangeActive: boolean;
+  wetShoesActive: boolean;
+  urgentOrderText: string;
+  urgentOrderTimer: number;
+  rivalRaceText: string;
+  rivalRaceProgress: number;
+  bossPhaseActive: boolean;
+  bossPhaseBanner: boolean;
+  bossPhaseName: string;
+  bodiesHiddenCount: number;
+  urgentOrdersDone: number;
+  dangerArcAngle: number | null;
+  dangerArcIntensity: number;
+  closeCallActive: boolean;
+  closeCallCount: number;
+  usingGamepad: boolean;
+  viralLikes: number;
+  viralTrendTag: string;
+  viralFeverTimer: number;
+  shurabaChainCount: number;
+  /** v9.2 Idea #4: Consecutive Love Letter Cupid Chain counter */
+  cupidChainCount: number;
+  /** v8.6 Idea #1: Golden Frame Shutter-Chance Alert */
+  goldenFrameActive: boolean;
+  goldenFrameLabel: string;
+  /** v8.6 Idea #3: Tonight's 3-Line Photo Scoop Bingo */
+  photoMissions: Array<{id: string; labelJa: string; labelEn: string; done: boolean}>;
   lastHeadline: string;
   lastHeadlineTone: ScoopTone;
   alertCount: number;

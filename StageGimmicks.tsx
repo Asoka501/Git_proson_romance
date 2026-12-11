@@ -1922,8 +1922,8 @@ const PerimeterBackgroundVehicle = React.memo(function PerimeterBackgroundVehicl
           <meshStandardMaterial color="#0f172a" metalness={0.78} roughness={0.24} />
         </mesh>
         <mesh position={[0, 0.24, -0.82]} scale={[0.92, 0.55, 1.45]}>
-          <sphereGeometry args={[0.44, 16, 12]} />
-          <meshPhysicalMaterial color="#0284c7" metalness={0.35} roughness={0.08} clearcoat={1} />
+          <sphereGeometry args={[0.44, 14, 10]} />
+          <meshStandardMaterial color="#0284c7" metalness={0.55} roughness={0.12} />
         </mesh>
         {/* Swept Delta Wings & Twin Vertical Stabilizers */}
         {([-1, 1] as const).map((side) => (
@@ -2034,15 +2034,13 @@ const PerimeterBackgroundVehicle = React.memo(function PerimeterBackgroundVehicl
       ))}
       {/* Wraparound Glossy Tinted Bubble Cockpit Canopy (-Z nose) */}
       <mesh position={[0, 0.12, -0.82]} scale={[0.66, 0.56, 0.82]}>
-        <sphereGeometry args={[0.84, 18, 14]} />
-        <meshPhysicalMaterial
+        <sphereGeometry args={[0.84, 16, 12]} />
+        <meshStandardMaterial
           color="#0ea5e9"
           emissive="#0369a1"
           emissiveIntensity={0.28}
-          metalness={0.35}
-          roughness={0.08}
-          clearcoat={1.0}
-          clearcoatRoughness={0.06}
+          metalness={0.55}
+          roughness={0.12}
         />
       </mesh>
       {/* Cockpit Center Mullion Pillar */}
@@ -2057,7 +2055,7 @@ const PerimeterBackgroundVehicle = React.memo(function PerimeterBackgroundVehicl
           position={[side * 0.665, 0.24, -0.15]}
           rotation={[0, side * (Math.PI / 2), 0]}>
           <planeGeometry args={[0.78, 0.28]} />
-          <meshPhysicalMaterial color="#1e293b" roughness={0.08} metalness={0.5} clearcoat={1} />
+          <meshStandardMaterial color="#1e293b" roughness={0.14} metalness={0.62} />
         </mesh>
       ))}
       {/* Dorsal Twin-Turbine Engine Cowling & Exhaust Pipes */}

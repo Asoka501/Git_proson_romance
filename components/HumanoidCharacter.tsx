@@ -21,6 +21,9 @@ import React, {forwardRef, useEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import {
   getCharacterGeometryBank,
+  getSharedCharacterPrimitives,
+  getSharedCharTaperCyl,
+  getSharedCharTorus,
   type BodyType,
 } from '../engine/characterGeometries';
 import {
@@ -340,6 +343,7 @@ export const HumanoidCharacter = React.memo(
     const lodTickRef = useRef(Math.floor(Math.random() * 4));
     const pausedPoseSyncedRef = useRef(false);
     const bank = useMemo(() => getCharacterGeometryBank(), []);
+    const prims = useMemo(() => getSharedCharacterPrimitives(), []);
   const facialBank = useMemo(() => getFacialGeometryBank(), []);
   const roughMap = useMemo(() => getFabricRoughnessMap(), []);
   const resolvedBody: BodyType =
@@ -398,6 +402,7 @@ export const HumanoidCharacter = React.memo(
   const browLRef = useRef<THREE.Group>(null);
   const browRRef = useRef<THREE.Group>(null);
   const mouthRef = useRef<THREE.Group>(null);
+  const facialDetailGroupRef = useRef<THREE.Group>(null);
   const gazeStateRef = useRef({
     yaw: 0,
     pitch: 0,
@@ -1444,20 +1449,29 @@ export const HumanoidCharacter = React.memo(
         dt,
       );
 
+      // Idea #8: Stair-Step IK & Upper-Body Aim Offset!
+      const stairInc = loc.stairIncline || 0;
+      const stairUp = Math.max(0, stairInc);
+      const stairDown = Math.max(0, -stairInc);
+      const aimYaw = (loc.aimYawOffset || 0) * (1 - wall) * (1 - crawlFactor);
+
       const standTorsoPitch =
         skid > 0.15
           ? -0.26 * skid
           : -sneak * FEEL_TUNING.sneakTorsoPitchRad * (1 - wall) -
-            Math.min(1, speedNorm) * 0.12 * (1 - sneak) * (1 - wall);
+            Math.min(1, speedNorm) * 0.12 * (1 - sneak) * (1 - wall) -
+            stairUp * 0.15 +
+            stairDown * 0.12;
       const targetTorsoPitch = THREE.MathUtils.lerp(
         standTorsoPitch,
         -1.26,
         crawlFactor,
       );
       const targetTorsoYaw =
-        speedNorm > 0.1
+        (speedNorm > 0.1
           ? -sinP * (crawlFactor > 0.3 ? 0.16 : 0.1 + 0.12 * speedNorm) * (1 - wall)
-          : 0;
+          : 0) +
+        aimYaw * 0.45;
       const chestScale = 1 + breath * 0.022 * (1 - Math.min(0.6, speedNorm));
 
       torso.rotation.x = damp(torso.rotation.x, targetTorsoPitch, blendRate * 1.2, dt);
@@ -1470,11 +1484,15 @@ export const HumanoidCharacter = React.memo(
 
       const wallPeekYaw = wall > 0.15 ? Math.sin(t * 2.1) * 0.58 * wall : 0;
       const idleLookYaw =
-        speedNorm < 0.08 && wall < 0.15 ? Math.sin(t * 0.95) * 0.16 : 0;
+        speedNorm < 0.08 && wall < 0.15 && Math.abs(aimYaw) < 0.05
+          ? Math.sin(t * 0.95) * 0.16
+          : 0;
       // Counter-pitch head cleanly so in 4-point crawl the character looks forward down the duct!
       const standHeadPitch =
         0.16 -
         standTorsoPitch * 0.85 +
+        stairUp * 0.1 -
+        stairDown * 0.14 +
         breath * 0.03 * (1 - Math.min(0.7, speedNorm));
       const targetHeadPitch = THREE.MathUtils.lerp(
         standHeadPitch,
@@ -1484,8 +1502,8 @@ export const HumanoidCharacter = React.memo(
       head.rotation.x = damp(head.rotation.x, targetHeadPitch, blendRate * 1.2, dt);
       head.rotation.y = damp(
         head.rotation.y,
-        wallPeekYaw + idleLookYaw,
-        blendRate * 0.8,
+        wallPeekYaw + idleLookYaw + aimYaw * 0.55,
+        blendRate * 0.85,
         dt,
       );
 
@@ -1497,9 +1515,23 @@ export const HumanoidCharacter = React.memo(
           : 0;
       const crouchHipFlex = sneak * 0.58 * (1 - wall);
       const crouchKneeFlex = sneak * 1.05 * (1 - wall);
+      // Stair-Step IK Foot Placement: lift leading knee cleanly onto higher step when ascending,
+      // and deepen controlled trailing knee bend when stepping down stairs!
+      const stairLeftLift =
+        stairUp * (0.28 + Math.max(0, sinP) * 0.36) +
+        stairDown * Math.max(0, -sinP) * 0.22;
+      const stairRightLift =
+        stairUp * (0.28 + Math.max(0, -sinP) * 0.36) +
+        stairDown * Math.max(0, sinP) * 0.22;
+      const stairLeftKnee =
+        stairUp * (0.36 + Math.max(0, sinP) * 0.46) +
+        stairDown * (0.32 + Math.max(0, -sinP) * 0.38);
+      const stairRightKnee =
+        stairUp * (0.36 + Math.max(0, -sinP) * 0.46) +
+        stairDown * (0.32 + Math.max(0, sinP) * 0.38);
 
-      const standLLegX = sinP * strideAmp + crouchHipFlex;
-      const standRLegX = -sinP * strideAmp + crouchHipFlex;
+      const standLLegX = sinP * strideAmp + crouchHipFlex + stairLeftLift;
+      const standRLegX = -sinP * strideAmp + crouchHipFlex + stairRightLift;
       const crawlStride = sinP * 0.42 * Math.min(1, speedNorm);
       // Kneeling thighs pointing down-forward (+0.48), shins folded back (-1.86) resting along floor!
       let targetLLegX = THREE.MathUtils.lerp(
@@ -1524,12 +1556,14 @@ export const HumanoidCharacter = React.memo(
       );
       const standLShinX =
         -crouchKneeFlex -
+        stairLeftKnee -
         Math.max(0, -sinP) *
           (0.28 + 0.62 * Math.min(1, speedNorm)) *
           (1 - wall) -
         Math.max(0, sinP) * 0.16 * Math.min(1, speedNorm);
       const standRShinX =
         -crouchKneeFlex -
+        stairRightKnee -
         Math.max(0, sinP) *
           (0.28 + 0.62 * Math.min(1, speedNorm)) *
           (1 - wall) -
@@ -2582,6 +2616,11 @@ export const HumanoidCharacter = React.memo(
     }
     const runSecondaryDetails =
       Boolean(locomotionRef) || camDistSq < 81 || lodTickRef.current % 2 === 0;
+    // Distance visual LOD: hide 8 tiny transparent facial overlay meshes on distant NPCs (> 16m away)
+    if (facialDetailGroupRef.current) {
+      facialDetailGroupRef.current.visible =
+        Boolean(locomotionRef) || camDistSq < 256;
+    }
 
     // === REAL-TIME MULTI-PANEL CLOTH & HAIR PHYSICS STEP ===
     const cs = clothStateRef.current;
@@ -3003,10 +3042,11 @@ export const HumanoidCharacter = React.memo(
     <group ref={ref} position={position} rotation={rotation}>
       {/* Grounded Soft Contact Shadow Disc */}
       {showContactShadow && (
-        <mesh position={[0, 0.018, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <circleGeometry
-            args={[isBroad ? 0.48 : isFeminine ? 0.36 : 0.42, 20]}
-          />
+        <mesh
+          geometry={prims.circle}
+          position={[0, 0.018, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          scale={isBroad ? 0.48 : isFeminine ? 0.36 : 0.42}>
           <meshBasicMaterial
             color="#020617"
             transparent
@@ -3093,14 +3133,16 @@ export const HumanoidCharacter = React.memo(
               scale={[1.15, 1.15, 1.15]}
             />
             <mesh
+              geometry={prims.sphere}
               material={sharedMats.bowSatin}
               position={[0, 0.005, 0.028]}
-              scale={[0.9, 1.05, 0.72]}>
-              <sphereGeometry args={[0.03, 10, 8]} />
-            </mesh>
+              scale={[0.027, 0.0315, 0.0216]}
+            />
             {isFullDetail && (
-              <mesh position={[0, 0.005, 0.048]}>
-                <sphereGeometry args={[0.015, 8, 6]} />
+              <mesh
+                geometry={prims.sphereLow}
+                position={[0, 0.005, 0.048]}
+                scale={0.015}>
                 <meshStandardMaterial
                   color="#fff1f2"
                   emissive="#fda4af"
@@ -3160,13 +3202,10 @@ export const HumanoidCharacter = React.memo(
                 return (
                   <mesh
                     key={`aura_${ai}`}
+                    geometry={ai % 2 === 0 ? prims.octa : prims.sphereLow}
                     position={[Math.cos(ang) * rad, hy, Math.sin(ang) * rad]}
-                    rotation={[ai * 0.5, ang, 0.35]}>
-                    {ai % 2 === 0 ? (
-                      <octahedronGeometry args={[0.024, 0]} />
-                    ) : (
-                      <sphereGeometry args={[0.016, 6, 6]} />
-                    )}
+                    rotation={[ai * 0.5, ang, 0.35]}
+                    scale={ai % 2 === 0 ? 0.024 : 0.016}>
                     <meshBasicMaterial
                       color={
                         ai % 3 === 0
@@ -3186,16 +3225,14 @@ export const HumanoidCharacter = React.memo(
 
         {/* Slim Corset Belt + Brooch Clasp */}
         <mesh
+          geometry={getSharedCharTorus(
+            isFeminine ? 0.118 : isBroad ? 0.215 : 0.175,
+            isFeminine ? 0.017 : 0.026,
+            8,
+            20,
+          )}
           position={[0, 0.965, 0]}
           rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry
-            args={[
-              isFeminine ? 0.118 : isBroad ? 0.215 : 0.175,
-              isFeminine ? 0.017 : 0.026,
-              8,
-              20,
-            ]}
-          />
           <meshStandardMaterial
             color={isFeminine ? (isRareCosplay ? '#facc15' : '#2e1065') : '#18181b'}
             roughness={isFeminine ? 0.28 : 0.36}
@@ -3225,8 +3262,10 @@ export const HumanoidCharacter = React.memo(
             )}
           </group>
         ) : (
-          <mesh position={[0, 0.965, isBroad ? -0.22 : -0.18]}>
-            <boxGeometry args={[0.082, 0.062, 0.024]} />
+          <mesh
+            geometry={prims.box}
+            position={[0, 0.965, isBroad ? -0.22 : -0.18]}
+            scale={[0.082, 0.062, 0.024]}>
             <meshStandardMaterial
               color={characterStyle === 'player' ? '#e2e8f0' : '#facc15'}
               metalness={0.88}
@@ -3241,12 +3280,16 @@ export const HumanoidCharacter = React.memo(
             characterStyle === 'warden' ||
             characterStyle === 'director') && (
             <>
-              <mesh position={[-0.21, 0.93, 0.02]}>
-                <boxGeometry args={[0.064, 0.095, 0.088]} />
+              <mesh
+                geometry={prims.box}
+                position={[-0.21, 0.93, 0.02]}
+                scale={[0.064, 0.095, 0.088]}>
                 <meshStandardMaterial color="#0f172a" roughness={0.42} />
               </mesh>
-              <mesh position={[0.21, 0.93, 0.02]}>
-                <boxGeometry args={[0.064, 0.095, 0.088]} />
+              <mesh
+                geometry={prims.box}
+                position={[0.21, 0.93, 0.02]}
+                scale={[0.064, 0.095, 0.088]}>
                 <meshStandardMaterial color="#0f172a" roughness={0.42} />
               </mesh>
             </>
@@ -3336,10 +3379,10 @@ export const HumanoidCharacter = React.memo(
                   ].map(([wx, wy, wLen, wThick, rot], fi) => (
                     <mesh
                       key={fi}
+                      geometry={prims.sphere}
                       position={[side * wx, wy, 0.04]}
                       rotation={[0, 0, side * rot]}
-                      scale={[wLen / 0.12, wThick / 0.12, 0.28]}>
-                      <sphereGeometry args={[0.12, 12, 8]} />
+                      scale={[wLen, wThick, 0.0336]}>
                       <meshStandardMaterial
                         color="#ffffff"
                         emissive="#fef9c3"
@@ -3440,15 +3483,19 @@ export const HumanoidCharacter = React.memo(
                       characterStyle === 'vip' ||
                       characterStyle === 'guard') && (
                     <>
-                      <mesh position={[0, 0.008, -0.004]} scale={[1.1, 0.95, 0.85]}>
-                        <coneGeometry args={[0.032, 0.048, 4]} />
+                      <mesh
+                        geometry={prims.cone4}
+                        position={[0, 0.008, -0.004]}
+                        scale={[0.0352, 0.0456, 0.0272]}>
                         <meshStandardMaterial
                           color={colors.neckRibbonCol}
                           roughness={0.44}
                         />
                       </mesh>
-                      <mesh position={[0, -0.115, -0.014]}>
-                        <boxGeometry args={[0.068, 0.01, 0.008]} />
+                      <mesh
+                        geometry={prims.box}
+                        position={[0, -0.115, -0.014]}
+                        scale={[0.068, 0.01, 0.008]}>
                         <meshStandardMaterial
                           color={characterStyle === 'vip' ? '#facc15' : '#e2e8f0'}
                           metalness={0.94}
@@ -3520,8 +3567,10 @@ export const HumanoidCharacter = React.memo(
                     />
                   </mesh>
                   {/* Gold shoulder button & delicate hanging fringe tassels on feminine officers! */}
-                  <mesh position={[-side * 0.025, 0.012, 0]}>
-                    <sphereGeometry args={[0.012, 8, 8]} />
+                  <mesh
+                    geometry={prims.sphereLow}
+                    position={[-side * 0.025, 0.012, 0]}
+                    scale={0.012}>
                     <meshStandardMaterial
                       color="#fef08a"
                       metalness={0.92}
@@ -3529,8 +3578,9 @@ export const HumanoidCharacter = React.memo(
                     />
                   </mesh>
                   {isFeminine && (
-                    <mesh position={[side * 0.048, -0.024, 0]}>
-                      <cylinderGeometry args={[0.012, 0.022, 0.036, 10]} />
+                    <mesh
+                      geometry={getSharedCharTaperCyl(0.012, 0.022, 0.036, 10)}
+                      position={[side * 0.048, -0.024, 0]}>
                       <meshStandardMaterial
                         color="#facc15"
                         metalness={0.86}
@@ -3545,19 +3595,19 @@ export const HumanoidCharacter = React.memo(
 
           {characterStyle === 'director' && (
             <>
-              <mesh position={[0, 0.57, 0.02]}>
-                <cylinderGeometry
-                  args={[0.152, 0.142, 0.115, 16, 1, true, -0.75, Math.PI * 1.48]}
-                />
-                <meshPhysicalMaterial
+              <mesh
+                geometry={prims.directorCollar}
+                position={[0, 0.57, 0.02]}>
+                <meshStandardMaterial
                   color="#881337"
                   side={THREE.DoubleSide}
                   roughness={0.74}
-                  sheen={0.5}
                 />
               </mesh>
-              <mesh position={[0, 0.48, -0.168]}>
-                <octahedronGeometry args={[0.034, 0]} />
+              <mesh
+                geometry={prims.octa}
+                position={[0, 0.48, -0.168]}
+                scale={0.034}>
                 <meshStandardMaterial
                   color="#eab308"
                   emissive="#854d0e"
@@ -3570,12 +3620,13 @@ export const HumanoidCharacter = React.memo(
           )}
 
           {(characterStyle === 'ally' || characterStyle === 'vip') && (
-            <mesh position={[0, 0.555, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[0.115, 0.028, 10, 18]} />
-              <meshPhysicalMaterial
+            <mesh
+              geometry={getSharedCharTorus(0.115, 0.028, 8, 16)}
+              position={[0, 0.555, 0]}
+              rotation={[Math.PI / 2, 0, 0]}>
+              <meshStandardMaterial
                 color={colors.neckRibbonCol}
                 roughness={0.76}
-                sheen={0.45}
               />
             </mesh>
           )}
@@ -3604,8 +3655,9 @@ export const HumanoidCharacter = React.memo(
                   return (
                     <mesh
                       key={`prl_${pi}`}
-                      position={[Math.sin(ang) * r, -dip, -Math.cos(ang) * r * 0.95]}>
-                      <sphereGeometry args={[pi === 3 ? 0.012 : 0.0085, 6, 6]} />
+                      geometry={prims.sphereLow}
+                      position={[Math.sin(ang) * r, -dip, -Math.cos(ang) * r * 0.95]}
+                      scale={pi === 3 ? 0.012 : 0.0085}>
                       <meshStandardMaterial
                         color="#fff5f8"
                         emissive="#fbcfe8"
@@ -3622,16 +3674,24 @@ export const HumanoidCharacter = React.memo(
           {/* Velvet Ribbon Choker & Pendant */}
           {(isRareCosplay || isFeminine) && (
             <group position={[0, 0.585, 0]}>
-              <mesh rotation={[Math.PI / 2, 0, 0]}>
-                <torusGeometry args={[isFeminine ? 0.056 : 0.064, 0.0095, 6, 16]} />
+              <mesh
+                geometry={getSharedCharTorus(
+                  isFeminine ? 0.056 : 0.064,
+                  0.0095,
+                  6,
+                  16,
+                )}
+                rotation={[Math.PI / 2, 0, 0]}>
                 <meshStandardMaterial
                   color={isRareCosplay ? '#be123c' : colors.neckRibbonCol}
                   roughness={0.48}
                 />
               </mesh>
               {isFullDetail && (
-                <mesh position={[0, -0.01, -(isFeminine ? 0.064 : 0.074)]}>
-                  <octahedronGeometry args={[0.017, 0]} />
+                <mesh
+                  geometry={prims.octa}
+                  position={[0, -0.01, -(isFeminine ? 0.064 : 0.074)]}
+                  scale={0.017}>
                   <meshStandardMaterial
                     color={isRareCosplay ? '#fde047' : '#fff1f2'}
                     emissive={isRareCosplay ? '#eab308' : '#fb7185'}
@@ -3677,6 +3737,7 @@ export const HumanoidCharacter = React.memo(
                 </mesh>
               )}
 
+              <group ref={facialDetailGroupRef}>
               {resolvedExpression !== 'stunned' && (
                 <>
                   <mesh geometry={faceSet.scleraL} renderOrder={1}>
@@ -3899,12 +3960,15 @@ export const HumanoidCharacter = React.memo(
                   />
                 </mesh>
               </group>
+              </group>
 
               {/* Cycle 85 & 97: Sculpted Curved Teardrop Aviators & Angled Wayfarer 3D Sunglasses! */}
               {eyewear !== 'none' && (
                 <group position={[0, faceSet.eyeY + 0.004, -0.168]}>
-                  <mesh position={[0, 0.01, -0.012]}>
-                    <boxGeometry args={[0.038, 0.008, 0.007]} />
+                  <mesh
+                    geometry={prims.box}
+                    position={[0, 0.01, -0.012]}
+                    scale={[0.038, 0.008, 0.007]}>
                     <meshStandardMaterial
                       color={eyewear === 'aviator' ? '#facc15' : '#0f172a'}
                       metalness={0.9}
@@ -3912,8 +3976,10 @@ export const HumanoidCharacter = React.memo(
                     />
                   </mesh>
                   {eyewear === 'aviator' && (
-                    <mesh position={[0, 0.025, -0.013]}>
-                      <boxGeometry args={[0.142, 0.0055, 0.0055]} />
+                    <mesh
+                      geometry={prims.box}
+                      position={[0, 0.025, -0.013]}
+                      scale={[0.142, 0.0055, 0.0055]}>
                       <meshStandardMaterial color="#facc15" metalness={0.94} roughness={0.14} />
                     </mesh>
                   )}
@@ -3965,14 +4031,17 @@ export const HumanoidCharacter = React.memo(
                           />
                         </mesh>
                         {/* Metallic Hinge Rivet + Ear-Wrapping Temple Arm */}
-                        <mesh position={[side * 0.118, 0.012, -0.002]}>
-                          <boxGeometry args={[0.016, 0.01, 0.01]} />
+                        <mesh
+                          geometry={prims.box}
+                          position={[side * 0.118, 0.012, -0.002]}
+                          scale={[0.016, 0.01, 0.01]}>
                           <meshStandardMaterial color="#e2e8f0" metalness={0.94} roughness={0.14} />
                         </mesh>
                         <mesh
+                          geometry={prims.box}
                           position={[side * 0.146, 0.008, 0.085]}
-                          rotation={[0, -side * 0.08, 0]}>
-                          <boxGeometry args={[0.009, 0.01, 0.19]} />
+                          rotation={[0, -side * 0.08, 0]}
+                          scale={[0.009, 0.01, 0.19]}>
                           <meshStandardMaterial
                             color={eyewear === 'aviator' ? '#eab308' : '#09090b'}
                             metalness={0.82}
@@ -4019,8 +4088,7 @@ export const HumanoidCharacter = React.memo(
                       earringRefs.current[ei] = el;
                     }}
                     position={[side * 0.007, -0.038, -0.006]}>
-                    <mesh>
-                      <octahedronGeometry args={[0.011, 0]} />
+                    <mesh geometry={prims.octa} scale={0.011}>
                       <meshStandardMaterial
                         color="#fde047"
                         emissive="#eab308"
@@ -4029,16 +4097,20 @@ export const HumanoidCharacter = React.memo(
                         roughness={0.14}
                       />
                     </mesh>
-                    <mesh position={[0, -0.02, 0]}>
-                      <cylinderGeometry args={[0.0032, 0.0032, 0.034, 6]} />
+                    <mesh
+                      geometry={prims.cyl}
+                      position={[0, -0.02, 0]}
+                      scale={[0.0032, 0.034, 0.0032]}>
                       <meshStandardMaterial
                         color="#facc15"
                         metalness={0.95}
                         roughness={0.15}
                       />
                     </mesh>
-                    <mesh position={[0, -0.044, 0]} scale={[0.88, 1.28, 0.88]}>
-                      <sphereGeometry args={[0.016, 8, 8]} />
+                    <mesh
+                      geometry={prims.sphereLow}
+                      position={[0, -0.044, 0]}
+                      scale={[0.0141, 0.0205, 0.0141]}>
                       <meshStandardMaterial
                         color={
                           characterStyle === 'director' ? '#f43f5e' : '#fff1f2'
@@ -4087,8 +4159,10 @@ export const HumanoidCharacter = React.memo(
                     scale={[-1, 1, 1]}
                   />
                   <mesh geometry={bank.satinBowLoop} material={sharedMats.bowSatin} />
-                  <mesh position={[0, 0, 0.016]}>
-                    <sphereGeometry args={[0.018, 6, 6]} />
+                  <mesh
+                    geometry={prims.sphereLow}
+                    position={[0, 0, 0.016]}
+                    scale={0.018}>
                     <meshStandardMaterial
                       color="#fff1f2"
                       emissive="#fda4af"
@@ -4180,15 +4254,16 @@ export const HumanoidCharacter = React.memo(
                     }}
                     position={[0, 0.035, 0.194]}>
                     <mesh geometry={bank.hairGlamBun} material={sharedMats.hairCrown} />
-                    <mesh rotation={[0, 0, 0.65]}>
-                      <cylinderGeometry args={[0.011, 0.011, 0.3, 6]} />
+                    <mesh
+                      geometry={prims.cyl}
+                      rotation={[0, 0, 0.65]}
+                      scale={[0.011, 0.3, 0.011]}>
                       <meshStandardMaterial color="#facc15" metalness={0.92} roughness={0.18} />
                     </mesh>
                     {isFullDetail &&
                       ([-1, 1] as const).map((ks) => (
                         <group key={`kz_${ks}`} position={[ks * 0.115, ks * 0.078, 0.01]}>
-                          <mesh>
-                            <sphereGeometry args={[0.022, 8, 6]} />
+                          <mesh geometry={prims.sphereLow} scale={0.022}>
                             <meshStandardMaterial color="#fbcfe8" emissive="#f472b6" emissiveIntensity={0.28} roughness={0.35} />
                           </mesh>
                         </group>
@@ -4224,9 +4299,11 @@ export const HumanoidCharacter = React.memo(
                       hairBackRefs.current[1] = el;
                     }}
                     position={[0, 0.065, 0.172]}>
-                    <mesh rotation={[Math.PI / 2, 0, 0]} material={sharedMats.bowSatin}>
-                      <torusGeometry args={[0.046, 0.014, 6, 12]} />
-                    </mesh>
+                    <mesh
+                      geometry={getSharedCharTorus(0.046, 0.014, 6, 12)}
+                      rotation={[Math.PI / 2, 0, 0]}
+                      material={sharedMats.bowSatin}
+                    />
                     {isFullDetail && (
                       <group position={[0, 0.025, 0.026]} scale={[0.92, 0.92, 0.92]}>
                         <mesh geometry={bank.satinBowLoop} material={sharedMats.bowSatin} scale={[-1, 1, 1]} />
@@ -4333,12 +4410,13 @@ export const HumanoidCharacter = React.memo(
                     [-0.68, -0.34, 0, 0.34, 0.68].map((pa, pi) => (
                       <mesh
                         key={`bp_${pi}`}
+                        geometry={prims.sphereLow}
                         position={[
                           Math.sin(pa) * 0.205,
                           Math.cos(pa) * 0.205 + 0.044,
                           -0.015,
-                        ]}>
-                        <sphereGeometry args={[0.012, 6, 6]} />
+                        ]}
+                        scale={0.012}>
                         <meshStandardMaterial color="#fff5f8" emissive="#fbcfe8" emissiveIntensity={0.45} roughness={0.18} />
                       </mesh>
                     ))}
@@ -4554,9 +4632,9 @@ export const HumanoidCharacter = React.memo(
             {isAngel && (
               <mesh
                 ref={angelHaloRef}
+                geometry={getSharedCharTorus(0.17, 0.022, 8, 22)}
                 position={[0, 0.44, 0]}
                 rotation={[Math.PI / 2, 0, 0]}>
-                <torusGeometry args={[0.17, 0.022, 10, 26]} />
                 <meshStandardMaterial
                   color="#fef08a"
                   emissive="#facc15"
@@ -4677,6 +4755,7 @@ function SculptedHeadgear({
   heartBroochGeo: THREE.BufferGeometry;
   castShadow: boolean;
 }) {
+  const prims = useMemo(() => getSharedCharacterPrimitives(), []);
   const s = isFeminine ? 0.92 : 1.0;
 
   if (
@@ -4704,26 +4783,28 @@ function SculptedHeadgear({
           : '#1e293b';
     return (
       <group scale={[s, s, s]}>
-        <mesh position={[0, 0.015, 0]} castShadow={castShadow}>
-          <cylinderGeometry args={[0.175, 0.168, 0.065, 20]} />
+        <mesh
+          geometry={getSharedCharTaperCyl(0.175, 0.168, 0.065, 16)}
+          position={[0, 0.015, 0]}
+          castShadow={castShadow}>
           <meshStandardMaterial
             color={bandCol}
             roughness={headgear === 'director_cap' ? 0.3 : 0.72}
             metalness={headgear === 'director_cap' ? 0.72 : 0.05}
           />
         </mesh>
-        <mesh position={[0, 0.075, 0.01]} castShadow={castShadow}>
-          <cylinderGeometry args={[0.215, 0.172, 0.085, 20]} />
+        <mesh
+          geometry={getSharedCharTaperCyl(0.215, 0.172, 0.085, 16)}
+          position={[0, 0.075, 0.01]}
+          castShadow={castShadow}>
           <meshStandardMaterial color={capCol} roughness={0.78} />
         </mesh>
         <mesh
+          geometry={prims.capBrimHemi}
           position={[0, -0.01, -0.175]}
           rotation={[0.2, 0, 0]}
           scale={[1.05, 0.25, 0.78]}
           castShadow={castShadow}>
-          <sphereGeometry
-            args={[0.16, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5]}
-          />
           <meshStandardMaterial
             color="#09090b"
             roughness={0.28}
@@ -4731,12 +4812,16 @@ function SculptedHeadgear({
           />
         </mesh>
         {/* Cycle 13: Couture Gold Braided Chin-Cord & Crown Piping on Officer Caps! */}
-        <mesh position={[0, 0.01, -0.112]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.145, 0.0085, 8, 22, Math.PI]} />
+        <mesh
+          geometry={getSharedCharTorus(0.145, 0.0085, 6, 18, Math.PI)}
+          position={[0, 0.01, -0.112]}
+          rotation={[Math.PI / 2, 0, 0]}>
           <meshStandardMaterial color="#facc15" metalness={0.88} roughness={0.2} />
         </mesh>
-        <mesh position={[0, 0.114, 0.01]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.205, 0.006, 6, 24]} />
+        <mesh
+          geometry={getSharedCharTorus(0.205, 0.006, 6, 20)}
+          position={[0, 0.114, 0.01]}
+          rotation={[Math.PI / 2, 0, 0]}>
           <meshStandardMaterial
             color={headgear === 'director_cap' ? '#fde047' : '#cbd5e1'}
             metalness={0.84}
@@ -4745,10 +4830,9 @@ function SculptedHeadgear({
         </mesh>
         {/* Ornate Emblem Crest + Ruby/Gold Center Gem */}
         <mesh
-          geometry={isFeminine ? heartBroochGeo : undefined}
+          geometry={isFeminine ? heartBroochGeo : prims.octa}
           position={[0, 0.062, -0.188]}
-          scale={isFeminine ? [1.25, 1.25, 1.1] : [1, 1, 1]}>
-          {!isFeminine && <octahedronGeometry args={[0.042, 0]} />}
+          scale={isFeminine ? [1.25, 1.25, 1.1] : [0.042, 0.042, 0.042]}>
           <meshStandardMaterial
             color={headgear === 'inspector_cap' ? '#ef4444' : '#eab308'}
             emissive={headgear === 'inspector_cap' ? '#7f1d1d' : '#713f12'}
@@ -4764,8 +4848,9 @@ function SculptedHeadgear({
   if (headgear === 'boss_headband') {
     return (
       <group position={[0, -0.07, 0]} scale={[s, s, s]}>
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.178, 0.026, 8, 22]} />
+        <mesh
+          geometry={getSharedCharTorus(0.178, 0.026, 8, 20)}
+          rotation={[Math.PI / 2, 0, 0]}>
           <meshStandardMaterial color="#dc2626" roughness={0.78} />
         </mesh>
       </group>
@@ -4776,9 +4861,9 @@ function SculptedHeadgear({
     // Cycle 38: Sparkling Princess Diamond & Pearl Crystal Tiara Crown!
     return (
       <group position={[0, 0.012, -0.025]} rotation={[-0.14, 0, 0]} scale={[s, s, s]}>
-        {/* Sculpted arched filigree gold headband */}
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.156, 0.01, 8, 28, Math.PI]} />
+        <mesh
+          geometry={getSharedCharTorus(0.156, 0.01, 6, 22, Math.PI)}
+          rotation={[Math.PI / 2, 0, 0]}>
           <meshStandardMaterial
             color="#fde047"
             emissive="#a16207"
@@ -4787,7 +4872,6 @@ function SculptedHeadgear({
             roughness={0.12}
           />
         </mesh>
-        {/* 5 Rising Crystal-Tipped Tiara Spires with Central Ruby/Rose Heart Gem! */}
         {[
           [-0.58, 0.048, 0.011],
           [-0.28, 0.078, 0.014],
@@ -4799,18 +4883,22 @@ function SculptedHeadgear({
           const sz = -Math.cos(ang) * 0.156;
           return (
             <group key={`ti_${ti}`} position={[sx, 0, sz]} rotation={[0, -ang, 0]}>
-              <mesh position={[0, h * 0.45, 0]}>
-                <coneGeometry args={[0.014, h, 4]} />
+              <mesh
+                geometry={prims.cone4}
+                position={[0, h * 0.45, 0]}
+                scale={[0.014, h, 0.014]}>
                 <meshStandardMaterial color="#facc15" metalness={0.94} roughness={0.14} />
               </mesh>
-              <mesh position={[0, h * 0.96, -0.005]}>
-                <octahedronGeometry args={[gemR, 0]} />
-                <meshPhysicalMaterial
+              <mesh
+                geometry={prims.octa}
+                position={[0, h * 0.96, -0.005]}
+                scale={gemR}>
+                <meshStandardMaterial
                   color={ti === 2 ? '#fb7185' : '#fff1f2'}
                   emissive={ti === 2 ? '#f43f5e' : '#fbcfe8'}
                   emissiveIntensity={0.75}
-                  roughness={0.08}
-                  clearcoat={1.0}
+                  roughness={0.14}
+                  metalness={0.3}
                 />
               </mesh>
             </group>
@@ -4821,11 +4909,11 @@ function SculptedHeadgear({
   }
 
   if (headgear === 'floral_crown') {
-    // Cycle 38: Dreamy Sakura & Rose Blossom Princess Floral Wreath Crown!
     return (
       <group position={[0, 0.002, 0.005]} rotation={[-0.08, 0, 0]} scale={[s, s, s]}>
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.178, 0.012, 8, 28]} />
+        <mesh
+          geometry={getSharedCharTorus(0.178, 0.012, 6, 22)}
+          rotation={[Math.PI / 2, 0, 0]}>
           <meshStandardMaterial color="#15803d" roughness={0.68} />
         </mesh>
         {[0, 1, 2, 3, 4, 5, 6, 7].map((fi) => {
@@ -4840,10 +4928,10 @@ function SculptedHeadgear({
                 return (
                   <mesh
                     key={pi}
+                    geometry={prims.sphereLow}
                     position={[Math.cos(pa) * 0.02, Math.sin(pa) * 0.02, -0.008]}
-                    scale={[1.05, 0.85, 0.48]}>
-                    <sphereGeometry args={[0.015, 8, 6]} />
-                    <meshPhysicalMaterial
+                    scale={[0.0158, 0.0128, 0.0072]}>
+                    <meshStandardMaterial
                       color={col}
                       emissive={col}
                       emissiveIntensity={0.22}
@@ -4852,8 +4940,10 @@ function SculptedHeadgear({
                   </mesh>
                 );
               })}
-              <mesh position={[0, 0, -0.014]}>
-                <sphereGeometry args={[0.01, 8, 8]} />
+              <mesh
+                geometry={prims.sphereLow}
+                position={[0, 0, -0.014]}
+                scale={0.01}>
                 <meshStandardMaterial color="#fde047" metalness={0.78} roughness={0.22} />
               </mesh>
             </group>
@@ -4864,38 +4954,40 @@ function SculptedHeadgear({
   }
 
   if (headgear === 'beret') {
-    // Cycle 13: Adorable Tilted Parisian Beret + Top Stem + Woven Headband + Satin Ribbon Bow & Pearl Brooch!
     const beretCol = customColor ?? '#f472b6';
     return (
       <group
         position={[0.015, 0.042, 0.012]}
         rotation={[0.1, 0, 0.22]}
         scale={[s, s, s]}>
-        {/* Woven beret headband trim */}
-        <mesh position={[0, -0.028, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.158, 0.014, 8, 24]} />
+        <mesh
+          geometry={getSharedCharTorus(0.158, 0.014, 6, 20)}
+          position={[0, -0.028, 0]}
+          rotation={[Math.PI / 2, 0, 0]}>
           <meshStandardMaterial color="#831843" roughness={0.72} />
         </mesh>
-        {/* Puffed Parisian beret crown */}
-        <mesh scale={[1.16, 0.44, 1.12]} castShadow={castShadow}>
-          <sphereGeometry args={[0.19, 22, 14]} />
-          <meshPhysicalMaterial color={beretCol} roughness={0.78} sheen={0.62} />
+        <mesh
+          geometry={prims.sphere}
+          scale={[0.22, 0.0836, 0.2128]}>
+          <meshStandardMaterial color={beretCol} roughness={0.78} />
         </mesh>
-        {/* Cute top beret stem */}
-        <mesh position={[0, 0.088, 0]} rotation={[0.15, 0, 0.2]}>
-          <cylinderGeometry args={[0.008, 0.012, 0.036, 8]} />
+        <mesh
+          geometry={getSharedCharTaperCyl(0.008, 0.012, 0.036, 6)}
+          position={[0, 0.088, 0]}
+          rotation={[0.15, 0, 0.2]}>
           <meshStandardMaterial color={beretCol} roughness={0.8} />
         </mesh>
-        {/* Side Satin Ribbon Bow & Pearl Charm! */}
         <group position={[-0.145, -0.005, -0.105]} rotation={[0.1, 0.75, 0.18]} scale={[0.72, 0.72, 0.72]}>
           <mesh geometry={bowLoopGeo} scale={[-1, 1, 1]}>
-            <meshPhysicalMaterial color="#fff1f2" roughness={0.38} sheen={0.85} side={THREE.DoubleSide} />
+            <meshStandardMaterial color="#fff1f2" roughness={0.38} side={THREE.DoubleSide} />
           </mesh>
           <mesh geometry={bowLoopGeo}>
-            <meshPhysicalMaterial color="#fff1f2" roughness={0.38} sheen={0.85} side={THREE.DoubleSide} />
+            <meshStandardMaterial color="#fff1f2" roughness={0.38} side={THREE.DoubleSide} />
           </mesh>
-          <mesh position={[0, 0, -0.012]}>
-            <sphereGeometry args={[0.018, 8, 8]} />
+          <mesh
+            geometry={prims.sphereLow}
+            position={[0, 0, -0.012]}
+            scale={0.018}>
             <meshStandardMaterial color="#fde047" metalness={0.9} roughness={0.16} />
           </mesh>
         </group>
@@ -4907,38 +4999,46 @@ function SculptedHeadgear({
     const isGold = headgear === 'vip_top_hat';
     return (
       <group position={[0, 0.02, 0]} scale={[s, s, s]}>
-        <mesh castShadow={castShadow}>
-          <cylinderGeometry args={[0.26, 0.26, 0.028, 22]} />
+        <mesh
+          geometry={prims.cyl}
+          scale={[0.26, 0.028, 0.26]}
+          castShadow={castShadow}>
           <meshStandardMaterial
             color={isGold ? '#a16207' : '#1e1b4b'}
             metalness={isGold ? 0.72 : 0.08}
             roughness={isGold ? 0.34 : 0.72}
           />
         </mesh>
-        <mesh position={[0, 0.15, 0]} castShadow={castShadow}>
-          <cylinderGeometry args={[0.165, 0.15, 0.28, 22]} />
+        <mesh
+          geometry={getSharedCharTaperCyl(0.165, 0.15, 0.28, 16)}
+          position={[0, 0.15, 0]}
+          castShadow={castShadow}>
           <meshStandardMaterial
             color={isGold ? '#eab308' : '#4c1d95'}
             metalness={isGold ? 0.78 : 0.06}
             roughness={isGold ? 0.3 : 0.72}
           />
         </mesh>
-        <mesh position={[0, 0.045, 0]}>
-          <cylinderGeometry args={[0.158, 0.158, 0.042, 22]} />
+        <mesh
+          geometry={prims.cyl}
+          position={[0, 0.045, 0]}
+          scale={[0.158, 0.042, 0.158]}>
           <meshStandardMaterial
             color="#facc15"
             metalness={0.8}
             roughness={0.24}
           />
         </mesh>
-        {/* Cycle 13: Couture Rose Brooch & Sweeping Ostrich Plume Feather! */}
         <group position={[0.145, 0.075, -0.065]} rotation={[0.15, -0.5, -0.24]}>
           <mesh geometry={heartBroochGeo} scale={[0.9, 0.9, 0.9]}>
-            <meshPhysicalMaterial color="#f43f5e" emissive="#be123c" emissiveIntensity={0.35} clearcoat={0.9} />
+            <meshStandardMaterial color="#f43f5e" emissive="#be123c" emissiveIntensity={0.35} roughness={0.2} metalness={0.3} />
           </mesh>
-          <mesh position={[0.015, 0.12, 0.01]} rotation={[0.12, 0, -0.35]} scale={[0.45, 1.9, 0.22]}>
-            <sphereGeometry args={[0.075, 10, 8]} />
-            <meshPhysicalMaterial color="#fff1f2" emissive="#fbcfe8" emissiveIntensity={0.22} roughness={0.5} />
+          <mesh
+            geometry={prims.sphereLow}
+            position={[0.015, 0.12, 0.01]}
+            rotation={[0.12, 0, -0.35]}
+            scale={[0.0338, 0.1425, 0.0165]}>
+            <meshStandardMaterial color="#fff1f2" emissive="#fbcfe8" emissiveIntensity={0.22} roughness={0.5} />
           </mesh>
         </group>
       </group>
@@ -4948,15 +5048,17 @@ function SculptedHeadgear({
   if (headgear === 'chef_toque') {
     return (
       <group position={[0, 0.02, 0]} scale={[s, s, s]}>
-        <mesh position={[0, 0.06, 0]} castShadow={castShadow}>
-          <cylinderGeometry args={[0.18, 0.165, 0.16, 16]} />
+        <mesh
+          geometry={getSharedCharTaperCyl(0.18, 0.165, 0.16, 14)}
+          position={[0, 0.06, 0]}
+          castShadow={castShadow}>
           <meshStandardMaterial color="#f8fafc" roughness={0.85} />
         </mesh>
         <mesh
+          geometry={prims.sphere}
           position={[0, 0.19, 0]}
-          scale={[1.1, 0.85, 1.1]}
+          scale={[0.209, 0.1615, 0.209]}
           castShadow={castShadow}>
-          <sphereGeometry args={[0.19, 14, 12]} />
           <meshStandardMaterial color="#ffffff" roughness={0.85} />
         </mesh>
       </group>
@@ -4964,25 +5066,34 @@ function SculptedHeadgear({
   }
 
   if (headgear === 'detective_cap' || headgear === 'reporter_fedora') {
-    // Cycle 96: Tailored Noir Fedora with Ribbon Band, Gold Pin & Press Card!
     const col = headgear === 'detective_cap' ? '#44403c' : '#92400e';
     return (
       <group position={[0, 0.02, 0]} rotation={[0.08, 0, -0.06]} scale={[s, s, s]}>
-        <mesh castShadow={castShadow} scale={[1.0, 1.0, 1.12]}>
-          <cylinderGeometry args={[0.255, 0.265, 0.022, 22]} />
+        <mesh
+          geometry={getSharedCharTaperCyl(0.255, 0.265, 0.022, 18)}
+          castShadow={castShadow}
+          scale={[1.0, 1.0, 1.12]}>
           <meshStandardMaterial color="#1c1917" roughness={0.74} />
         </mesh>
-        <mesh position={[0, 0.075, 0]} castShadow={castShadow} scale={[0.96, 1.0, 1.08]}>
-          <cylinderGeometry args={[0.148, 0.174, 0.135, 22]} />
+        <mesh
+          geometry={getSharedCharTaperCyl(0.148, 0.174, 0.135, 18)}
+          position={[0, 0.075, 0]}
+          castShadow={castShadow}
+          scale={[0.96, 1.0, 1.08]}>
           <meshStandardMaterial color={col} roughness={0.74} />
         </mesh>
-        <mesh position={[0, 0.032, 0]} scale={[1.0, 1.0, 1.08]}>
-          <cylinderGeometry args={[0.172, 0.176, 0.036, 22]} />
+        <mesh
+          geometry={getSharedCharTaperCyl(0.172, 0.176, 0.036, 18)}
+          position={[0, 0.032, 0]}
+          scale={[1.0, 1.0, 1.08]}>
           <meshStandardMaterial color="#18181b" roughness={0.45} />
         </mesh>
         {headgear === 'reporter_fedora' && (
-          <mesh position={[0.14, 0.055, -0.09]} rotation={[0.1, -0.6, -0.22]}>
-            <boxGeometry args={[0.075, 0.052, 0.008]} />
+          <mesh
+            geometry={prims.box}
+            position={[0.14, 0.055, -0.09]}
+            rotation={[0.1, -0.6, -0.22]}
+            scale={[0.075, 0.052, 0.008]}>
             <meshStandardMaterial color="#fef9c3" roughness={0.6} />
           </mesh>
         )}
@@ -4991,11 +5102,11 @@ function SculptedHeadgear({
   }
 
   if (headgear === 'headphones') {
-    // Cycle 13: Cute Glowing Sakura Cat-Ear Headphones for Feminine Cast + Plush Cushions!
     return (
       <group position={[0, -0.05, 0]} scale={[s, s, s]}>
-        <mesh position={[0, 0.08, 0]}>
-          <torusGeometry args={[0.19, 0.02, 8, 22, Math.PI]} />
+        <mesh
+          geometry={getSharedCharTorus(0.19, 0.02, 6, 18, Math.PI)}
+          position={[0, 0.08, 0]}>
           <meshStandardMaterial
             color={isFeminine ? '#f472b6' : '#06b6d4'}
             roughness={0.32}
@@ -5008,12 +5119,13 @@ function SculptedHeadgear({
               key={`cat_${side}`}
               position={[side * 0.115, 0.24, 0]}
               rotation={[0, 0, -side * 0.34]}>
-              <mesh>
-                <coneGeometry args={[0.044, 0.095, 4]} />
+              <mesh geometry={prims.cone4} scale={[0.044, 0.095, 0.044]}>
                 <meshStandardMaterial color="#f472b6" roughness={0.32} />
               </mesh>
-              <mesh position={[0, -0.008, -0.018]} scale={[0.58, 0.65, 0.5]}>
-                <coneGeometry args={[0.036, 0.075, 4]} />
+              <mesh
+                geometry={prims.cone4}
+                position={[0, -0.008, -0.018]}
+                scale={[0.0209, 0.0488, 0.018]}>
                 <meshStandardMaterial
                   color="#fbcfe8"
                   emissive="#f472b6"
@@ -5024,16 +5136,17 @@ function SculptedHeadgear({
           ))}
         {[-0.19, 0.19].map((hx, i) => (
           <group key={i} position={[hx, -0.04, 0]} rotation={[0, 0, Math.PI / 2]}>
-            <mesh>
-              <cylinderGeometry args={[0.065, 0.065, 0.052, 16]} />
+            <mesh geometry={prims.cyl} scale={[0.065, 0.052, 0.065]}>
               <meshStandardMaterial
                 color={isFeminine ? '#fff1f2' : '#eab308'}
                 metalness={0.55}
                 roughness={0.26}
               />
             </mesh>
-            <mesh position={[0, hx < 0 ? -0.028 : 0.028, 0]}>
-              <cylinderGeometry args={[0.052, 0.052, 0.012, 14]} />
+            <mesh
+              geometry={prims.cyl}
+              position={[0, hx < 0 ? -0.028 : 0.028, 0]}
+              scale={[0.052, 0.012, 0.052]}>
               <meshStandardMaterial
                 color={isFeminine ? '#f472b6' : '#06b6d4'}
                 emissive={isFeminine ? '#ec4899' : '#0891b2'}
@@ -5048,8 +5161,7 @@ function SculptedHeadgear({
 
   return (
     <group position={[0, -0.125, -0.175]} scale={[s, s, s]}>
-      <mesh>
-        <boxGeometry args={[0.24, 0.068, 0.055]} />
+      <mesh geometry={prims.box} scale={[0.24, 0.068, 0.055]}>
         <meshStandardMaterial
           color="#22c55e"
           emissive="#16a34a"
@@ -5091,6 +5203,7 @@ function SculptedArm({
   heldProp?: HeldPropId;
   castShadow: boolean;
 }) {
+  const prims = useMemo(() => getSharedCharacterPrimitives(), []);
   const showBaton = toolType === 'sword' || heldProp === 'baton';
   return (
     <group>
@@ -5104,34 +5217,50 @@ function SculptedArm({
         </mesh>
       )}
       <group ref={forearmRef} position={[0, -0.3, 0]}>
-        <mesh position={[0, -0.25, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[isFeminine ? 0.039 : 0.046, isFeminine ? 0.01 : 0.013, 6, 12]} />
+        <mesh
+          geometry={getSharedCharTorus(
+            isFeminine ? 0.039 : 0.046,
+            isFeminine ? 0.01 : 0.013,
+            6,
+            12,
+          )}
+          position={[0, -0.25, 0]}
+          rotation={[Math.PI / 2, 0, 0]}>
           <meshStandardMaterial color={cuffColor} roughness={0.72} />
         </mesh>
         {hasWristwatch && (
           <group position={[0, -0.272, 0]}>
-            <mesh rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[0.044, 0.008, 6, 12]} />
+            <mesh
+              geometry={getSharedCharTorus(0.044, 0.008, 6, 12)}
+              rotation={[Math.PI / 2, 0, 0]}>
               <meshStandardMaterial color="#cbd5e1" metalness={0.94} roughness={0.14} />
             </mesh>
-            <mesh position={[0, 0, -0.046]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.02, 0.02, 0.01, 10]} />
+            <mesh
+              geometry={prims.cyl}
+              position={[0, 0, -0.046]}
+              rotation={[Math.PI / 2, 0, 0]}
+              scale={[0.02, 0.01, 0.02]}>
               <meshStandardMaterial color="#0f172a" metalness={0.8} roughness={0.18} />
             </mesh>
           </group>
         )}
         {isFullDetail && isFeminine && (
           <>
-            <mesh position={[0, -0.264, 0]}>
-              <cylinderGeometry args={[0.038, 0.052, 0.028, 12, 1, true]} />
+            <mesh
+              geometry={getSharedCharTaperCyl(0.038, 0.052, 0.028, 12, true)}
+              position={[0, -0.264, 0]}>
               <meshStandardMaterial color="#fff5f8" roughness={0.66} side={THREE.DoubleSide} />
             </mesh>
-            <mesh position={[0, -0.278, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[0.037, 0.0045, 6, 12]} />
+            <mesh
+              geometry={getSharedCharTorus(0.037, 0.0045, 6, 12)}
+              position={[0, -0.278, 0]}
+              rotation={[Math.PI / 2, 0, 0]}>
               <meshStandardMaterial color="#facc15" metalness={0.92} roughness={0.14} />
             </mesh>
-            <mesh position={[0, -0.278, -0.04]}>
-              <sphereGeometry args={[0.009, 6, 6]} />
+            <mesh
+              geometry={prims.sphereLow}
+              position={[0, -0.278, -0.04]}
+              scale={0.009}>
               <meshStandardMaterial color="#fff1f2" emissive="#fda4af" emissiveIntensity={0.42} roughness={0.16} />
             </mesh>
           </>
@@ -5141,72 +5270,82 @@ function SculptedArm({
         </mesh>
         {isFullDetail && (
           <mesh
+            geometry={isFeminine ? prims.capsuleFem : prims.capsuleStd}
             position={[-side * (isFeminine ? 0.035 : 0.044), -0.314, -0.028]}
             rotation={[0.35, 0, side * 0.45]}>
-            <capsuleGeometry args={[isFeminine ? 0.0105 : 0.014, isFeminine ? 0.024 : 0.028, 4, 6]} />
             <meshStandardMaterial color={handColor} roughness={0.6} />
           </mesh>
         )}
 
         {showBaton && (
           <group position={[0, -0.34, -0.24]} rotation={[Math.PI / 2, 0, 0]}>
-            {/* Brushed Titanium Tactical Baton Shaft */}
-            <mesh castShadow={castShadow}>
-              <cylinderGeometry args={[0.026, 0.022, 0.64, 14]} />
+            <mesh
+              geometry={getSharedCharTaperCyl(0.026, 0.022, 0.64, 12)}
+              castShadow={castShadow}>
               <meshStandardMaterial
                 color="#1e293b"
                 metalness={0.68}
                 roughness={0.26}
               />
             </mesh>
-            {/* Knurled Rubber Grip Sleeve */}
-            <mesh position={[0, 0.22, 0]}>
-              <cylinderGeometry args={[0.03, 0.029, 0.19, 14]} />
+            <mesh
+              geometry={prims.cyl}
+              position={[0, 0.22, 0]}
+              scale={[0.0295, 0.19, 0.0295]}>
               <meshStandardMaterial color="#09090b" roughness={0.9} />
             </mesh>
-            {/* Brass Guard Collar & Tonfa Side Grip */}
-            <mesh position={[0, 0.12, 0]}>
-              <cylinderGeometry args={[0.038, 0.038, 0.036, 14]} />
+            <mesh
+              geometry={prims.cyl}
+              position={[0, 0.12, 0]}
+              scale={[0.038, 0.036, 0.038]}>
               <meshStandardMaterial
                 color="#facc15"
                 metalness={0.9}
                 roughness={0.18}
               />
             </mesh>
-            <mesh position={[0, 0.1, 0.085]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.016, 0.018, 0.14, 10]} />
+            <mesh
+              geometry={prims.cyl}
+              position={[0, 0.1, 0.085]}
+              rotation={[Math.PI / 2, 0, 0]}
+              scale={[0.017, 0.14, 0.017]}>
               <meshStandardMaterial color="#18181b" roughness={0.7} />
             </mesh>
-            {/* Steel Strike Tip & Pommel Lanyard Ring */}
-            <mesh position={[0, -0.31, 0]}>
-              <sphereGeometry args={[0.027, 10, 8]} />
+            <mesh
+              geometry={prims.sphere}
+              position={[0, -0.31, 0]}
+              scale={0.027}>
               <meshStandardMaterial
                 color="#cbd5e1"
                 metalness={0.92}
                 roughness={0.16}
               />
             </mesh>
-            <mesh position={[0, 0.33, 0]} rotation={[0, Math.PI / 2, 0]}>
-              <torusGeometry args={[0.022, 0.005, 6, 12]} />
+            <mesh
+              geometry={getSharedCharTorus(0.022, 0.005, 6, 12)}
+              position={[0, 0.33, 0]}
+              rotation={[0, Math.PI / 2, 0]}>
               <meshStandardMaterial color="#facc15" metalness={0.85} roughness={0.22} />
             </mesh>
           </group>
         )}
-        {/* Visible 3D Equipped Item in Right Hand (Letters / Blackmail / Bribe / Gadgets!) */}
         {!showBaton && heldProp !== 'none' && (
           <HeldItemMesh prop={heldProp} castShadow={castShadow} />
         )}
         {toolType === 'pickaxe' && (
           <group position={[0, -0.34, -0.24]} rotation={[Math.PI / 2, 0, 0]}>
-            <mesh castShadow={castShadow}>
-              <cylinderGeometry args={[0.022, 0.022, 0.68, 10]} />
+            <mesh
+              geometry={prims.cyl}
+              scale={[0.022, 0.68, 0.022]}
+              castShadow={castShadow}>
               <meshStandardMaterial color="#8B5A2B" roughness={0.78} />
             </mesh>
             <mesh
+              geometry={prims.box}
               position={[0, 0.26, 0]}
               rotation={[0, 0, Math.PI / 2]}
+              scale={[0.045, 0.44, 0.045]}
               castShadow={castShadow}>
-              <boxGeometry args={[0.045, 0.44, 0.045]} />
               <meshStandardMaterial
                 color="#94a3b8"
                 metalness={0.82}
@@ -5242,11 +5381,19 @@ function SculptedLeg({
   shinRef: React.RefObject<THREE.Group | null>;
   castShadow: boolean;
 }) {
+  const prims = useMemo(() => getSharedCharacterPrimitives(), []);
   return (
     <group>
       <group ref={shinRef} position={[0, -0.37, 0]}>
-        <mesh position={[0, -0.33, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[isFeminine ? 0.042 : 0.06, isFeminine ? 0.01 : 0.014, 6, 12]} />
+        <mesh
+          geometry={getSharedCharTorus(
+            isFeminine ? 0.042 : 0.06,
+            isFeminine ? 0.01 : 0.014,
+            6,
+            12,
+          )}
+          position={[0, -0.33, 0]}
+          rotation={[Math.PI / 2, 0, 0]}>
           <meshStandardMaterial
             color={isFeminine && hasSkirt ? '#fff5f8' : cuffColor}
             roughness={isFeminine && hasSkirt ? 0.56 : 0.82}
@@ -5254,16 +5401,21 @@ function SculptedLeg({
         </mesh>
         {isFullDetail && isFeminine && (
           <>
-            <mesh position={[0, -0.312, 0]}>
-              <cylinderGeometry args={[0.056, 0.042, 0.032, 12, 1, true]} />
+            <mesh
+              geometry={getSharedCharTaperCyl(0.056, 0.042, 0.032, 12, true)}
+              position={[0, -0.312, 0]}>
               <meshStandardMaterial color="#fff5f8" roughness={0.62} side={THREE.DoubleSide} />
             </mesh>
-            <mesh position={[0, -0.348, -0.008]} rotation={[Math.PI / 2 + 0.24, 0, 0.26]}>
-              <torusGeometry args={[0.044, 0.005, 6, 12]} />
+            <mesh
+              geometry={getSharedCharTorus(0.044, 0.005, 6, 12)}
+              position={[0, -0.348, -0.008]}
+              rotation={[Math.PI / 2 + 0.24, 0, 0.26]}>
               <meshStandardMaterial color={accentColor} roughness={0.34} />
             </mesh>
-            <mesh position={[0, -0.348, -0.008]} rotation={[Math.PI / 2 + 0.24, 0, -0.26]}>
-              <torusGeometry args={[0.044, 0.005, 6, 12]} />
+            <mesh
+              geometry={getSharedCharTorus(0.044, 0.005, 6, 12)}
+              position={[0, -0.348, -0.008]}
+              rotation={[Math.PI / 2 + 0.24, 0, -0.26]}>
               <meshStandardMaterial color={accentColor} roughness={0.34} />
             </mesh>
           </>
@@ -5278,8 +5430,10 @@ function SculptedLeg({
           </mesh>
           {isFullDetail && isFeminine && (
             <>
-              <mesh position={[0, -0.044, -0.006]}>
-                <boxGeometry args={[0.074, 0.011, 0.228]} />
+              <mesh
+                geometry={prims.box}
+                position={[0, -0.044, -0.006]}
+                scale={[0.074, 0.011, 0.228]}>
                 <meshStandardMaterial color="#e11d48" roughness={0.28} metalness={0.18} />
               </mesh>
               <group position={[0, 0.018, -0.032]} scale={[0.44, 0.44, 0.44]}>
@@ -5289,16 +5443,20 @@ function SculptedLeg({
                 <mesh geometry={bowLoopGeo}>
                   <meshStandardMaterial color={accentColor} roughness={0.38} side={THREE.DoubleSide} />
                 </mesh>
-                <mesh position={[0, 0, -0.01]}>
-                  <sphereGeometry args={[0.02, 6, 6]} />
+                <mesh
+                  geometry={prims.sphereLow}
+                  position={[0, 0, -0.01]}
+                  scale={0.02}>
                   <meshStandardMaterial color="#fde047" metalness={0.92} roughness={0.16} />
                 </mesh>
               </group>
             </>
           )}
           {!isFeminine && (
-            <mesh position={[0, -0.038, -0.008]}>
-              <boxGeometry args={[0.142, 0.022, 0.285]} />
+            <mesh
+              geometry={prims.box}
+              position={[0, -0.038, -0.008]}
+              scale={[0.142, 0.022, 0.285]}>
               <meshStandardMaterial color="#f1f5f9" roughness={0.76} />
             </mesh>
           )}
@@ -5310,7 +5468,7 @@ function SculptedLeg({
 
 /**
  * High-Detail Visible 3D Equipped Item held in the player's right hand during
- * Over-the-Shoulder & 1st-Person gameplay!
+ * Over-the-Shoulder & 1st-Person gameplay! (100% shared module-level geometries!)
  */
 function HeldItemMesh({
   prop,
@@ -5319,85 +5477,64 @@ function HeldItemMesh({
   prop: Exclude<HeldPropId, 'none' | 'baton'>;
   castShadow: boolean;
 }) {
+  const prims = useMemo(() => getSharedCharacterPrimitives(), []);
   const bananaGeo = useMemo(() => getSculptedBananaGeometry(), []);
 
   if (prop === 'extort') {
-    // Top-Secret Manila Blackmail Dossier with Tab, Peeking Polaroid Photo, Brass Clip & Crimson Band!
     return (
       <group position={[0, -0.34, -0.15]} rotation={[0.45, 0.15, 0]}>
-        <mesh castShadow={castShadow}>
-          <boxGeometry args={[0.21, 0.024, 0.27]} />
+        <mesh geometry={prims.box} scale={[0.21, 0.024, 0.27]} castShadow={castShadow}>
           <meshStandardMaterial color="#d97706" roughness={0.78} />
         </mesh>
-        {/* Folder index tab */}
-        <mesh position={[-0.06, 0, -0.145]}>
-          <boxGeometry args={[0.08, 0.02, 0.03]} />
+        <mesh geometry={prims.box} position={[-0.06, 0, -0.145]} scale={[0.08, 0.02, 0.03]}>
           <meshStandardMaterial color="#b45309" roughness={0.8} />
         </mesh>
-        {/* White inner document sheet stack */}
-        <mesh position={[0.008, 0.005, 0.005]}>
-          <boxGeometry args={[0.195, 0.018, 0.245]} />
+        <mesh geometry={prims.box} position={[0.008, 0.005, 0.005]} scale={[0.195, 0.018, 0.245]}>
           <meshStandardMaterial color="#f8fafc" roughness={0.85} />
         </mesh>
-        {/* Peeking Glossy Scandal Polaroid Photo + Brass Paperclip */}
         <group position={[0.03, 0.018, -0.05]} rotation={[0, 0.24, 0]}>
-          <mesh>
-            <boxGeometry args={[0.095, 0.006, 0.11]} />
+          <mesh geometry={prims.box} scale={[0.095, 0.006, 0.11]}>
             <meshStandardMaterial color="#ffffff" roughness={0.3} />
           </mesh>
-          <mesh position={[0, 0.004, -0.008]}>
-            <boxGeometry args={[0.078, 0.004, 0.074]} />
+          <mesh geometry={prims.box} position={[0, 0.004, -0.008]} scale={[0.078, 0.004, 0.074]}>
             <meshStandardMaterial color="#1e293b" roughness={0.2} metalness={0.2} />
           </mesh>
         </group>
-        {/* Crimson "TOP SECRET" Stamp Band */}
-        <mesh position={[0, 0.016, 0.045]}>
-          <boxGeometry args={[0.214, 0.007, 0.056]} />
-          <meshStandardMaterial
-            color="#dc2626"
-            emissive="#7f1d1d"
-            emissiveIntensity={0.35}
-          />
+        <mesh geometry={prims.box} position={[0, 0.016, 0.045]} scale={[0.214, 0.007, 0.056]}>
+          <meshStandardMaterial color="#dc2626" emissive="#7f1d1d" emissiveIntensity={0.35} />
         </mesh>
       </group>
     );
   }
 
   if (prop === 'bribe_deal') {
-    // Sleek Underworld Leather Attaché Briefcase with Curved Handle, Brass Corner Guards & Twin Locks!
     return (
       <group position={[0, -0.39, -0.06]} rotation={[0.15, 0, 0]}>
-        <mesh castShadow={castShadow}>
-          <boxGeometry args={[0.095, 0.23, 0.32]} />
+        <mesh geometry={prims.box} scale={[0.095, 0.23, 0.32]} castShadow={castShadow}>
           <meshStandardMaterial color="#18181b" roughness={0.38} metalness={0.22} />
         </mesh>
-        {/* Arched Carry Handle */}
-        <mesh position={[0, 0.125, 0]} rotation={[0, Math.PI / 2, 0]}>
-          <torusGeometry args={[0.048, 0.01, 8, 14, Math.PI]} />
+        <mesh
+          geometry={getSharedCharTorus(0.048, 0.01, 6, 14, Math.PI)}
+          position={[0, 0.125, 0]}
+          rotation={[0, Math.PI / 2, 0]}>
           <meshStandardMaterial color="#27272a" roughness={0.45} />
         </mesh>
-        {/* Dual Gold Combination Locks */}
         {[-0.085, 0.085].map((lz, i) => (
-          <mesh key={i} position={[0, 0.115, lz]}>
-            <boxGeometry args={[0.104, 0.028, 0.036]} />
+          <mesh key={i} geometry={prims.box} position={[0, 0.115, lz]} scale={[0.104, 0.028, 0.036]}>
             <meshStandardMaterial color="#facc15" metalness={0.9} roughness={0.18} />
           </mesh>
         ))}
-        {/* 4 Brass Corner Guards */}
         {[
           [-0.1, -0.145],
           [-0.1, 0.145],
           [0.1, -0.145],
           [0.1, 0.145],
         ].map(([cy, cz], i) => (
-          <mesh key={i} position={[0, cy, cz]}>
-            <boxGeometry args={[0.102, 0.038, 0.038]} />
+          <mesh key={i} geometry={prims.box} position={[0, cy, cz]} scale={[0.102, 0.038, 0.038]}>
             <meshStandardMaterial color="#eab308" metalness={0.88} roughness={0.2} />
           </mesh>
         ))}
-        {/* Subtle Peeking Mint Banknote Corner */}
-        <mesh position={[0, 0.06, -0.16]} rotation={[0, 0, 0.22]}>
-          <boxGeometry args={[0.012, 0.055, 0.04]} />
+        <mesh geometry={prims.box} position={[0, 0.06, -0.16]} rotation={[0, 0, 0.22]} scale={[0.012, 0.055, 0.04]}>
           <meshStandardMaterial color="#4ade80" roughness={0.6} />
         </mesh>
       </group>
@@ -5423,13 +5560,13 @@ function HeldItemMesh({
             emissiveIntensity={0.12}
           />
         </mesh>
-        {/* Woody stem crown & tip */}
-        <mesh position={[-0.14, 0.09, 0]} rotation={[0, 0, 0.45]}>
-          <cylinderGeometry args={[0.01, 0.014, 0.038, 8]} />
+        <mesh
+          geometry={getSharedCharTaperCyl(0.01, 0.014, 0.038, 8)}
+          position={[-0.14, 0.09, 0]}
+          rotation={[0, 0, 0.45]}>
           <meshStandardMaterial color="#713f12" roughness={0.85} />
         </mesh>
-        <mesh position={[0.17, 0.095, 0]}>
-          <sphereGeometry args={[0.012, 6, 6]} />
+        <mesh geometry={prims.sphereLow} position={[0.17, 0.095, 0]} scale={0.012}>
           <meshStandardMaterial color="#451a03" roughness={0.9} />
         </mesh>
       </group>
@@ -5437,8 +5574,6 @@ function HeldItemMesh({
   }
 
   if (prop === 'camera') {
-    // Parent forearm is flexed forward ~+1.48 rad (+85° around +X), so counter-rotate -1.46 rad
-    // so the telephoto lens aims dead-ahead (-Z), flash sits on top (+Y), and rear LCD faces the player (+Z)!
     return (
       <group position={[-0.072, -0.355, -0.052]} rotation={[-1.46, 0.04, 0]}>
         <DetailedPressCamera scale={1.12} castShadow={castShadow} />
@@ -5449,31 +5584,25 @@ function HeldItemMesh({
   if (prop === 'megaphone') {
     return (
       <group position={[0, -0.34, -0.2]} rotation={[Math.PI / 2, 0, 0]}>
-        {/* Flared Bullhorn Cone + Protective Rubber Rim */}
-        <mesh castShadow={castShadow}>
-          <coneGeometry args={[0.125, 0.28, 18, 1, true]} />
-          <meshStandardMaterial
-            color="#f43f5e"
-            roughness={0.34}
-            side={THREE.DoubleSide}
-          />
+        <mesh geometry={prims.coneOpen} scale={[0.125, 0.28, 0.125]} castShadow={castShadow}>
+          <meshStandardMaterial color="#f43f5e" roughness={0.34} side={THREE.DoubleSide} />
         </mesh>
-        <mesh position={[0, -0.135, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.126, 0.012, 8, 20]} />
+        <mesh
+          geometry={getSharedCharTorus(0.126, 0.012, 6, 18)}
+          position={[0, -0.135, 0]}
+          rotation={[Math.PI / 2, 0, 0]}>
           <meshStandardMaterial color="#18181b" roughness={0.65} />
         </mesh>
-        {/* Inner Acoustic Cone Cap */}
-        <mesh position={[0, -0.02, 0]}>
-          <sphereGeometry args={[0.042, 10, 8]} />
+        <mesh geometry={prims.sphere} position={[0, -0.02, 0]} scale={0.042}>
           <meshStandardMaterial color="#f8fafc" roughness={0.35} />
         </mesh>
-        {/* Rear Battery Housing & Pistol Handle Grip */}
-        <mesh position={[0, 0.14, 0]} castShadow={castShadow}>
-          <cylinderGeometry args={[0.048, 0.042, 0.09, 14]} />
+        <mesh
+          geometry={getSharedCharTaperCyl(0.048, 0.042, 0.09, 12)}
+          position={[0, 0.14, 0]}
+          castShadow={castShadow}>
           <meshStandardMaterial color="#f8fafc" roughness={0.4} />
         </mesh>
-        <mesh position={[0, 0.12, 0.085]} rotation={[0.35, 0, 0]}>
-          <boxGeometry args={[0.032, 0.05, 0.12]} />
+        <mesh geometry={prims.box} position={[0, 0.12, 0.085]} rotation={[0.35, 0, 0]} scale={[0.032, 0.05, 0.12]}>
           <meshStandardMaterial color="#1e293b" roughness={0.75} />
         </mesh>
       </group>
@@ -5483,30 +5612,26 @@ function HeldItemMesh({
   if (prop === 'smoke' || prop === 'firecracker') {
     return (
       <group position={[0, -0.34, -0.13]} rotation={[0.3, 0, 0.2]}>
-        <mesh castShadow={castShadow}>
-          <cylinderGeometry args={[0.046, 0.046, 0.18, 14]} />
+        <mesh geometry={prims.cyl} scale={[0.046, 0.18, 0.046]} castShadow={castShadow}>
           <meshStandardMaterial
             color={prop === 'firecracker' ? '#dc2626' : '#ec4899'}
             roughness={0.36}
             metalness={0.18}
           />
         </mesh>
-        {/* Metallic End Caps & Center Stripe */}
-        <mesh position={[0, 0.092, 0]}>
-          <cylinderGeometry args={[0.048, 0.048, 0.018, 14]} />
+        <mesh geometry={prims.cyl} position={[0, 0.092, 0]} scale={[0.048, 0.018, 0.048]}>
           <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.22} />
         </mesh>
-        <mesh position={[0, 0, 0]}>
-          <cylinderGeometry args={[0.048, 0.048, 0.032, 14]} />
+        <mesh geometry={prims.cyl} scale={[0.048, 0.032, 0.048]}>
           <meshStandardMaterial color="#facc15" roughness={0.4} />
         </mesh>
-        {/* Brass Pull-Ring / Sizzling Fuse Spark */}
-        <mesh position={[0.03, 0.115, 0]} rotation={[0, 0, 0.4]}>
-          <torusGeometry args={[0.022, 0.005, 6, 12]} />
+        <mesh
+          geometry={getSharedCharTorus(0.022, 0.005, 6, 12)}
+          position={[0.03, 0.115, 0]}
+          rotation={[0, 0, 0.4]}>
           <meshStandardMaterial color="#facc15" metalness={0.9} roughness={0.18} />
         </mesh>
-        <mesh position={[0, 0.125, 0]}>
-          <octahedronGeometry args={[0.022, 0]} />
+        <mesh geometry={prims.octa} position={[0, 0.125, 0]} scale={0.022}>
           <meshBasicMaterial color="#fef08a" />
         </mesh>
       </group>
@@ -5516,25 +5641,24 @@ function HeldItemMesh({
   if (prop === 'snack') {
     return (
       <group position={[0, -0.34, -0.13]}>
-        <mesh castShadow={castShadow}>
-          <cylinderGeometry args={[0.105, 0.1, 0.095, 16]} />
+        <mesh geometry={getSharedCharTaperCyl(0.105, 0.1, 0.095, 14)} castShadow={castShadow}>
           <meshStandardMaterial color="#fef3c7" roughness={0.38} />
         </mesh>
-        <mesh position={[0, 0.048, 0]} castShadow={castShadow}>
-          <cylinderGeometry args={[0.112, 0.112, 0.026, 16]} />
+        <mesh geometry={prims.cyl} position={[0, 0.048, 0]} scale={[0.112, 0.026, 0.112]} castShadow={castShadow}>
           <meshStandardMaterial color="#f59e0b" roughness={0.32} />
         </mesh>
-        <mesh position={[0, 0.015, 0]}>
-          <boxGeometry args={[0.23, 0.105, 0.026]} />
+        <mesh geometry={prims.box} position={[0, 0.015, 0]} scale={[0.23, 0.105, 0.026]}>
           <meshStandardMaterial color="#e11d48" roughness={0.4} />
         </mesh>
-        <mesh position={[0, 0.015, 0]}>
-          <boxGeometry args={[0.026, 0.105, 0.23]} />
+        <mesh geometry={prims.box} position={[0, 0.015, 0]} scale={[0.026, 0.105, 0.23]}>
           <meshStandardMaterial color="#e11d48" roughness={0.4} />
         </mesh>
         {[-0.028, 0.028].map((bx, i) => (
-          <mesh key={i} position={[bx, 0.072, 0]} rotation={[0, 0, bx < 0 ? 0.4 : -0.4]}>
-            <torusGeometry args={[0.025, 0.009, 6, 12]} />
+          <mesh
+            key={i}
+            geometry={getSharedCharTorus(0.025, 0.009, 6, 12)}
+            position={[bx, 0.072, 0]}
+            rotation={[0, 0, bx < 0 ? 0.4 : -0.4]}>
             <meshStandardMaterial color="#f43f5e" roughness={0.35} />
           </mesh>
         ))}
@@ -5542,7 +5666,6 @@ function HeldItemMesh({
     );
   }
 
-  // Sleek Flat Folded Stationery Envelope (Canvas-textured V-flap + subtle wax seal, ZERO 3D pyramid cone!)
   const envKind: 'love' | 'gossip' | 'promo' | 'fan_mail' | 'breakup' =
     prop === 'gossip' || prop === 'promo' || prop === 'fan_mail' || prop === 'breakup'
       ? prop
@@ -5561,22 +5684,25 @@ function HeldItemMesh({
 
   return (
     <group position={[0, -0.33, -0.14]} rotation={[0.45, 0.14, 0]}>
-      {/* Slim Stationery Envelope Body */}
-      <mesh>
-        <boxGeometry args={[0.21, 0.01, 0.142]} />
+      <mesh geometry={prims.box} scale={[0.21, 0.01, 0.142]}>
         <meshStandardMaterial color={envEdgeColor} roughness={0.62} />
       </mesh>
-      {/* Top & Bottom Crisp Printed Folded Flap + Heart Wax Seal Surfaces */}
-      <mesh position={[0, 0.0062, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[0.208, 0.14]} />
+      <mesh
+        geometry={prims.plane}
+        position={[0, 0.0062, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        scale={[0.208, 0.14, 1]}>
         <meshStandardMaterial
           map={envTex ?? undefined}
           color={envTex ? '#ffffff' : envEdgeColor}
           roughness={0.58}
         />
       </mesh>
-      <mesh position={[0, -0.0062, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[0.208, 0.14]} />
+      <mesh
+        geometry={prims.plane}
+        position={[0, -0.0062, 0]}
+        rotation={[Math.PI / 2, 0, 0]}
+        scale={[0.208, 0.14, 1]}>
         <meshStandardMaterial
           map={envTex ?? undefined}
           color={envTex ? '#ffffff' : envEdgeColor}

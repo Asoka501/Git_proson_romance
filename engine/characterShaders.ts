@@ -92,7 +92,10 @@ float cNdotV = clamp(abs(dot(cNorm, cViewDir)), 0.0, 1.0);
 float cRim = pow(1.0 - cNdotV, 2.25);
 // Cycle 20: Ethereal Velvet-Silk Rim + Translucent Backlit Hem Glow!
 float cBacklit = smoothstep(0.15, 0.85, 1.0 - cNdotV) * 0.14;
-gl_FragColor.rgb += uRimColor * (cRim * uRimStrength * 1.18 + cBacklit * uRimStrength);
+// v8.2 Steam Stylized Comic-Noir Contour Pop (crisp dark ink edge + bright cel rim!)
+float cInkEdge = smoothstep(0.28, 0.08, cNdotV);
+gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.32, cInkEdge * 0.52);
+gl_FragColor.rgb += uRimColor * (cRim * uRimStrength * 1.38 + cBacklit * uRimStrength);
 #include <dithering_fragment>`,
       );
   };
@@ -160,7 +163,9 @@ float hBand1 = exp(-pow((hElev + hZig - 0.56) / 0.14, 2.0));
 float hBand2 = exp(-pow((hElev - hZig * 0.6 - 0.24) / 0.20, 2.0));
 float hRing = (hBand1 * 0.85 + hBand2 * 0.28) * smoothstep(0.22, 0.9, hNdotV);
 vec3 hPastelRim = mix(uHairSheenColor, vec3(0.95, 0.92, 0.98), 0.35);
-gl_FragColor.rgb += uHairSheenColor * (hRing * uHairSheenStr * 0.72) + hPastelRim * (hRim * uHairRimStr * 0.85 + hTipAiry * uHairRimStr * 0.16);
+float hInkEdge = smoothstep(0.26, 0.07, hNdotV);
+gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.35, hInkEdge * 0.45);
+gl_FragColor.rgb += uHairSheenColor * (hRing * uHairSheenStr * 0.78) + hPastelRim * (hRim * uHairRimStr * 1.05 + hTipAiry * uHairRimStr * 0.18);
 #include <dithering_fragment>`,
       );
   };
@@ -205,6 +210,6 @@ gl_FragColor.rgb += sWarmLift + uSkinRimColor * (sRim * uSkinRimStr * 1.1) + vec
   };
 }
 
-export const CACHE_KEY_CLOTH_FLOW = () => 'pr_cloth_flow_v4';
-export const CACHE_KEY_HAIR_SILK = () => 'pr_hair_silk_v4';
+export const CACHE_KEY_CLOTH_FLOW = () => 'pr_cloth_flow_v5';
+export const CACHE_KEY_HAIR_SILK = () => 'pr_hair_silk_v5';
 export const CACHE_KEY_SKIN_RIM = () => 'pr_skin_rim_v4';

@@ -347,25 +347,7 @@ const WallProp = React.memo(function WallProp({
             <boxGeometry args={[0.72, 0.22, 0.04]} />
             <meshStandardMaterial color="#facc15" metalness={0.6} roughness={0.35} />
           </mesh>
-          {/* Heavy Iron Prison Bars */}
-          {Array.from({length: Math.max(4, Math.floor(w * 1.35))}).map(
-            (_, idx, arr) => {
-              const frac = arr.length > 1 ? idx / (arr.length - 1) - 0.5 : 0;
-              return (
-                <mesh
-                  key={idx}
-                  position={[frac * (w - 0.45), h / 2, 0]}
-                  castShadow>
-                  <cylinderGeometry args={[0.062, 0.062, h - 0.3, 10]} />
-                  <meshStandardMaterial
-                    color="#cbd5e1"
-                    metalness={0.85}
-                    roughness={0.24}
-                  />
-                </mesh>
-              );
-            },
-          )}
+          {/* Heavy Iron Prison Bars are batched across the entire stage via InstancedPrisonBars (1 draw call!) */}
         </group>
       )}
 
@@ -387,43 +369,28 @@ const WallProp = React.memo(function WallProp({
             <boxGeometry args={[w - 0.1, 0.06, d * 0.78]} />
             <meshStandardMaterial color="#334155" metalness={0.74} roughness={0.36} />
           </mesh>
-          {/* Open Steel Portal End Legs (kept at far ±0.45*w ends so underside stays visibly open for crawling!) */}
-          {[-w * 0.45, w * 0.45].map((lx, li) => (
-            <group key={li} position={[lx, 0, 0]}>
-              {[-d * 0.36, d * 0.36].map((lz, zi) => (
-                <mesh key={zi} position={[0, 0.53, lz]} castShadow>
-                  <cylinderGeometry args={[0.045, 0.048, 1.06, 8]} />
-                  <meshStandardMaterial color="#334155" metalness={0.78} roughness={0.32} />
-                </mesh>
-              ))}
-              <mesh position={[0, 0.04, 0]}>
-                <boxGeometry args={[0.16, 0.08, d * 0.82]} />
-                <meshStandardMaterial color="#1e293b" metalness={0.68} roughness={0.4} />
-              </mesh>
-            </group>
-          ))}
-          {/* Crafted Cafeteria Tabletop Props: Stainless Food Tray, Mug, Shakers & Tabloid Paper! */}
+          {/* Table steel portal legs & foot skids are batched across the entire stage via InstancedTableLegs (2 draw calls total!) */}
+          {/* Crafted Cafeteria Tabletop Props (shadow-free micro props -> lighter shadow pass!) */}
           <group position={[-w * 0.24, 1.21, -0.08]}>
-            <mesh castShadow>
+            <mesh>
               <boxGeometry args={[0.62, 0.035, 0.44]} />
               <meshStandardMaterial color="#cbd5e1" metalness={0.82} roughness={0.22} />
             </mesh>
             <mesh position={[-0.14, 0.03, 0.05]}>
-              <cylinderGeometry args={[0.09, 0.07, 0.05, 10]} />
+              <cylinderGeometry args={[0.09, 0.07, 0.05, 8]} />
               <meshStandardMaterial color="#f59e0b" roughness={0.45} />
             </mesh>
-            <mesh position={[0.16, 0.07, -0.06]} castShadow>
-              <cylinderGeometry args={[0.055, 0.05, 0.12, 10]} />
+            <mesh position={[0.16, 0.07, -0.06]}>
+              <cylinderGeometry args={[0.055, 0.05, 0.12, 8]} />
               <meshStandardMaterial color="#f8fafc" roughness={0.3} />
             </mesh>
           </group>
-          {/* Folded Newspaper Tabloid & Condiment Shakers */}
-          <mesh position={[w * 0.22, 1.21, 0.1]} rotation={[0, 0.28, 0]} castShadow>
+          <mesh position={[w * 0.22, 1.21, 0.1]} rotation={[0, 0.28, 0]}>
             <boxGeometry args={[0.52, 0.03, 0.36]} />
             <meshStandardMaterial color="#f5efe0" roughness={0.88} />
           </mesh>
-          <mesh position={[0.04, 1.25, -0.18]} castShadow>
-            <cylinderGeometry args={[0.035, 0.04, 0.12, 8]} />
+          <mesh position={[0.04, 1.25, -0.18]}>
+            <cylinderGeometry args={[0.035, 0.04, 0.12, 6]} />
             <meshStandardMaterial color="#e2e8f0" metalness={0.7} roughness={0.25} />
           </mesh>
         </group>
@@ -677,7 +644,7 @@ const WallProp = React.memo(function WallProp({
 
       {kind === 'wall' && (
         <group>
-          {/* Main PBR masonry wall */}
+          {/* Main PBR masonry wall (baseboards & coping caps are batched via InstancedWallTrims!) */}
           <mesh position={[0, h / 2, 0]} castShadow receiveShadow>
             <boxGeometry args={[w, h, d]} />
             <meshStandardMaterial
@@ -688,16 +655,6 @@ const WallProp = React.memo(function WallProp({
               roughness={wallPbr.roughness}
               metalness={wallPbr.metalness}
             />
-          </mesh>
-          {/* Architectural Baseboard (巾木) */}
-          <mesh position={[0, 0.12, 0]} receiveShadow>
-            <boxGeometry args={[w + 0.1, 0.24, d + 0.1]} />
-            <meshStandardMaterial color="#1e293b" roughness={0.78} metalness={0.2} />
-          </mesh>
-          {/* Top Concrete Coping Cap (笠木) */}
-          <mesh position={[0, h + 0.07, 0]} castShadow>
-            <boxGeometry args={[w + 0.14, 0.14, d + 0.14]} />
-            <meshStandardMaterial color="#334155" roughness={0.68} metalness={0.25} />
           </mesh>
         </group>
       )}
@@ -754,8 +711,8 @@ const SodiumLamp = React.memo(function SodiumLamp({
         <cylinderGeometry args={[0.07, 0.07, 0.32, 8]} />
         <meshStandardMaterial color="#0f172a" metalness={0.75} roughness={0.35} />
       </mesh>
-      <mesh castShadow>
-        <cylinderGeometry args={[0.26, 0.44, 0.24, 12]} />
+      <mesh>
+        <cylinderGeometry args={[0.26, 0.44, 0.24, 10]} />
         <meshStandardMaterial color="#1e293b" metalness={0.72} roughness={0.32} />
       </mesh>
       {/* Glowing sodium filament bulb */}
@@ -848,15 +805,355 @@ const PerimeterPilasters = React.memo(function PerimeterPilasters({
 
   if (count === 0) return null;
   return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, count]} castShadow>
+    <instancedMesh ref={meshRef} args={[undefined, undefined, count]}>
       <boxGeometry args={[1, 1, 1]} />
       <meshStandardMaterial color="#334155" roughness={0.78} metalness={0.22} />
     </instancedMesh>
   );
 });
 
+const barDummy = new THREE.Object3D();
+
+/** Batches EVERY vertical iron prison bar across all 'bars' walls in the stage into ONE single InstancedMesh draw call! */
+const InstancedPrisonBars = React.memo(function InstancedPrisonBars({
+  walls,
+}: {
+  walls: WallBox[];
+}) {
+  const barTransforms = useMemo(() => {
+    const out: Array<[number, number, number, number]> = [];
+    for (let wi = 0; wi < walls.length; wi++) {
+      const wall = walls[wi];
+      if (wall.kind !== 'bars') continue;
+      const n = Math.max(4, Math.floor(wall.w * 1.35));
+      for (let i = 0; i < n; i++) {
+        const frac = n > 1 ? i / (n - 1) - 0.5 : 0;
+        out.push([
+          wall.x + frac * (wall.w - 0.45),
+          wall.h * 0.5,
+          wall.z,
+          Math.max(0.4, wall.h - 0.3),
+        ]);
+      }
+    }
+    return out;
+  }, [walls]);
+
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  useEffect(() => {
+    const inst = meshRef.current;
+    if (!inst || barTransforms.length === 0) return;
+    for (let i = 0; i < barTransforms.length; i++) {
+      const [bx, by, bz, bh] = barTransforms[i];
+      barDummy.position.set(bx, by, bz);
+      barDummy.rotation.set(0, 0, 0);
+      barDummy.scale.set(1, bh, 1);
+      barDummy.updateMatrix();
+      inst.setMatrixAt(i, barDummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+  }, [barTransforms]);
+
+  if (barTransforms.length === 0) return null;
+  return (
+    <instancedMesh ref={meshRef} args={[undefined, undefined, barTransforms.length]}>
+      <cylinderGeometry args={[0.062, 0.062, 1, 8]} />
+      <meshStandardMaterial color="#cbd5e1" metalness={0.85} roughness={0.24} />
+    </instancedMesh>
+  );
+});
+
+const trimDummy = new THREE.Object3D();
+
+/** Idea #1 Static Batching: combines ALL interior wall baseboards & concrete coping caps into 2 InstancedMesh draw calls! */
+const InstancedWallTrims = React.memo(function InstancedWallTrims({
+  walls,
+}: {
+  walls: WallBox[];
+}) {
+  const solidWalls = useMemo(
+    () => walls.filter((w) => w.kind === 'wall'),
+    [walls],
+  );
+  const baseRef = useRef<THREE.InstancedMesh>(null);
+  const capRef = useRef<THREE.InstancedMesh>(null);
+
+  useEffect(() => {
+    const bInst = baseRef.current;
+    const cInst = capRef.current;
+    if (!bInst || !cInst || solidWalls.length === 0) return;
+    for (let i = 0; i < solidWalls.length; i++) {
+      const w = solidWalls[i];
+      trimDummy.rotation.set(0, 0, 0);
+      trimDummy.position.set(w.x, 0.12, w.z);
+      trimDummy.scale.set(w.w + 0.1, 0.24, w.d + 0.1);
+      trimDummy.updateMatrix();
+      bInst.setMatrixAt(i, trimDummy.matrix);
+
+      trimDummy.position.set(w.x, w.h + 0.07, w.z);
+      trimDummy.scale.set(w.w + 0.14, 0.14, w.d + 0.14);
+      trimDummy.updateMatrix();
+      cInst.setMatrixAt(i, trimDummy.matrix);
+    }
+    bInst.instanceMatrix.needsUpdate = true;
+    cInst.instanceMatrix.needsUpdate = true;
+  }, [solidWalls]);
+
+  if (solidWalls.length === 0) return null;
+  return (
+    <group>
+      <instancedMesh ref={baseRef} args={[undefined, undefined, solidWalls.length]}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#1e293b" roughness={0.78} metalness={0.2} />
+      </instancedMesh>
+      <instancedMesh ref={capRef} args={[undefined, undefined, solidWalls.length]}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#334155" roughness={0.68} metalness={0.25} />
+      </instancedMesh>
+    </group>
+  );
+});
+
+/** Idea #1 Static Batching: combines ALL cafeteria table legs & foot skids into 2 InstancedMesh draw calls! */
+const InstancedTableLegs = React.memo(function InstancedTableLegs({
+  walls,
+}: {
+  walls: WallBox[];
+}) {
+  const tables = useMemo(() => walls.filter((w) => w.kind === 'table'), [walls]);
+  const legRef = useRef<THREE.InstancedMesh>(null);
+  const skidRef = useRef<THREE.InstancedMesh>(null);
+
+  useEffect(() => {
+    const lInst = legRef.current;
+    const sInst = skidRef.current;
+    if (!lInst || !sInst || tables.length === 0) return;
+    let li = 0;
+    let si = 0;
+    for (let ti = 0; ti < tables.length; ti++) {
+      const tb = tables[ti];
+      const endOffsets = [-tb.w * 0.45, tb.w * 0.45];
+      const zOffsets = [-tb.d * 0.36, tb.d * 0.36];
+      for (let ei = 0; ei < 2; ei++) {
+        const lx = tb.x + endOffsets[ei];
+        trimDummy.rotation.set(0, 0, 0);
+        trimDummy.position.set(lx, 0.04, tb.z);
+        trimDummy.scale.set(0.16, 0.08, tb.d * 0.82);
+        trimDummy.updateMatrix();
+        sInst.setMatrixAt(si++, trimDummy.matrix);
+        for (let zi = 0; zi < 2; zi++) {
+          trimDummy.position.set(lx, 0.53, tb.z + zOffsets[zi]);
+          trimDummy.scale.set(1, 1, 1);
+          trimDummy.updateMatrix();
+          lInst.setMatrixAt(li++, trimDummy.matrix);
+        }
+      }
+    }
+    lInst.instanceMatrix.needsUpdate = true;
+    sInst.instanceMatrix.needsUpdate = true;
+  }, [tables]);
+
+  if (tables.length === 0) return null;
+  return (
+    <group>
+      <instancedMesh ref={legRef} args={[undefined, undefined, tables.length * 4]}>
+        <cylinderGeometry args={[0.045, 0.048, 1.06, 8]} />
+        <meshStandardMaterial color="#334155" metalness={0.78} roughness={0.32} />
+      </instancedMesh>
+      <instancedMesh ref={skidRef} args={[undefined, undefined, tables.length * 2]}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#1e293b" metalness={0.68} roughness={0.4} />
+      </instancedMesh>
+    </group>
+  );
+});
+
 /**
- * Sprint 2.3 — Atmospheric Horizon Haze Wall (dissolves the map boundary smoothly into the sky fog).
+ * v8.4 Lived-In Diorama Details (3 batched InstancedMesh draw calls total!):
+ *   1. Glowing emerald EXIT emergency signs mounted high along perimeter walls
+ *   2. Steel corridor trash bins tucked flush inside locker/wall corners (collision-safe!)
+ *   3. Golden pudding cups & bright red pin-up posters adding rich prison character!
+ */
+const InstancedLivedInProps = React.memo(function InstancedLivedInProps({
+  walls,
+  half,
+  wallHeight,
+}: {
+  walls: WallBox[];
+  half: number;
+  wallHeight: number;
+}) {
+  const exitSigns = useMemo(
+    () => [
+      {x: -half * 0.45, y: wallHeight - 0.65, z: -half + 0.08, ry: 0},
+      {x: half * 0.45, y: wallHeight - 0.65, z: -half + 0.08, ry: 0},
+      {x: -half + 0.08, y: wallHeight - 0.65, z: 0, ry: Math.PI / 2},
+      {x: half - 0.08, y: wallHeight - 0.65, z: 0, ry: -Math.PI / 2},
+    ],
+    [half, wallHeight],
+  );
+  const posters = useMemo(() => {
+    const out: Array<{x: number; y: number; z: number; ry: number}> = [
+      {x: -half * 0.22, y: 2.15, z: -half + 0.06, ry: 0},
+      {x: half * 0.22, y: 2.25, z: -half + 0.06, ry: 0},
+      {x: -half + 0.06, y: 2.1, z: -half * 0.35, ry: Math.PI / 2},
+      {x: half - 0.06, y: 2.1, z: half * 0.35, ry: -Math.PI / 2},
+    ];
+    for (let i = 0; i < walls.length && out.length < 10; i++) {
+      const w = walls[i];
+      if (w.kind === 'wall' && w.h >= 2.2 && w.w >= 2.2) {
+        out.push({x: w.x, y: 1.95, z: w.z + w.d * 0.5 + 0.04, ry: 0});
+      }
+    }
+    return out;
+  }, [half, walls]);
+  const puddings = useMemo(() => {
+    const out: Array<{x: number; y: number; z: number}> = [];
+    for (let i = 0; i < walls.length; i++) {
+      const w = walls[i];
+      if (w.kind === 'table') {
+        out.push({x: w.x + w.w * 0.22, y: 1.24, z: w.z - 0.14});
+        out.push({x: w.x - w.w * 0.06, y: 1.24, z: w.z + 0.12});
+      }
+    }
+    return out;
+  }, [walls]);
+
+  const exitRef = useRef<THREE.InstancedMesh>(null);
+  const posterRef = useRef<THREE.InstancedMesh>(null);
+  const puddingRef = useRef<THREE.InstancedMesh>(null);
+
+  useEffect(() => {
+    if (exitRef.current) {
+      exitSigns.forEach((es, idx) => {
+        trimDummy.position.set(es.x, es.y, es.z);
+        trimDummy.rotation.set(0, es.ry, 0);
+        trimDummy.scale.set(0.92, 0.32, 0.08);
+        trimDummy.updateMatrix();
+        exitRef.current!.setMatrixAt(idx, trimDummy.matrix);
+      });
+      exitRef.current.instanceMatrix.needsUpdate = true;
+    }
+    if (posterRef.current) {
+      posters.forEach((ps, idx) => {
+        trimDummy.position.set(ps.x, ps.y, ps.z);
+        trimDummy.rotation.set(0, ps.ry, idx % 2 === 0 ? 0.04 : -0.05);
+        trimDummy.scale.set(0.78, 1.02, 0.025);
+        trimDummy.updateMatrix();
+        posterRef.current!.setMatrixAt(idx, trimDummy.matrix);
+      });
+      posterRef.current.instanceMatrix.needsUpdate = true;
+    }
+    if (puddingRef.current && puddings.length > 0) {
+      puddings.forEach((pd, idx) => {
+        trimDummy.position.set(pd.x, pd.y, pd.z);
+        trimDummy.rotation.set(0, 0, 0);
+        trimDummy.scale.set(1, 1, 1);
+        trimDummy.updateMatrix();
+        puddingRef.current!.setMatrixAt(idx, trimDummy.matrix);
+      });
+      puddingRef.current.instanceMatrix.needsUpdate = true;
+    }
+  }, [exitSigns, posters, puddings]);
+
+  return (
+    <group>
+      <instancedMesh ref={exitRef} args={[undefined, undefined, exitSigns.length]}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial
+          color="#10b981"
+          emissive="#34d399"
+          emissiveIntensity={1.25}
+          roughness={0.2}
+        />
+      </instancedMesh>
+      <instancedMesh ref={posterRef} args={[undefined, undefined, posters.length]}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#f6eedc" roughness={0.78} />
+      </instancedMesh>
+      {puddings.length > 0 && (
+        <instancedMesh ref={puddingRef} args={[undefined, undefined, puddings.length]}>
+          <cylinderGeometry args={[0.07, 0.095, 0.11, 8]} />
+          <meshStandardMaterial color="#fbbf24" roughness={0.32} />
+        </instancedMesh>
+      )}
+    </group>
+  );
+});
+
+/**
+ * v8.5 Idea #10 — Signature Overhead 3D Stage Landmark (Ultra-lightweight 4-mesh floating centerpiece!)
+ * Instantly gives each night an unforgettable, screenshot-worthy 2026 silhouette high above gameplay (Y=5.2m, zero collision!).
+ */
+const StageCenterpieceLandmark = React.memo(function StageCenterpieceLandmark({
+  floorType,
+  isPaused,
+}: {
+  floorType: StageDefinition['floorType'];
+  isPaused: boolean;
+}) {
+  const spinRef = useRef<THREE.Group>(null);
+  useFrame(({clock}) => {
+    if (isPaused || !spinRef.current) return;
+    spinRef.current.rotation.y = clock.getElapsedTime() * 0.45;
+  });
+
+  const palette =
+    floorType === 'warden' || floorType === 'museum' || floorType === 'gold_pyramid'
+      ? {ring: '#facc15', core: '#f43f5e', glow: '#fde047'}
+      : floorType === 'undersea_dome' || floorType === 'ice_castle' || floorType === 'space_station' || floorType === 'lunar_base'
+        ? {ring: '#38bdf8', core: '#e0f2fe', glow: '#67e8f9'}
+        : floorType === 'sakura_spa' || floorType === 'sweets_factory' || floorType === 'circus_tent'
+          ? {ring: '#f472b6', core: '#fef08a', glow: '#fbcfe8'}
+          : {ring: '#f59e0b', core: '#fef08a', glow: '#fbbf24'};
+
+  return (
+    <group ref={spinRef} position={[0, 5.45, 0]}>
+      {/* Main Hanging Rotunda Chandelier / Surveillance Halo Ring */}
+      <mesh rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[2.35, 0.11, 8, 28]} />
+        <meshStandardMaterial
+          color={palette.ring}
+          emissive={palette.ring}
+          emissiveIntensity={0.65}
+          metalness={0.82}
+          roughness={0.22}
+        />
+      </mesh>
+      {/* Inner Counter-Tilted Gyro Ring */}
+      <mesh rotation={[Math.PI / 3, 0, Math.PI / 5]}>
+        <torusGeometry args={[1.45, 0.06, 6, 22]} />
+        <meshStandardMaterial
+          color={palette.glow}
+          emissive={palette.glow}
+          emissiveIntensity={0.8}
+          metalness={0.75}
+          roughness={0.2}
+        />
+      </mesh>
+      {/* Glowing Center Beacon Crystal / Prison Watch-Chandelier Core */}
+      <mesh scale={[0.55, 0.78, 0.55]}>
+        <octahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial
+          color={palette.core}
+          emissive={palette.core}
+          emissiveIntensity={1.15}
+          roughness={0.18}
+          metalness={0.4}
+        />
+      </mesh>
+      {/* Overhead Support Suspension Mast */}
+      <mesh position={[0, 1.4, 0]}>
+        <cylinderGeometry args={[0.07, 0.09, 2.8, 8]} />
+        <meshStandardMaterial color="#1e293b" metalness={0.85} roughness={0.3} />
+      </mesh>
+    </group>
+  );
+});
+
+/**
+ * Zero-Alloc Atmospheric Horizon Haze Wall: reuses 1 cached white-alpha gradient texture
+ * tinted via `color` so Blackout / Fever / Golden Time NEVER generates a CanvasTexture!
  */
 const HorizonHazeWall = React.memo(function HorizonHazeWall({
   radius,
@@ -865,11 +1162,12 @@ const HorizonHazeWall = React.memo(function HorizonHazeWall({
   radius: number;
   color: string;
 }) {
-  const hazeTex = useMemo(() => getHorizonHazeTexture(color), [color]);
+  const hazeTex = useMemo(() => getHorizonHazeTexture(), []);
   return (
     <mesh position={[0, 7.5, 0]}>
-      <cylinderGeometry args={[radius, radius, 18, 40, 1, true]} />
+      <cylinderGeometry args={[radius, radius, 18, 32, 1, true]} />
       <meshBasicMaterial
+        color={color}
         map={hazeTex}
         transparent
         side={THREE.DoubleSide}
@@ -2293,16 +2591,6 @@ const ScoopMailbox = React.memo(function ScoopMailbox({
           depthWrite={false}
         />
       </mesh>
-      {unlocked && (
-        <pointLight
-          color="#34d399"
-          intensity={26}
-          distance={12}
-          decay={1.4}
-          position={[0, 2.7, 0]}
-          castShadow={false}
-        />
-      )}
     </group>
   );
 });
@@ -3184,7 +3472,8 @@ const GrandPianoProp = React.memo(function GrandPianoProp({
   lang: Lang;
 }) {
   return (
-    <group position={[position[0], 0, position[1]]}>
+    <RigidBody type="fixed" position={[position[0], 0, position[1]]} colliders={false}>
+      <CuboidCollider args={[1.1, 0.65, 0.85]} position={[0, 0.65, 0]} />
       {/* Polished Ebony Grand Piano Body */}
       <mesh position={[0, 0.95, 0]} castShadow receiveShadow>
         <boxGeometry args={[2.1, 0.48, 1.55]} />
@@ -3231,7 +3520,7 @@ const GrandPianoProp = React.memo(function GrandPianoProp({
           </div>
         </Html>
       )}
-    </group>
+    </RigidBody>
   );
 });
 
@@ -3751,6 +4040,9 @@ export const PrisonEnvironment = React.memo(function PrisonEnvironment({
   usingTouch = false,
   celebrating,
   season = 'none',
+  extinguishers = [],
+  alarmBells = [],
+  goldenFilmRoll = null,
 }: {
   stage: StageDefinition;
   themeBg?: string;
@@ -3781,6 +4073,9 @@ export const PrisonEnvironment = React.memo(function PrisonEnvironment({
   usingTouch?: boolean;
   celebrating: boolean;
   season?: SeasonTheme;
+  extinguishers?: Array<{id: string; x: number; z: number; popped: boolean}>;
+  alarmBells?: Array<{id: string; x: number; z: number; cooldown: number; ringTimer: number}>;
+  goldenFilmRoll?: {x: number; z: number; collected: boolean} | null;
 }) {
   const floorPbr = useMemo(() => getFloorPbrSet(stage.floorType), [stage.floorType]);
   const wallPbr = useMemo(() => getWallPbrSet(stage.floorType), [stage.floorType]);
@@ -3964,14 +4259,15 @@ export const PrisonEnvironment = React.memo(function PrisonEnvironment({
         wallHeight={wallHeight}
       />
 
-      {/* Corner security watch-towers with tiered plinth, PBR masonry & beacon crown */}
+      {/* Corner security watch-towers with solid Rapier colliders + PBR masonry & beacon crown */}
       {[
         [-half, -half],
         [half, -half],
         [-half, half],
         [half, half],
       ].map(([cx, cz], idx) => (
-        <group key={idx} position={[cx, 0, cz]}>
+        <RigidBody key={idx} type="fixed" position={[cx, 0, cz]} colliders={false}>
+          <CuboidCollider args={[1.15, 2.7, 1.15]} position={[0, 2.7, 0]} />
           <mesh position={[0, 0.22, 0]} receiveShadow>
             <boxGeometry args={[2.45, 0.44, 2.45]} />
             <meshStandardMaterial color="#1e293b" roughness={0.82} />
@@ -3998,8 +4294,15 @@ export const PrisonEnvironment = React.memo(function PrisonEnvironment({
               emissiveIntensity={0.65}
             />
           </mesh>
-        </group>
+        </RigidBody>
       ))}
+
+      {/* Idea #1 Batched Static Architecture (Prison Bars + Wall Trims + Table Legs + Lived-In Details + Center Landmark!) */}
+      <InstancedPrisonBars walls={stage.walls} />
+      <InstancedWallTrims walls={stage.walls} />
+      <InstancedTableLegs walls={stage.walls} />
+      <InstancedLivedInProps walls={stage.walls} half={half} wallHeight={wallHeight} />
+      <StageCenterpieceLandmark floorType={stage.floorType} isPaused={isPaused} />
 
       {/* Interior PBR architectural obstacles */}
       {stage.walls.map((w) => (
@@ -4590,6 +4893,128 @@ export const PrisonEnvironment = React.memo(function PrisonEnvironment({
         arenaHalfSize={half}
         isPaused={isPaused}
       />
+
+      {/* v8.6 Idea #5: Interactive Red 3D CO2 Fire Extinguishers (hit/flash/bowl to pop huge white smoke screen!) */}
+      {(extinguishers ?? []).map((ext) => (
+        <group
+          key={ext.id}
+          position={[ext.x, 0, ext.z]}
+          rotation={[ext.popped ? 1.32 : 0, 0.4, ext.popped ? 0.35 : 0]}>
+          <mesh position={[0, 0.38, 0]} castShadow>
+            <cylinderGeometry args={[0.16, 0.17, 0.76, 12]} />
+            <meshStandardMaterial
+              color={ext.popped ? '#94a3b8' : '#dc2626'}
+              emissive={ext.popped ? '#000000' : '#991b1b'}
+              emissiveIntensity={ext.popped ? 0 : 0.35}
+              metalness={0.45}
+              roughness={0.32}
+            />
+          </mesh>
+          <mesh position={[0, 0.84, 0]}>
+            <cylinderGeometry args={[0.06, 0.12, 0.16, 10]} />
+            <meshStandardMaterial color="#18181b" metalness={0.7} roughness={0.3} />
+          </mesh>
+          <mesh position={[0.14, 0.72, 0]} rotation={[0, 0, -0.55]}>
+            <coneGeometry args={[0.09, 0.24, 8]} />
+            <meshStandardMaterial color="#09090b" roughness={0.5} />
+          </mesh>
+          <mesh position={[0, 0.46, 0.17]}>
+            <boxGeometry args={[0.16, 0.22, 0.02]} />
+            <meshStandardMaterial color="#fef08a" roughness={0.6} />
+          </mesh>
+          {!ext.popped && (
+            <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <ringGeometry args={[0.26, 0.36, 16]} />
+              <meshBasicMaterial
+                color="#ef4444"
+                transparent
+                opacity={0.55}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+              />
+            </mesh>
+          )}
+        </group>
+      ))}
+
+      {/* v8.9 Idea #7: Wall-Mounted Brass Emergency Alarm Bells (hit or [E] Snipe to gather guards!) */}
+      {(alarmBells ?? []).map((bl) => {
+        const ringing = bl.ringTimer > 0;
+        const ready = bl.cooldown <= 0;
+        return (
+          <group key={bl.id} position={[bl.x, 0, bl.z]}>
+            {/* Steel Mounting Post resting cleanly at Y=0 */}
+            <mesh position={[0, 0.95, 0]} castShadow>
+              <cylinderGeometry args={[0.06, 0.08, 1.9, 8]} />
+              <meshStandardMaterial color="#334155" metalness={0.75} roughness={0.35} />
+            </mesh>
+            {/* Crimson Backing Box */}
+            <mesh position={[0, 1.78, 0]}>
+              <boxGeometry args={[0.42, 0.42, 0.14]} />
+              <meshStandardMaterial color="#991b1b" roughness={0.45} />
+            </mesh>
+            {/* Brass Alarm Dome Bell */}
+            <mesh position={[0, 1.8, 0.1]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+              <cylinderGeometry args={[0.18, 0.21, 0.12, 14]} />
+              <meshStandardMaterial
+                color={ringing ? '#fef08a' : ready ? '#facc15' : '#94a3b8'}
+                emissive={ringing ? '#f59e0b' : ready ? '#ca8a04' : '#000000'}
+                emissiveIntensity={ringing ? 1.5 : ready ? 0.45 : 0}
+                metalness={0.85}
+                roughness={0.22}
+              />
+            </mesh>
+            {/* Ground ring showing ready / active sound lure */}
+            {(ready || ringing) && (
+              <mesh position={[0, 0.045, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[ringing ? 0.5 : 0.28, ringing ? 0.72 : 0.38, 18]} />
+                <meshBasicMaterial
+                  color={ringing ? '#fef08a' : '#f59e0b'}
+                  transparent
+                  opacity={ringing ? 0.9 : 0.48}
+                  side={THREE.DoubleSide}
+                  depthWrite={false}
+                />
+              </mesh>
+            )}
+          </group>
+        );
+      })}
+
+      {/* v9.0 Idea #5: Gleaming 3D Golden 35mm Film Roll Pickup (+2 Press Film!) */}
+      {goldenFilmRoll && !goldenFilmRoll.collected && (
+        <group position={[goldenFilmRoll.x, 0, goldenFilmRoll.z]}>
+          <mesh position={[0, 0.56, 0]} rotation={[0.25, 0.6, 0.18]} castShadow>
+            <cylinderGeometry args={[0.24, 0.24, 0.44, 14]} />
+            <meshStandardMaterial
+              color="#facc15"
+              emissive="#eab308"
+              emissiveIntensity={0.65}
+              metalness={0.82}
+              roughness={0.2}
+            />
+          </mesh>
+          <mesh position={[0, 0.82, 0]} rotation={[0.25, 0.6, 0.18]}>
+            <cylinderGeometry args={[0.11, 0.11, 0.12, 12]} />
+            <meshStandardMaterial color="#18181b" metalness={0.65} roughness={0.3} />
+          </mesh>
+          <mesh position={[0.24, 0.54, 0]} rotation={[0, 0, 0.12]}>
+            <boxGeometry args={[0.26, 0.28, 0.03]} />
+            <meshStandardMaterial color="#78350f" roughness={0.45} />
+          </mesh>
+          <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.42, 0.62, 20]} />
+            <meshBasicMaterial
+              color="#fde047"
+              transparent
+              opacity={0.78}
+              blending={THREE.AdditiveBlending}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+            />
+          </mesh>
+        </group>
+      )}
 
       {/* Floating dust motes */}
       <AmbientMotes arenaHalfSize={half} isPaused={isPaused} />

@@ -51,6 +51,11 @@ import {
   hasValidTargetedRomanceAction,
 } from './engine/actionExecutor';
 import {
+  computeMutatorMultiplier,
+  type MutatorId,
+} from './engine/customMutators';
+import {buildReiwaSnsComment, type RoguePerkId} from './engine/roguePerks';
+import {
   buildStageDungeonArch,
   createDungeonArchRuntime,
   mirrorStageDungeonArch,
@@ -75,9 +80,12 @@ import {
   stepVisualGuideBeams,
 } from './engine/fxCameraPipeline';
 import {
+  compose3PanelMangaScoop,
   composeTabloidNewspaperPhoto,
   evaluateViewfinderFrame,
+  type CameraLensFilter,
   type CapturedTabloidPhoto,
+  type SelfiePoseId,
   type ViewfinderEvalResult,
 } from './engine/photoScoring';
 import {stepGadgetEntitiesAndLasers} from './engine/gadgetRuntime';
@@ -131,7 +139,13 @@ import {
   type RuntimeWhoopeeTrap,
   type SimEventSink,
 } from './engine/simTypes';
-import {isFriendlyNpcRole, raycastCameraSpringArm} from './engine/spatialMath';
+import {getStageNavGrid, stepAgentAlongNavPath} from './engine/navGrid';
+import {
+  isBlockedByWalls,
+  isFriendlyNpcRole,
+  raycastCameraSpringArm,
+  resolveSolidWorldCollisionXZ,
+} from './engine/spatialMath';
 import {
   emitSoundWave,
   stepGuardDogs,
@@ -139,7 +153,10 @@ import {
   stepRoamingAnimals,
   stepSecurityCameras,
 } from './engine/stealthAi';
-import {resolveProximityContext} from './engine/targeting';
+import {
+  resolveProximityContext,
+  syncPrimaryLockOn,
+} from './engine/targeting';
 import {getText} from './i18n';
 import {InputSnapshot, useInput} from './input';
 import {PlayerAccessories3D} from './PlayerAccessories3D';
@@ -219,6 +236,7 @@ export interface SceneProps {
   touchRef: MutableRefObject<TouchState>;
   gameStateRef: MutableRefObject<GameState>;
   isPaused: boolean;
+  isTitleShowcase?: boolean;
   showWorldLabels: boolean;
   usingTouch: boolean;
   balancedLoadout: boolean;
@@ -235,6 +253,26 @@ export interface SceneProps {
   playMode: PlayMode;
   difficulty: DifficultyMode;
   challenges: ChallengeModifierId[];
+  activeMutators?: MutatorId[];
+  roguePerks?: RoguePerkId[];
+  onShowcaseCamChange?: (camIndex: number) => void;
+  onKimeKoma?: (params: {
+    title: string;
+    subtitle: string;
+    badge: string;
+    tone: 'romance' | 'bowling' | 'viral' | 'boss';
+  }) => void;
+  onSpeedlineFlash?: (tone: 'romance' | 'ambush' | 'viral') => void;
+  onLiveWipe?: SimEventSink['onLiveWipe'];
+  onBulletTimePctChange?: (pct: number) => void;
+  onIntroTargetChange?: (label: string) => void;
+  sayCheeseRequestRef?: MutableRefObject<number>;
+  onCastPhotoProgressChange?: (done: number, total: number) => void;
+  onCornerPeekChange?: (active: boolean) => void;
+  onPeepholeChange?: (active: boolean) => void;
+  onBreathSteadyChange?: (active: boolean) => void;
+  cameraLensFilter?: CameraLensFilter;
+  handItemMode?: 'camera' | 'letter';
   colorblindMode: boolean;
   targetGuideEnabled: boolean;
   mirrorMode: boolean;
@@ -277,8 +315,14 @@ export interface SceneProps {
   cameraRecenterRequestRef?: MutableRefObject<number>;
   viewfinderActive?: boolean;
   viewfinderZoomRef?: MutableRefObject<number>;
+  selfieMode?: boolean;
+  selfiePose?: SelfiePoseId;
+  onGoldenLensSecChange?: (sec: number) => void;
+  cctvCamIndex?: number;
+  fakeAlarmRequestRef?: MutableRefObject<number>;
   onViewfinderZoomChange?: (nextZoom: number) => void;
   shutterRequestRef?: MutableRefObject<number>;
+  burstShutterRequestRef?: MutableRefObject<number>;
   filmRemainingRef?: MutableRefObject<number>;
   filmUnlimited?: boolean;
   capturedPhotos?: CapturedTabloidPhoto[];
@@ -286,6 +330,7 @@ export interface SceneProps {
   onRefillFilm?: (count: number) => void;
   onViewfinderEval?: (res: ViewfinderEvalResult) => void;
   onPhotoCaptured?: (photo: CapturedTabloidPhoto) => void;
+  onBurstProgressChange?: (step: number) => void;
   playerBodyType?: BodyType;
   playerCosplay?: RareCosplayId;
   upgradesRef: MutableRefObject<UpgradeLevels>;
@@ -310,6 +355,9 @@ export interface SceneProps {
   onCycleGadget: () => void;
   onCycleLetter: () => void;
   onCycleCamera: () => void;
+  onToggleViewfinder?: () => void;
+  onToggleMap?: () => void;
+  onOpenMenu?: () => void;
   onStatsSync: (stats: PrisonStats) => void;
   onLaunchBeatChange: (label: string) => void;
   onDamageFlash: () => void;
@@ -351,6 +399,8 @@ export interface SceneProps {
     elapsedSec: number,
     zeroAlerts: boolean,
   ) => void;
+  lowGraphicsMode?: boolean;
+  ecoMode?: boolean;
   onBlackoutVisualChange: (active: boolean) => void;
   onFeverVisualChange: (active: boolean) => void;
 }
@@ -359,6 +409,8 @@ const EMPTY_GIMMICKS: NonNullable<import('./types').StageDefinition['gimmicks']>
 const EMPTY_ANIMALS: NonNullable<import('./types').StageDefinition['animals']> = [];
 const EMPTY_LASERS: NonNullable<import('./types').StageDefinition['lasers']> = [];
 const EMPTY_CAPTURED_PHOTOS: CapturedTabloidPhoto[] = [];
+const EMPTY_MUTATORS: MutatorId[] = [];
+const EMPTY_PERKS: RoguePerkId[] = [];
 
 const TINT_BG_MAP: Record<LightingTintId, string> = {
   default: '',
@@ -377,6 +429,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     touchRef,
     gameStateRef,
     isPaused,
+    isTitleShowcase = false,
     showWorldLabels,
     usingTouch,
     balancedLoadout,
@@ -393,6 +446,21 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     playMode,
     difficulty,
     challenges,
+    activeMutators = EMPTY_MUTATORS,
+    roguePerks = EMPTY_PERKS,
+    onShowcaseCamChange,
+    onKimeKoma,
+    onSpeedlineFlash,
+    onLiveWipe,
+    onBulletTimePctChange,
+    onIntroTargetChange,
+    sayCheeseRequestRef,
+    onCastPhotoProgressChange,
+    onCornerPeekChange,
+    onPeepholeChange,
+    onBreathSteadyChange,
+    cameraLensFilter = 'standard',
+    handItemMode = 'camera',
     colorblindMode,
     targetGuideEnabled,
     mirrorMode,
@@ -428,7 +496,13 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     cameraRecenterRequestRef,
     viewfinderActive = false,
     viewfinderZoomRef,
+    selfieMode = false,
+    selfiePose = 'peace',
+    onGoldenLensSecChange,
+    cctvCamIndex = -1,
+    fakeAlarmRequestRef,
     shutterRequestRef,
+    burstShutterRequestRef,
     filmRemainingRef,
     filmUnlimited = false,
     capturedPhotos = EMPTY_CAPTURED_PHOTOS,
@@ -436,6 +510,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     onRefillFilm,
     onViewfinderEval,
     onPhotoCaptured,
+    onBurstProgressChange,
     playerBodyType = 'athletic',
     playerCosplay = 'none',
     upgradesRef,
@@ -460,6 +535,9 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     onCycleGadget,
     onCycleLetter,
     onCycleCamera,
+    onToggleViewfinder,
+    onToggleMap,
+    onOpenMenu,
     onStatsSync,
     onLaunchBeatChange,
     onDamageFlash,
@@ -476,15 +554,59 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     onMvpReady,
     onDailyMissionEvent,
     onHapticPulse,
+    lowGraphicsMode = false,
+    ecoMode = false,
     onStageClearedStats,
     onBlackoutVisualChange,
     onFeverVisualChange,
   } = props;
+  const lightweight3d = lowGraphicsMode || ecoMode;
 
   const {camera, gl, scene, size} = useThree();
   const cameraRigRef = useRef(createCameraRigState());
+  const showcaseWalkRef = useRef({
+    px: 0,
+    pz: 0,
+    pHeading: 0,
+    pTurnTimer: 1.5,
+    catHeading: 0.7,
+    chickenHeading: -1.2,
+    initializedLevel: -1,
+    lastCamIdx: -1,
+    loveDemoTimer: 2.2,
+  });
   const viewfinderEvalAccumRef = useRef(0);
   const photoEditionCountRef = useRef(1);
+  const lastBulletPctRef = useRef(100);
+  const lastIntroLabelRef = useRef('');
+  const [extinguishersVisual, setExtinguishersVisual] = useState<
+    Array<{id: string; x: number; z: number; popped: boolean}>
+  >([]);
+  const lastExtPoppedRef = useRef(0);
+  const [alarmBellsVisual, setAlarmBellsVisual] = useState<
+    Array<{id: string; x: number; z: number; cooldown: number; ringTimer: number}>
+  >([]);
+  const lastBellSigRef = useRef('');
+  const [goldenFilmVisual, setGoldenFilmVisual] = useState<{
+    x: number;
+    z: number;
+    collected: boolean;
+  } | null>(null);
+  const lastCornerPeekRef = useRef(false);
+  const lastPeepholeRef = useRef(false);
+  const lastBreathSteadyRef = useRef(false);
+  const lastCastDoneRef = useRef(-1);
+  const lastGoldenLensSecRef = useRef(0);
+  // v8.8 Idea #9: Dynamic Time-of-Day Deadline Shift (Midnight -> Pre-Dawn Crimson -> Golden Magic Hour!)
+  const [dawnPhase, setDawnPhase] = useState<'midnight' | 'predawn' | 'magichour'>('midnight');
+  const initialStageTimerRef = useRef<number>(90);
+  // Wave 2 #7: 3-Shot Burst 3-Panel Manga Scoop Capture State
+  const burstStateRef = useRef<{
+    active: boolean;
+    frames: HTMLCanvasElement[];
+    bestEval: ViewfinderEvalResult | null;
+    nextTimer: number;
+  }>({active: false, frames: [], bestEval: null, nextTimer: 0});
   const langRef = useRef<Lang>(lang);
   langRef.current = lang;
   const outfitRef = useRef<PlayerOutfitId>(outfit);
@@ -545,6 +667,9 @@ const Scene = React.memo(function Scene(props: SceneProps) {
   const [nearDoorIdVisual, setNearDoorIdVisual] = useState<string | null>(null);
   const [nearShutterIdVisual, setNearShutterIdVisual] = useState<string | null>(null);
   const [nearTerminalVisual, setNearTerminalVisual] = useState(false);
+  const [hangingSignDroppedVisual, setHangingSignDroppedVisual] = useState(false);
+  const [nearSignLatchVisual, setNearSignLatchVisual] = useState(false);
+  const [nearZiplineEndVisual, setNearZiplineEndVisual] = useState<'a' | 'b' | null>(null);
   const syncArchVisual = useCallback(() => {
     const rt = dungeonRtRef.current;
     setArchVisualState({
@@ -694,6 +819,8 @@ const Scene = React.memo(function Scene(props: SceneProps) {
   const [isHurtVisual, setIsHurtVisual] = useState(false);
   const [feverVisual, setFeverVisual] = useState(false);
   const [windGustVisual, setWindGustVisual] = useState(false);
+  const [loveHandFlashVisual, setLoveHandFlashVisual] = useState(false);
+  const [snipeArcVisual, setSnipeArcVisual] = useState(false);
   const gymWindTimerRef = useRef(0);
   const [popups, setPopups] = useState<FloatingPopupItem[]>([]);
   const [speechBubbles, setSpeechBubbles] = useState<FloatingPopupItem[]>([]);
@@ -883,6 +1010,9 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       rotY: s.rotY,
       safeOpened: s.safeOpened,
       mailboxUnlocked: s.mailboxUnlocked,
+      extinguishers: s.extinguishers.map((ex) => ({...ex})),
+      alarmBells: s.alarmBells.map((bl) => ({...bl})),
+      goldenFilmRoll: s.goldenFilmRoll ? {...s.goldenFilmRoll} : null,
       npcs: npcsRef.current.map((n) => ({
         id: n.spec.id,
         name: langNow === 'en' ? n.spec.nameEn : n.spec.name,
@@ -915,6 +1045,15 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     gl.autoClearColor = true;
     gl.autoClearDepth = true;
     const s = simRef.current;
+    initialStageTimerRef.current = Math.max(30, s.timer || 90);
+    // Wave 3 #9: Apply Custom Night Mutators at Stage Start!
+    if (activeMutators.includes('iron_stealth')) {
+      s.lives = 1;
+    }
+    if (activeMutators.includes('romance_chaos')) {
+      s.roses += 2;
+      s.snacks += 2;
+    }
     onLaunchBeatChange(
       s.launchTimer > 0 ? getText(langRef.current).launchReady : '',
     );
@@ -1071,7 +1210,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         }
       }
 
-      const {points, comboMult, fameActive} = computeScoopPoints({
+      const {points: rawPoints, comboMult, fameActive} = computeScoopPoints({
         basePoints,
         tone,
         s,
@@ -1084,9 +1223,20 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         outfit: outfitRef.current,
         selectedPartner,
       });
+      const mutatorMult = computeMutatorMultiplier(activeMutators);
+      const viralFeverMult = s.viralFeverTimer > 0 ? 2.0 : 1.0;
+      const viralPerkBoost = roguePerks.includes('viral_overclock')
+        ? 1 + Math.min(0.9, (s.coupleCount + s.triangleCount) * 0.15)
+        : 1.0;
+      const points = Math.round(
+        rawPoints * mutatorMult * viralFeverMult * viralPerkBoost,
+      );
 
       if (s.chaosCarnivalTimer <= 0) {
-        s.chaosHeat = Math.min(100, s.chaosHeat + (tone === 'romance' ? 14 : 10));
+        const chaosGain =
+          (tone === 'romance' ? 14 : 10) *
+          (activeMutators.includes('romance_chaos') ? 2 : 1);
+        s.chaosHeat = Math.min(100, s.chaosHeat + chaosGain);
         if (s.chaosHeat >= 100) {
           s.chaosHeat = 0;
           s.chaosCarnivalTimer = FEEL_TUNING.chaosCarnivalDurationSec;
@@ -1145,16 +1295,54 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         gameAudio.playPowerupChime();
       }
 
+      const viralGainMult = roguePerks.includes('viral_overclock') ? 2.0 : 1.0;
       if (tone === 'romance') {
         s.readerLove = Math.min(100, s.readerLove + 26);
-        s.snsBuzz = Math.min(100, s.snsBuzz + 18);
+        s.snsBuzz = Math.min(100, s.snsBuzz + Math.round(22 * viralGainMult));
       } else if (tone === 'ambush' || tone === 'bribe') {
         s.directorRage = Math.min(100, s.directorRage + 28);
-        s.snsBuzz = Math.min(100, s.snsBuzz + 20);
+        s.snsBuzz = Math.min(100, s.snsBuzz + Math.round(20 * viralGainMult));
       } else {
         s.readerLove = Math.min(100, s.readerLove + 16);
         s.directorRage = Math.min(100, s.directorRage + 14);
-        s.snsBuzz = Math.min(100, s.snsBuzz + 22);
+        s.snsBuzz = Math.min(100, s.snsBuzz + Math.round(22 * viralGainMult));
+      }
+
+      // v8.0 Reiwa Live SNS Viral Likes, Trending Hashtag & 2x BUZZ FEVER Explosion!
+      const snsKind =
+        tone === 'romance'
+          ? 'love_letter'
+          : tone === 'ambush'
+            ? 'ambush'
+            : 'photo';
+      const snsEvt = buildReiwaSnsComment(snsKind, langRef.current);
+      s.viralLikes += Math.round(
+        snsEvt.likesDelta * (s.viralFeverTimer > 0 ? 2.2 : 1.0),
+      );
+      s.viralTrendTag = snsEvt.tag;
+      if (points >= 110 || options?.majorFlash) {
+        onLiveComment(snsEvt.text, tone);
+      }
+      if (s.snsBuzz >= 100 && s.viralFeverTimer <= 0) {
+        s.snsBuzz = 12;
+        s.viralFeverTimer = 14.0;
+        const feverEvt = buildReiwaSnsComment('viral_fever', langRef.current);
+        s.viralLikes += feverEvt.likesDelta;
+        s.viralTrendTag = feverEvt.tag;
+        gameAudio.playVictoryFanfare();
+        spawnBurst(s.px, 2.4, s.pz, '#f43f5e', 26);
+        spawnBurst(s.px, 2.7, s.pz, '#facc15', 22);
+        onLiveComment(feverEvt.text, 'romance');
+        onKimeKoma?.({
+          title: isEn
+            ? 'VIRAL BUZZ FEVER ×2.0!!'
+            : '大炎上SNSバズフィーバー 2倍!!',
+          subtitle: isEn
+            ? '#1 Worldwide Trending! ALL Scoops & Likes DOUBLED for 14s!!'
+            : '世界トレンド1位突破!! 14秒間スコア＆いいね獲得2倍!!',
+          badge: '🔥 #1 TREND',
+          tone: 'viral',
+        });
       }
 
       let extraBaroBonus = 0;
@@ -1186,6 +1374,40 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       s.lastHeadlineTone = finalTone;
 
       const [px, py, pz] = options?.popupPos ?? [s.px, 2.5, s.pz];
+      // Dopamine Polish #1: Expanding floor shockwave + Manga 3D Onomatopoeia on juicy hits!
+      if (points >= 90 || options?.majorFlash) {
+        const waveCol =
+          tone === 'romance'
+            ? '#f472b6'
+            : tone === 'ambush'
+              ? '#fb923c'
+              : tone === 'justice'
+                ? '#38bdf8'
+                : '#facc15';
+        emitSoundWave(s, px, pz, options?.majorFlash ? 7.2 : 4.2, waveCol, 0.52);
+        if (options?.majorFlash || points >= 200) {
+          onSpeedlineFlash?.(
+            tone === 'romance' ? 'romance' : tone === 'ambush' ? 'ambush' : 'viral',
+          );
+        }
+      }
+      const mangaSfx =
+        visualSfxOn && !options?.popupSuffix
+          ? tone === 'romance'
+            ? isEn
+              ? '💘SWOON!'
+              : '💘ズキューン♡'
+            : tone === 'ambush'
+              ? isEn
+                ? '💥WHAM!!'
+                : '💥バキッ!!'
+              : tone === 'bribe'
+                ? isEn
+                  ? '💰KA-CHING!'
+                  : '💰ジャリン!'
+                : ''
+          : '';
+      const suffixStr = options?.popupSuffix || mangaSfx;
       const popColor =
         tone === 'romance'
           ? 'text-pink-200 bg-pink-950/90 border-pink-400'
@@ -1198,7 +1420,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         px,
         py,
         pz,
-        `+${points}pt${options?.popupSuffix ? ` ${options.popupSuffix}` : ''}${comboMult > 1 ? ` x${comboMult}` : ''}`,
+        `+${points}pt${suffixStr ? ` ${suffixStr}` : ''}${comboMult > 1 ? ` x${comboMult}` : ''}`,
         popColor,
       );
 
@@ -1286,6 +1508,9 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     onScoopFlash,
     onRelationEvent,
     onLiveComment,
+    onKimeKoma,
+    onSpeedlineFlash,
+    onLiveWipe,
     onRadioBroadcast,
     onBingoMark,
     onAchievementEvent,
@@ -1369,6 +1594,278 @@ const Scene = React.memo(function Scene(props: SceneProps) {
   // MAIN 60Hz 9-STAGE PIPELINE LOOP (Item #21)
   // =========================================================================
   useFrame(({clock}, rawDelta) => {
+    // Opening Screen Redesign: 100% Wall-Safe, Physics-Respecting Live 3D Prison Diorama!
+    if (isTitleShowcase && gameStateRef.current.status === 'START') {
+      const demoDt = Math.min(rawDelta, 0.05);
+      const t = clock.getElapsedTime();
+      const s = simRef.current;
+      const archWalls = dungeonRtRef.current.allArchWalls;
+      const navGrid = getStageNavGrid(stage, dungeonArch.roomWalls);
+      const borderLimit = Math.max(4, stage.arenaHalfSize - 1.35);
+
+      // v8.0 Authentic Wall-Corner 4-Channel CCTV Zapping Camera (switches every 4.2s with static zap!)
+      const sw = showcaseWalkRef.current;
+      const camIdx = Math.floor(t / 4.2) % 4;
+      if (camIdx !== sw.lastCamIdx) {
+        sw.lastCamIdx = camIdx;
+        onShowcaseCamChange?.(camIdx);
+      }
+      const wallM = Math.max(6.2, stage.arenaHalfSize - 1.35);
+      const cctvMounts: Array<{
+        pos: [number, number, number];
+        look: [number, number, number];
+      }> = [
+        {pos: [wallM, 5.15, -wallM], look: [-1.8, 1.25, 1.2]},
+        {pos: [-wallM, 5.15, -wallM], look: [1.6, 1.25, 1.4]},
+        {pos: [wallM, 5.05, wallM], look: [-1.5, 1.25, -1.6]},
+        {pos: [-wallM, 5.05, wallM], look: [1.4, 1.25, -1.4]},
+      ];
+      const mount = cctvMounts[camIdx];
+      const panSweep = Math.sin(t * 0.65 + camIdx * 1.4) * 2.4;
+      camera.position.set(mount.pos[0], mount.pos[1], mount.pos[2]);
+      camera.lookAt(
+        mount.look[0] + panSweep,
+        mount.look[1],
+        mount.look[2] + panSweep * 0.45,
+      );
+
+      // Collision-checked protagonist patrol around open clear floor (ZERO wall penetration!)
+      if (sw.initializedLevel !== stage.level) {
+        sw.initializedLevel = stage.level;
+        sw.px = stage.spawnPos[0];
+        sw.pz = stage.spawnPos[1];
+        sw.pHeading = 0;
+        sw.pTurnTimer = 2.0;
+      }
+      if (playerVisualRef.current) {
+        sw.pTurnTimer -= demoDt;
+        const pSpd = 2.15;
+        const vx = -Math.sin(sw.pHeading);
+        const vz = -Math.cos(sw.pHeading);
+        const candX = sw.px + vx * pSpd * demoDt;
+        const candZ = sw.pz + vz * pSpd * demoDt;
+        const hitsBounds =
+          Math.abs(candX) > borderLimit ||
+          Math.abs(candZ) > borderLimit ||
+          Math.hypot(candX - stage.spawnPos[0], candZ - stage.spawnPos[1]) > 4.2;
+        const hitsWall = isBlockedByWalls(
+          candX,
+          candZ,
+          stage.walls,
+          0.56,
+          archWalls,
+        );
+        const hitsCart =
+          Math.abs(candX - s.cartX) < 1.25 && Math.abs(candZ - s.cartZ) < 0.95;
+        if (!hitsBounds && !hitsWall && !hitsCart) {
+          sw.px = candX;
+          sw.pz = candZ;
+          if (sw.pTurnTimer <= 0) {
+            sw.pTurnTimer = 1.8 + Math.random() * 1.4;
+            sw.pHeading += (Math.random() > 0.5 ? 1 : -1) * (0.65 + Math.random() * 0.7);
+          }
+        } else {
+          // Smoothly steer away from wall/obstacle until a clear corridor opens!
+          sw.pHeading += 1.45;
+          sw.pTurnTimer = 1.4;
+        }
+        // playerVisualRef is child of RigidBody positioned at stage.spawnPos -> apply local delta!
+        playerVisualRef.current.position.set(
+          sw.px - stage.spawnPos[0],
+          0,
+          sw.pz - stage.spawnPos[1],
+        );
+        playerVisualRef.current.rotation.y = sw.pHeading;
+        const loc = s.locomotion;
+        loc.pose = 'walk';
+        loc.speedNorm = 0.78;
+        loc.stridePhase += demoDt * 8.4;
+        loc.sneakBlend = 0;
+        loc.crawlBlend = 0;
+        loc.hipDropY = 0;
+      }
+
+      // Real A* NavMesh + Wall-Collision patrol for ALL Guards & Inmates (ZERO wall clipping!)
+      for (let i = 0; i < npcsRef.current.length; i++) {
+        const n = npcsRef.current[i];
+        const wps = n.spec.waypoints;
+        if (wps.length >= 2) {
+          const wp = wps[n.waypointIdx % wps.length];
+          if (Math.hypot(wp[0] - n.x, wp[1] - n.z) < 0.65) {
+            n.stuckTimer = 0;
+            n.waypointIdx = (n.waypointIdx + n.patrolDir + wps.length) % wps.length;
+            n.navTimer = 0;
+          } else {
+            stepAgentAlongNavPath({
+              agent: n,
+              targetX: wp[0],
+              targetZ: wp[1],
+              speed: n.spec.speed * 0.78,
+              turnRate: 6.5,
+              dt: demoDt,
+              grid: navGrid,
+              stage,
+              extraWalls: archWalls,
+              cartX: s.cartX,
+              cartZ: s.cartZ,
+              pad: 0.48,
+            });
+            if (n.stuckTimer >= 0.7) {
+              n.stuckTimer = 0;
+              n.patrolDir = n.patrolDir === 1 ? -1 : 1;
+              n.waypointIdx = (n.waypointIdx + n.patrolDir + wps.length) % wps.length;
+              n.navPath = [];
+              n.navTimer = 0;
+              n.rotY += Math.PI * 0.85;
+            }
+          }
+        }
+        const nFix = resolveSolidWorldCollisionXZ({
+          x: n.x,
+          z: n.z,
+          radius: 0.44,
+          stage,
+          extraWalls: archWalls,
+          allowCrawlUnder: false,
+        });
+        n.x = nFix.x;
+        n.z = nFix.z;
+        if (n.groupRef) {
+          n.groupRef.position.set(n.x, 0, n.z);
+          n.groupRef.rotation.y = n.rotY;
+        }
+      }
+
+      // Real A* NavMesh + Wall-Collision patrol for Guard Dogs!
+      for (let i = 0; i < dogsRef.current.length; i++) {
+        const dg = dogsRef.current[i];
+        const wps = dg.spec.waypoints;
+        if (wps.length >= 2) {
+          const wp = wps[dg.waypointIdx % wps.length];
+          if (Math.hypot(wp[0] - dg.x, wp[1] - dg.z) < 0.65) {
+            dg.stuckTimer = 0;
+            dg.waypointIdx = (dg.waypointIdx + dg.patrolDir + wps.length) % wps.length;
+            dg.navTimer = 0;
+          } else {
+            stepAgentAlongNavPath({
+              agent: dg,
+              targetX: wp[0],
+              targetZ: wp[1],
+              speed: dg.spec.speed * 0.78,
+              turnRate: 7.0,
+              dt: demoDt,
+              grid: navGrid,
+              stage,
+              extraWalls: archWalls,
+              cartX: s.cartX,
+              cartZ: s.cartZ,
+              pad: 0.44,
+            });
+            if (dg.stuckTimer >= 0.7) {
+              dg.stuckTimer = 0;
+              dg.patrolDir = dg.patrolDir === 1 ? -1 : 1;
+              dg.waypointIdx = (dg.waypointIdx + dg.patrolDir + wps.length) % wps.length;
+              dg.navPath = [];
+              dg.navTimer = 0;
+              dg.rotY += Math.PI * 0.85;
+            }
+          }
+        }
+        const dFix = resolveSolidWorldCollisionXZ({
+          x: dg.x,
+          z: dg.z,
+          radius: 0.42,
+          stage,
+          extraWalls: archWalls,
+          allowCrawlUnder: false,
+        });
+        dg.x = dFix.x;
+        dg.z = dFix.z;
+        if (dg.groupRef) {
+          dg.groupRef.position.set(dg.x, 0, dg.z);
+          dg.groupRef.rotation.y = dg.rotY;
+        }
+      }
+
+      // Collision-checked Mascot Cat & Chicken wandering (bounce cleanly off walls & furniture!)
+      const stepShowcasePet = (
+        curX: number,
+        curZ: number,
+        heading: number,
+        spd: number,
+        pad: number,
+      ): {x: number; z: number; h: number} => {
+        const nx = curX - Math.sin(heading) * spd * demoDt;
+        const nz = curZ - Math.cos(heading) * spd * demoDt;
+        if (
+          Math.abs(nx) < borderLimit &&
+          Math.abs(nz) < borderLimit &&
+          !isBlockedByWalls(nx, nz, stage.walls, pad, archWalls)
+        ) {
+          return {x: nx, z: nz, h: heading + Math.sin(t * 0.8) * 0.28 * demoDt};
+        }
+        return {x: curX, z: curZ, h: heading + 1.55};
+      };
+      const catStep = stepShowcasePet(s.catX, s.catZ, sw.catHeading, 1.85, 0.46);
+      s.catX = catStep.x;
+      s.catZ = catStep.z;
+      sw.catHeading = catStep.h;
+      if (mascotCatRef.current) {
+        mascotCatRef.current.position.set(s.catX, 0, s.catZ);
+        mascotCatRef.current.rotation.y = sw.catHeading;
+      }
+      const chStep = stepShowcasePet(
+        s.chickenX,
+        s.chickenZ,
+        sw.chickenHeading,
+        1.65,
+        0.42,
+      );
+      s.chickenX = chStep.x;
+      s.chickenZ = chStep.z;
+      sw.chickenHeading = chStep.h;
+      if (chickenRef.current) {
+        chickenRef.current.position.set(s.chickenX, 0, s.chickenZ);
+        chickenRef.current.rotation.y = sw.chickenHeading;
+      }
+
+      // Toss a visible spinning 3D Love Letter + pink heart burst in the live CCTV background every 2.8s!
+      sw.loveDemoTimer -= demoDt;
+      if (sw.loveDemoTimer <= 0 && npcsRef.current.length > 0) {
+        sw.loveDemoTimer = 2.8;
+        const targetN =
+          npcsRef.current[Math.floor(Math.random() * npcsRef.current.length)];
+        spawnFlyingProp({
+          kind: 'love_letter',
+          x: sw.px,
+          y: 1.45,
+          z: sw.pz,
+          dirX: targetN.x - sw.px,
+          dirZ: targetN.z - sw.pz,
+          power: 0.9,
+        });
+        spawnBurst(targetN.x, 1.9, targetN.z, '#f472b6', 14);
+      }
+      if (
+        stepFlyingProps(
+          flyingPropsRef.current,
+          flyingPropRefsMap.current,
+          stage.arenaHalfSize,
+          demoDt,
+          stage.walls,
+          archWalls,
+          dungeonArch,
+        )
+      ) {
+        setFlyingPropsVisual([...flyingPropsRef.current]);
+      }
+      stepInstancedParticles(particleMeshRef.current, particlesRef.current, demoDt, 3.5, 5);
+      return;
+    }
+    if (playerVisualRef.current && (playerVisualRef.current.position.x !== 0 || playerVisualRef.current.position.z !== 0)) {
+      playerVisualRef.current.position.set(0, 0, 0);
+    }
+
     if (isPaused || gameStateRef.current.status !== 'PLAYING') return;
     const body = playerBodyRef.current;
     const pVisual = playerVisualRef.current;
@@ -1470,27 +1967,31 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     }
 
     // --- Celebration Orbit Sequence (after touching Postbox/Escape Vehicle) ---
+    // v8.8 Idea #6: First 0.45s Dramatic Climax Slow-Mo + Confetti Burst + Rapid Double Shutter!
     if (s.celebrating) {
+      const totalCeleb = s.pendingNextStatus === 'VICTORY' ? 2.4 : 1.55;
+      const inClimaxSlowMo = totalCeleb - s.celebrationTimer < 0.45;
+      const fxDt = inClimaxSlowMo ? realDt * 0.34 : realDt;
       s.celebrationTimer -= realDt;
       s.shutterPulseTimer -= realDt;
       if (s.shutterPulseTimer <= 0) {
-        s.shutterPulseTimer = 0.42;
+        s.shutterPulseTimer = inClimaxSlowMo ? 0.19 : 0.42;
         gameAudio.playCameraShutter();
-        spawnBurst(s.px, 2.2, s.pz, '#ffffff', 12);
+        spawnBurst(s.px, 2.2, s.pz, '#ffffff', 14);
       }
-      if (Math.random() < 0.5) {
+      if (Math.random() < (inClimaxSlowMo ? 0.85 : 0.5)) {
         const confettiCols = ['#f472b6', '#facc15', '#38bdf8', '#34d399', '#fb7185'];
         spawnBurst(
           s.px + (Math.random() - 0.5) * 6.5,
           3.8 + Math.random() * 2.2,
           s.pz + (Math.random() - 0.5) * 6.5,
           confettiCols[Math.floor(Math.random() * confettiCols.length)],
-          4,
+          5,
         );
       }
-      stepCelebrationCamera(camera, s, stage, elapsedTime, realDt);
-      if (s.pendingNextStatus !== 'VICTORY') pVisual.rotation.y += realDt * 3.5;
-      stepInstancedParticles(particleMeshRef.current, particlesRef.current, realDt, 4.2, 7);
+      stepCelebrationCamera(camera, s, stage, elapsedTime, fxDt);
+      if (s.pendingNextStatus !== 'VICTORY') pVisual.rotation.y += fxDt * 3.8;
+      stepInstancedParticles(particleMeshRef.current, particlesRef.current, fxDt, 4.2, 7);
       if (s.celebrationTimer <= 0) {
         s.finished = true;
         setGameState((prev) => ({
@@ -1517,6 +2018,24 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     if (s.hitstopTimer > 0) {
       s.hitstopTimer = Math.max(0, s.hitstopTimer - realDt);
       dt = realDt * FEEL_TUNING.hitstopTimeScale;
+    }
+    // v8.5 Idea #1: Bullet-Time 0.28x Slow-Mo Camera Aim while [P] Viewfinder is open!
+    if (viewfinderActive) {
+      if (s.bulletTimeEnergy > 0.02) {
+        s.bulletTimeEnergy = Math.max(0, s.bulletTimeEnergy - realDt / 3.2);
+        dt *= 0.28;
+      }
+    } else if (s.bulletTimeEnergy < 1.0) {
+      s.bulletTimeEnergy = Math.min(1.0, s.bulletTimeEnergy + realDt * 0.24);
+    }
+    const btPct = Math.round(s.bulletTimeEnergy * 100);
+    if (
+      Math.abs(btPct - lastBulletPctRef.current) >= 4 ||
+      (btPct === 100 && lastBulletPctRef.current !== 100) ||
+      (btPct === 0 && lastBulletPctRef.current !== 0)
+    ) {
+      lastBulletPctRef.current = btPct;
+      onBulletTimePctChange?.(btPct);
     }
     const langNow = langRef.current;
     const isEn = langNow === 'en';
@@ -1682,6 +2201,57 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       return;
     }
 
+    // Idea #6: Control Room Post-Override Remote Fake Alarm Lure (lures all patrolling guards to far opposite wing!)
+    if (fakeAlarmRequestRef && fakeAlarmRequestRef.current > 0) {
+      fakeAlarmRequestRef.current = 0;
+      if (s.controlRoomOverridden && s.fakeAlarmCooldown <= 0) {
+        s.fakeAlarmCooldown = 22.0;
+        const half = stage.arenaHalfSize;
+        const alarmX = (s.px >= 0 ? -1 : 1) * (half - 3.4);
+        const alarmZ = (s.pz >= 0 ? -1 : 1) * (half - 3.4);
+        gameAudio.playBroadcastChime();
+        emitSoundWave(s, alarmX, alarmZ, 18.0, '#ef4444', 1.1);
+        spawnBurst(alarmX, 1.8, alarmZ, '#ef4444', 24);
+        let luredCount = 0;
+        for (let i = 0; i < npcsRef.current.length; i++) {
+          const n = npcsRef.current[i];
+          if (
+            n.mood === 'stunned' ||
+            n.mood === 'rendezvous' ||
+            n.mood === 'triangle' ||
+            n.mood === 'scuffle' ||
+            isFriendlyNpcRole(n.spec.role)
+          ) {
+            continue;
+          }
+          n.mood = 'lured';
+          n.lureTargetX = alarmX + (Math.random() - 0.5) * 2.4;
+          n.lureTargetZ = alarmZ + (Math.random() - 0.5) * 2.4;
+          n.detectGauge = 0;
+          luredCount += 1;
+        }
+        dirty.moodsDirty = true;
+        spawnPopup(
+          s.px,
+          s.py + 2.45,
+          s.pz,
+          isEn
+            ? `🚨 FAKE ALARM! LURED ${luredCount} GUARDS!`
+            : `🚨 偽警報発令!! ${luredCount}人の看守を遠方へ誘導!!`,
+          'text-amber-100 bg-red-950 border-amber-400',
+        );
+        sink.awardScoop(
+          120,
+          `【🚨監視室リモート偽警報!!】反対ウイングへ${luredCount}人の看守を一斉陽動!! +120pt!!`,
+          `[🚨CONTROL ROOM FAKE ALARM!!] Lured ${luredCount} guards to the opposite wing!! +120pt!!`,
+          'justice',
+          {countsCombo: false},
+        );
+      } else {
+        gameAudio.playErrorBuzz();
+      }
+    }
+
     // Action Gym one-tap Player Hit-React / Damage Recoil Test hook
     if (gymHurtRequestRef && gymHurtRequestRef.current > 0) {
       gymHurtRequestRef.current = 0;
@@ -1759,6 +2329,26 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     if (frameInput.cycleGadgetTriggered) onCycleGadget();
     if (frameInput.cycleLetterTriggered) onCycleLetter();
     if (frameInput.cycleCameraTriggered) onCycleCamera();
+    // Commercial Polish #6: Native PC Gamepad Right-Stick 360° Orbit + Viewfinder / Map / Pause!
+    if (Math.abs(frameInput.gamepadCameraYawDelta) > 0.0001) {
+      cameraOrbitYawRef.current += frameInput.gamepadCameraYawDelta;
+    }
+    if (Math.abs(frameInput.gamepadCameraPitchDelta) > 0.0001) {
+      cameraOrbitPitchRef.current = THREE.MathUtils.clamp(
+        cameraOrbitPitchRef.current + frameInput.gamepadCameraPitchDelta,
+        -0.55,
+        0.78,
+      );
+    }
+    if (frameInput.gamepadViewfinderTriggered) {
+      if (viewfinderActive && shutterRequestRef) {
+        shutterRequestRef.current += 1;
+      } else {
+        onToggleViewfinder?.();
+      }
+    }
+    if (frameInput.gamepadMapTriggered) onToggleMap?.();
+    if (frameInput.gamepadPauseTriggered) onOpenMenu?.();
     activeTelemetry.inputMs = performance.now() - tIn0;
 
     // --- STAGE 2: Launch Beat, Deadline Timer & Fever Trigger ---
@@ -1792,6 +2382,113 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     }
 
     s.elapsedSec += dt;
+    if (s.envTrapSetupTimer > 0) {
+      s.envTrapSetupTimer = Math.max(0, s.envTrapSetupTimer - dt);
+    }
+    // v9.5 Idea #7: Tick 10-Second Golden Lens Fever (×1.35 Photo Score!)
+    if (s.goldenLensTimer > 0) {
+      s.goldenLensTimer = Math.max(0, s.goldenLensTimer - realDt);
+    }
+    const glSecNow = Math.ceil(s.goldenLensTimer);
+    if (glSecNow !== lastGoldenLensSecRef.current) {
+      lastGoldenLensSecRef.current = glSecNow;
+      onGoldenLensSecChange?.(glSecNow);
+    }
+    // v9.0 Idea #5 + v9.5 Idea #7: Collect 3D Golden Film Roll (+2 Film & 10s Golden Lens ×1.35 Fever!)
+    if (s.goldenFilmRoll && !s.goldenFilmRoll.collected) {
+      if (Math.hypot(s.px - s.goldenFilmRoll.x, s.pz - s.goldenFilmRoll.z) < 1.38) {
+        s.goldenFilmRoll.collected = true;
+        s.goldenLensTimer = 10.0;
+        lastGoldenLensSecRef.current = 10;
+        onGoldenLensSecChange?.(10);
+        setGoldenFilmVisual({...s.goldenFilmRoll});
+        onRefillFilm?.(2);
+        gameAudio.playGoldenShotFanfare();
+        onHapticPulse([20, 14, 28]);
+        spawnBurst(s.goldenFilmRoll.x, 0.85, s.goldenFilmRoll.z, '#facc15', 26);
+        spawnPopup(
+          s.goldenFilmRoll.x,
+          2.2,
+          s.goldenFilmRoll.z,
+          isEn
+            ? '🌟 GOLDEN FILM +2 & ×1.35 LENS (10s)!!'
+            : '🌟 黄金フィルム+2 & 黄金レンズ10秒(×1.35)!!',
+          'text-stone-950 bg-amber-300 border-white',
+        );
+        sink.awardScoop(
+          140,
+          '【🌟黄金フィルム缶回収!!】フィルム+2枚補充＆10秒間ゴールデンレンズ(写真1.35倍)発動!!',
+          '[🌟GOLDEN FILM ROLL!!] +2 Film & 10s Golden Lens Fever (×1.35 Photo Score)!!',
+          'goal',
+          {countsCombo: false},
+        );
+      }
+    }
+    // v9.0 Idea #3 + v9.3 Idea #6: Viewfinder "Say Cheese! 😗" (and Director Disguise Rank 2 Official Photo Pose!)
+    if (viewfinderActive && sayCheeseRequestRef && sayCheeseRequestRef.current > 0) {
+      sayCheeseRequestRef.current = 0;
+      const isDirectorShoot = s.disguiseRank === 2;
+      if (isDirectorShoot) gameAudio.playSaluteBugle();
+      else gameAudio.playSoftWhistle();
+      emitSoundWave(s, s.px, s.pz, 12.5, isDirectorShoot ? '#facc15' : '#38bdf8', 0.72);
+      let turned = 0;
+      let saluted = 0;
+      for (let i = 0; i < npcsRef.current.length; i++) {
+        const n = npcsRef.current[i];
+        if (n.hiddenInLocker || n.mood === 'stunned') continue;
+        if (Math.hypot(n.x - s.px, n.z - s.pz) < 12.5) {
+          n.rotY = Math.atan2(s.px - n.x, s.pz - n.z) + Math.PI;
+          if (
+            isDirectorShoot &&
+            (n.spec.role === 'guard' || n.spec.role === 'warden')
+          ) {
+            n.mood = 'salute';
+            n.moodTimer = Math.max(n.moodTimer, 5.5);
+            n.turnLookTimer = 5.5;
+            n.detectGauge = 0;
+            dirty.moodsDirty = true;
+            spawnBurst(n.x, n.y + 1.9, n.z, '#facc15', 12);
+            if (saluted < 2) {
+              spawnDialogue(
+                n.x,
+                n.y + 2.95,
+                n.z,
+                '「所長の記念撮影っすか!? ビシッ🫡✨」',
+                '"Official photo with the Director?! *SALUTE* 🫡✨"',
+                'bg-amber-100 text-stone-950 border-amber-400',
+              );
+            }
+            saluted++;
+          } else {
+            n.turnLookTimer = 3.2;
+            n.reactionKind = 'surprise_jump';
+            n.reactionDuration = 0.65;
+            n.reactionTimer = 0.65;
+            spawnBurst(n.x, n.y + 1.85, n.z, '#38bdf8', 6);
+          }
+          turned++;
+        }
+      }
+      spawnPopup(
+        s.px,
+        s.py + 2.25,
+        s.pz,
+        saluted > 0
+          ? isEn
+            ? `🫡 DIRECTOR PHOTO ORDER! (${saluted} SALUTED!)`
+            : `🫡 所長命令ポーズ! (${saluted}人が敬礼カメラ目線!!)`
+          : turned > 0
+            ? isEn
+              ? `😗 SAY CHEESE! (${turned} TURNED!)`
+              : `😗 ハイチーズ! (${turned}人がカメラ目線!!)`
+            : isEn
+              ? '😗 SAY CHEESE...'
+              : '😗 ハイチーズ♪（周囲に被写体なし）',
+        saluted > 0
+          ? 'text-stone-950 bg-amber-300 border-white'
+          : 'text-cyan-100 bg-sky-950 border-cyan-300',
+      );
+    }
     if (isTimedPlayMode(playMode)) {
       const timerRate = isSurvivalScoreMode(playMode)
         ? 1.0
@@ -1803,7 +2500,18 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       if (s.timerSecondAccum >= FEEL_TUNING.timerSyncIntervalSec) {
         s.timerSecondAccum = 0;
         const wholeSec = Math.ceil(s.timer);
-        if (gameStateRef.current.timer !== wholeSec) sink.setTimeSync(wholeSec);
+        if (gameStateRef.current.timer !== wholeSec) {
+          sink.setTimeSync(wholeSec);
+          // v9.3 Idea #7: Final 10-Second Climax Countdown Tick!
+          if (wholeSec > 0 && wholeSec <= 10) {
+            gameAudio.playScoreTick(wholeSec <= 5 ? 1.15 : 0.72);
+          }
+        }
+        // v8.8 Idea #9: Dynamic Time-of-Day Deadline Shift (Midnight -> Pre-Dawn Crimson -> Golden Magic Hour!)
+        const ratio = s.timer / Math.max(30, initialStageTimerRef.current);
+        const nextDawn: 'midnight' | 'predawn' | 'magichour' =
+          ratio <= 0.25 ? 'magichour' : ratio <= 0.52 ? 'predawn' : 'midnight';
+        if (nextDawn !== dawnPhase) setDawnPhase(nextDawn);
       }
       if (s.timer <= 0) {
         if (isSurvivalScoreMode(playMode)) {
@@ -1882,6 +2590,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       dungeonArch,
       dungeonRt: dungeonRtRef.current,
       npcs: npcsRef.current,
+      dirty,
       onArchDirty: syncArchVisual,
       body,
       pVisual,
@@ -1895,6 +2604,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       effChallenges,
       lang: langNow,
       currentPlayerAnim: playerAnim,
+      cameraOrbitYaw: cameraOrbitYawRef.current,
       sink,
     });
     playerGazePosRef.current.set(
@@ -1972,6 +2682,22 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       usingTouch: frameInput.usingTouch,
       lang: langNow,
     });
+    if (s.loveHandFlashTimer > 0) {
+      s.loveHandFlashTimer = Math.max(0, s.loveHandFlashTimer - dt);
+    }
+    const loveFlashNow = s.loveHandFlashTimer > 0;
+    if (loveFlashNow !== loveHandFlashVisual) {
+      setLoveHandFlashVisual(loveFlashNow);
+    }
+    if (viewfinderActive) {
+      s.lockOnActive = false;
+      s.snipeArcActive = false;
+    } else {
+      syncPrimaryLockOn(s, prox, stage, dungeonArch);
+    }
+    if (s.snipeArcActive !== snipeArcVisual) {
+      setSnipeArcVisual(s.snipeArcActive);
+    }
     if (prox.isNearBreaker !== nearBreakerVisual) setNearBreakerVisual(prox.isNearBreaker);
     if (prox.isNearMic !== nearMicVisual) setNearMicVisual(prox.isNearMic);
     if (prox.isNearSafe !== nearSafeVisual) setNearSafeVisual(prox.isNearSafe);
@@ -1990,9 +2716,21 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     if (nextNearShId !== nearShutterIdVisual) setNearShutterIdVisual(nextNearShId);
     const nextNearTerm = Boolean(prox.nearControlTerminal);
     if (nextNearTerm !== nearTerminalVisual) setNearTerminalVisual(nextNearTerm);
+    if (s.hangingSignDropped !== hangingSignDroppedVisual) {
+      setHangingSignDroppedVisual(s.hangingSignDropped);
+    }
+    if (prox.nearSignLatch !== nearSignLatchVisual) {
+      setNearSignLatchVisual(prox.nearSignLatch);
+    }
+    if (prox.nearZiplineEnd !== nearZiplineEndVisual) {
+      setNearZiplineEndVisual(prox.nearZiplineEnd);
+    }
 
     const quickRes = executeQuickSkills({
       s,
+      stage,
+      prox,
+      pools: poolsRef.current,
       input: frameInput,
       npcs: npcsRef.current,
       dogs: dogsRef.current,
@@ -2032,6 +2770,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
           visualSfxOn,
           playMode,
           effChallenges,
+          roguePerks,
           activeDirective: activeDirectiveRef.current,
           lang: langNow,
           sink,
@@ -2057,6 +2796,8 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         executeRomanceOrGadgetAction({
           s,
           stage,
+          dungeonArch,
+          dungeonRt: dungeonRtRef.current,
           prox,
           npcs: npcsRef.current,
           dogs: dogsRef.current,
@@ -2073,6 +2814,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
           visualSfxOn,
           playMode,
           effChallenges,
+          roguePerks,
           activeDirective: activeDirectiveRef.current,
           lang: langNow,
           sink,
@@ -2109,11 +2851,14 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     activeTelemetry.nearestNpcDist = prox.nearestNpc ? prox.nearestNpcDist : 99;
 
     // --- STAGE 5: Active Gadgets, Lasers, World Events & Pickups ---
+    const closedArchWalls = dungeonRtRef.current.allArchWalls;
     stepWorldEventsAndDrops({
       dt,
       realDt,
       s,
       stage,
+      extraWalls: closedArchWalls,
+      onRefillFilm,
       input: frameInput,
       npcs: npcsRef.current,
       dogs: dogsRef.current,
@@ -2127,7 +2872,6 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       lang: langNow,
       sink,
     });
-    const closedArchWalls = dungeonRtRef.current.allArchWalls;
     stepGadgetEntitiesAndLasers({
       dt,
       elapsedTime,
@@ -2193,8 +2937,13 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       playMode,
       difficulty,
       effChallenges,
+      guardSpeedMult: activeMutators.includes('turbo_guards') ? 1.38 : 1.0,
+      cameraOrbitYaw: cameraOrbitYawRef.current,
+      roguePerks,
+      destinedPair,
       activeDirective: activeDirectiveRef.current,
       weather,
+      nightmareMode,
       colorblindMode,
       affinityMap,
       lang: langNow,
@@ -2278,9 +3027,23 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     // Hide own rig while looking through Optical 3D Viewfinder so body never clips the lens;
     // in First-Person mode keep arms/held-items visible & locked to look yaw!
     if (viewfinderActive) {
-      pVisual.visible = false;
+      // v9.4 Idea #1 + v9.5 Idea #1: Protagonist Selfie Mode with 3 Selectable Poses (Peace / Salute / Point)!
+      pVisual.visible = selfieMode && !s.isHiding;
       s.rotY = cameraOrbitYawRef.current;
-      pVisual.rotation.y = s.rotY;
+      pVisual.rotation.y =
+        selfieMode
+          ? s.rotY + (selfiePose === 'point' ? 0.24 : selfiePose === 'salute' ? -0.14 : 0.08)
+          : s.rotY;
+      if (selfieMode && !s.isHiding) {
+        s.actionStyle =
+          selfiePose === 'salute'
+            ? 'banquet_toast'
+            : selfiePose === 'point'
+              ? 'extort_threat'
+              : 'charm_kneel';
+        s.actionAnimDuration = 0.5;
+        s.actionAnimTimer = 0.22;
+      }
     } else if (!s.isHiding) {
       // Hide player torso cleanly only if wall-pin pushes shoulder camera inside < 0.92m of body!
       // Keep character solidly visible during hitReactTimer > 0 so the hurt recoil animation plays clearly!
@@ -2315,38 +3078,178 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     ) {
       setFlyingPropsVisual([...flyingPropsRef.current]);
     }
-    stepAaaGameplayCamera({
-      rig: cameraRigRef.current,
-      camera,
-      s,
-      stage,
-      extraWalls: closedArchWalls,
-      npcs: npcsRef.current,
-      width: size.width,
-      height: size.height,
-      preset: cameraPresetRef.current,
-      zoomFactor: cameraZoomRef.current,
-      orbitYawRef: cameraOrbitYawRef,
-      orbitPitchRef: cameraOrbitPitchRef,
-      orbitPitch: cameraOrbitPitchRef.current,
-      orbitVelRef: cameraOrbitVelRef,
-      shoulderSide,
-      viewfinderActive,
-      viewfinderZoom: viewfinderZoomRef?.current ?? 1.4,
-      recenterRequestRef: cameraRecenterRequestRef,
-      isSneaking: moveRes.effectiveSneaking,
-      shakeLevel,
-      elapsedTime,
-      dt,
-    });
+    // v8.6 Idea #10: Stage-Start 0.95s Telephoto Target Intro Cut (instantly skippable on any move/action!)
+    if (
+      s.introZoomTimer > 0 &&
+      (frameInput.rawMag > 0.2 ||
+        frameInput.ambushTriggered ||
+        frameInput.romanceTriggered ||
+        viewfinderActive)
+    ) {
+      s.introZoomTimer = 0;
+    }
+    if (s.introZoomTimer > 0 && s.introTargetPos) {
+      s.introZoomTimer = Math.max(0, s.introZoomTimer - realDt);
+      const [tx, ty, tz] = s.introTargetPos;
+      const introLbl = isEn
+        ? `🎯 TONIGHT'S STAR TARGET: ${s.introTargetNameEn}`
+        : `🎯 今夜の目玉スクープ被写体：${s.introTargetNameJa}`;
+      if (lastIntroLabelRef.current !== introLbl) {
+        lastIntroLabelRef.current = introLbl;
+        onIntroTargetChange?.(introLbl);
+      }
+      camera.position.lerp(
+        tempVec3.set(tx + 1.8, ty + 1.35, tz + 3.4),
+        Math.min(1, 9.5 * realDt),
+      );
+      camera.lookAt(tx, ty, tz);
+    } else {
+      if (lastIntroLabelRef.current !== '') {
+        lastIntroLabelRef.current = '';
+        onIntroTargetChange?.('');
+      }
+      stepAaaGameplayCamera({
+        rig: cameraRigRef.current,
+        camera,
+        s,
+        stage,
+        extraWalls: closedArchWalls,
+        npcs: npcsRef.current,
+        width: size.width,
+        height: size.height,
+        preset: cameraPresetRef.current,
+        zoomFactor: cameraZoomRef.current,
+        orbitYawRef: cameraOrbitYawRef,
+        orbitPitchRef: cameraOrbitPitchRef,
+        orbitPitch: cameraOrbitPitchRef.current,
+        orbitVelRef: cameraOrbitVelRef,
+        shoulderSide,
+        viewfinderActive,
+        viewfinderZoom: viewfinderZoomRef?.current ?? 1.4,
+        selfieMode,
+        cctvCamIndex,
+        recenterRequestRef: cameraRecenterRequestRef,
+        isSneaking: moveRes.effectiveSneaking,
+        shakeLevel,
+        elapsedTime,
+        dt,
+      });
+    }
 
-    // Live 3D Viewfinder Frustum AF Projection & Real Canvas Shutter Capture!
+    // Live 3D Viewfinder Frustum AF Projection, Rival Race Beat (#6) & 3-Shot Burst Manga Strip (#7)!
+    if (!viewfinderActive) {
+      s.cornerPeekActive = false;
+      if (lastCornerPeekRef.current) {
+        lastCornerPeekRef.current = false;
+        onCornerPeekChange?.(false);
+      }
+      if (lastPeepholeRef.current) {
+        lastPeepholeRef.current = false;
+        onPeepholeChange?.(false);
+      }
+      if (lastBreathSteadyRef.current) {
+        lastBreathSteadyRef.current = false;
+        onBreathSteadyChange?.(false);
+      }
+      if (burstStateRef.current.active) {
+        burstStateRef.current.active = false;
+        burstStateRef.current.frames = [];
+        burstStateRef.current.bestEval = null;
+        onBurstProgressChange?.(0);
+      }
+    }
     if (viewfinderActive) {
+      if (s.cornerPeekActive !== lastCornerPeekRef.current) {
+        lastCornerPeekRef.current = s.cornerPeekActive;
+        onCornerPeekChange?.(s.cornerPeekActive);
+      }
+      const peepNow = s.isHiding || s.inCardboardBox;
+      if (peepNow !== lastPeepholeRef.current) {
+        lastPeepholeRef.current = peepNow;
+        onPeepholeChange?.(peepNow);
+      }
+      const breathSteadyNow = moveRes.effectiveSneaking;
+      if (breathSteadyNow !== lastBreathSteadyRef.current) {
+        lastBreathSteadyRef.current = breathSteadyNow;
+        onBreathSteadyChange?.(breathSteadyNow);
+      }
+      const inSmokeNow = prox.playerInSmoke || s.blackoutTimer > 0;
+      const airborneNow =
+        s.springHopTimer > 0 || Math.abs(s.vy) > 1.2 || s.ziplineActive;
+      const nearPostboxNow =
+        s.mailboxUnlocked &&
+        Math.hypot(s.px - stage.mailboxPos[0], s.pz - stage.mailboxPos[1]) < 4.5;
+      const totalCastCount = npcsRef.current.filter(
+        (n) => n.spec.role !== 'clean_bot',
+      ).length;
+      if (lastCastDoneRef.current !== s.photographedNpcIds.length) {
+        lastCastDoneRef.current = s.photographedNpcIds.length;
+        onCastPhotoProgressChange?.(s.photographedNpcIds.length, totalCastCount);
+      }
       viewfinderEvalAccumRef.current += realDt;
       const shouldSnap = Boolean(
         shutterRequestRef && shutterRequestRef.current > 0,
       );
-      if (shouldSnap || viewfinderEvalAccumRef.current >= 0.07) {
+      const shouldStartBurst = Boolean(
+        burstShutterRequestRef &&
+          burstShutterRequestRef.current > 0 &&
+          !burstStateRef.current.active,
+      );
+      if (shouldStartBurst && burstShutterRequestRef) {
+        burstShutterRequestRef.current = 0;
+        const preEval = evaluateViewfinderFrame({
+          camera,
+          npcs: npcsRef.current,
+          flyingProps: flyingPropsRef.current,
+          stage,
+          lang: langNow,
+          secretSpotPairIds: s.secretSpotPairIds,
+          photographedIds: s.photographedNpcIds,
+          playerInCrawlCover: moveRes.inCrawlCover,
+          playerInSmoke: inSmokeNow,
+          playerAirborne: airborneNow,
+          playerInPeephole: peepNow,
+          playerSteadyBreath: breathSteadyNow,
+          selfieMode,
+          nearUnlockedPostbox: nearPostboxNow,
+        });
+        if (preEval.subjects.length === 0) {
+          // v9.0 Idea #1: Empty-Frame Film Protection!
+          gameAudio.playErrorBuzz();
+          spawnPopup(
+            s.px,
+            s.py + 2.25,
+            s.pz,
+            isEn ? '⚠️ No subject in frame! (Film saved)' : '⚠️ 被写体が枠外！（フィルム温存）',
+            'text-amber-100 bg-slate-900 border-amber-400',
+          );
+        } else if (!filmUnlimited && filmRemainingRef && filmRemainingRef.current <= 0) {
+          gameAudio.playErrorBuzz();
+          spawnPopup(
+            s.px,
+            2.3,
+            s.pz,
+            isEn
+              ? '🎞️ FILM EMPTY! Grab Golden Film / Safe / Drone (+2)!'
+              : '🎞️ フィルム切れ！黄金フィルム缶・金庫・ドローンで+2補充！',
+            'text-red-100 bg-red-950 border-red-400',
+          );
+        } else {
+          if (!filmUnlimited) onConsumeFilm?.();
+          burstStateRef.current = {
+            active: true,
+            frames: [],
+            bestEval: null,
+            nextTimer: 0,
+          };
+        }
+      }
+
+      const burstTickDue =
+        burstStateRef.current.active &&
+        (burstStateRef.current.nextTimer -= realDt) <= 0;
+
+      if (shouldSnap || burstTickDue || viewfinderEvalAccumRef.current >= 0.07) {
         viewfinderEvalAccumRef.current = 0;
         camera.updateMatrixWorld();
         const evalRes = evaluateViewfinderFrame({
@@ -2356,70 +3259,610 @@ const Scene = React.memo(function Scene(props: SceneProps) {
           stage,
           lang: langNow,
           secretSpotPairIds: s.secretSpotPairIds,
+          photographedIds: s.photographedNpcIds,
+          playerInCrawlCover: moveRes.inCrawlCover,
+          playerInSmoke: inSmokeNow,
+          playerAirborne: airborneNow,
+          playerInPeephole: peepNow,
+          playerSteadyBreath: breathSteadyNow,
+          selfieMode,
+          nearUnlockedPostbox: nearPostboxNow,
         });
         onViewfinderEval?.(evalRes);
 
-        if (shouldSnap && shutterRequestRef) {
+        // v8.5 Idea #7: Gentle Auto-Framing Assist toward primary framed subject!
+        if (evalRes.subjects.length > 0) {
+          const offX = evalRes.subjects[0].xNorm - 0.5;
+          if (Math.abs(offX) > 0.06 && Math.abs(offX) < 0.36) {
+            cameraOrbitYawRef.current -= offX * 0.42 * realDt;
+          }
+        }
+
+        // v8.0 Hypno Press Lens Perk: NPCs framed in [P] Viewfinder strike fabulous dancing poses!
+        if (roguePerks.includes('hypno_lens') && evalRes.subjects.length > 0) {
+          for (const sub of evalRes.subjects) {
+            const targetN = npcsRef.current.find((n) => n.spec.id === sub.id);
+            if (
+              targetN &&
+              targetN.mood !== 'stunned' &&
+              targetN.mood !== 'dancing' &&
+              !isFriendlyNpcRole(targetN.spec.role)
+            ) {
+              targetN.mood = 'dancing';
+              targetN.moodTimer = Math.max(targetN.moodTimer, 5.5);
+              targetN.detectGauge = 0;
+              dirty.moodsDirty = true;
+              spawnBurst(targetN.x, 1.9, targetN.z, '#c084fc', 8);
+            }
+          }
+        }
+
+        // Helper: Wave 2 #6 — Check if player beat a racing Rival Paparazzi to the hot scoop!
+        const checkRivalRaceBeat = (ev: ViewfinderEvalResult) => {
+          if (!s.rivalRaceTargetId) return;
+          const hitRivalTarget = ev.subjects.some(
+            (sub) => sub.id === s.rivalRaceTargetId,
+          );
+          if (!hitRivalTarget) return;
+          const racingRival = npcsRef.current.find(
+            (n) => n.spec.role === 'rival_paparazzi' && n.mood === 'poach',
+          );
+          if (racingRival) {
+            racingRival.mood = 'stunned';
+            racingRival.moodTimer = 7.5;
+            racingRival.poachTimer = 0;
+            dirty.moodsDirty = true;
+            gameAudio.playVictoryFanfare();
+            spawnBurst(racingRival.x, 1.9, racingRival.z, '#facc15', 22);
+            spawnDialogue(
+              racingRival.x,
+              racingRival.y + 2.95,
+              racingRival.z,
+              '「くそっ!! 一歩遅れて特ダネを先取りされたァ!! 📸💢」',
+              '"CURSES!! Beat me to the front-page shot by a split second!! 📸💢"',
+              'bg-amber-100 text-stone-950 border-amber-500',
+            );
+            sink.awardScoop(
+              240,
+              `【🏆特ダネ先取りレース勝利!!】ライバル${racingRival.spec.name}より先に現場を激写!! +240pt!!`,
+              `[🏆SCOOP RACE WON!!] Out-snapped rival ${racingRival.spec.nameEn} to the breaking scene!! +240pt!!`,
+              'justice',
+              {
+                majorFlash: true,
+                popupPos: [racingRival.x, racingRival.y + 2.4, racingRival.z],
+                popupSuffix: '🏆先取り+240!',
+              },
+            );
+          }
+        };
+
+        // Wave 2 #7: Capture 3-Shot Burst Panel Step (3 frames @ 0.26s intervals -> 3-Panel Manga Strip!)
+        if (burstTickDue && burstStateRef.current.active) {
+          gameAudio.playCameraShutter();
+          s.cameraPunch = Math.max(s.cameraPunch, 0.22);
+          onHapticPulse(16);
+          gl.render(scene, camera);
+          const snapCanvas = document.createElement('canvas');
+          snapCanvas.width = 480;
+          snapCanvas.height = 360;
+          const sctx = snapCanvas.getContext('2d');
+          if (sctx && gl.domElement.width > 0 && gl.domElement.height > 0) {
+            sctx.drawImage(gl.domElement, 0, 0, 480, 360);
+          }
+          burstStateRef.current.frames.push(snapCanvas);
+          if (
+            !burstStateRef.current.bestEval ||
+            evalRes.totalScore >= burstStateRef.current.bestEval.totalScore
+          ) {
+            burstStateRef.current.bestEval = evalRes;
+          }
+          const taken = burstStateRef.current.frames.length;
+          onBurstProgressChange?.(taken);
+          if (taken < 3) {
+            burstStateRef.current.nextTimer = 0.26;
+          } else {
+            const frames = burstStateRef.current.frames;
+            const bestEv = burstStateRef.current.bestEval ?? evalRes;
+            burstStateRef.current = {
+              active: false,
+              frames: [],
+              bestEval: null,
+              nextTimer: 0,
+            };
+            onBurstProgressChange?.(0);
+            const edNum = photoEditionCountRef.current++;
+            const stageTitle = isEn ? stage.nameEn : stage.name;
+            const dataUrl = compose3PanelMangaScoop({
+              frames,
+              bestEval: bestEv,
+              stageName: stageTitle,
+              editionNum: edNum,
+              lang: langNow,
+              lensFilter: cameraLensFilter,
+            });
+            const vantage2F = s.py > 1.35;
+            const subjectCount = bestEv.subjects.filter(
+              (sub) => !sub.id.startsWith('prop_'),
+            ).length;
+            const hasDirector = bestEv.subjects.some((sub) => {
+              const targetN = npcsRef.current.find((n) => n.spec.id === sub.id);
+              return (
+                targetN &&
+                (targetN.spec.role === 'director' ||
+                  targetN.spec.role === 'inspector_boss')
+              );
+            });
+            const stripTags = [
+              isEn ? '📖 3-PANEL COMIC STRIP' : '📖 朝刊3コマ劇画',
+              ...(isEn ? bestEv.breakdownTagsEn : bestEv.breakdownTagsJa),
+            ];
+            const photo: CapturedTabloidPhoto = {
+              id: `${Date.now()}_3p_${edNum}`,
+              dataUrl,
+              headline: isEn
+                ? `[3-PANEL COMIC] ${bestEv.headlineEn}`
+                : `【3コマ劇画】${bestEv.headlineJa}`,
+              rank: bestEv.rank,
+              score: bestEv.totalScore + 150,
+              stageName: stageTitle,
+              timestamp: new Date().toLocaleTimeString(),
+              tags: stripTags,
+              rarity: bestEv.bestRarity,
+              faceAngle: bestEv.bestFaceAngle,
+              scoreBreakdown: stripTags.slice(0, 3),
+              vantage2F,
+              subjectCount,
+              hasDirector,
+              is3PanelComic: true,
+            };
+            onPhotoCaptured?.(photo);
+            s.boardPhotoCount += 1;
+            s.boardFreshTimer = 28.0;
+            checkRivalRaceBeat(bestEv);
+            const vantageMult = s.py > 1.35 ? 1.25 : 1.0;
+            const awardPts = Math.round((bestEv.totalScore * 0.55 + 150) * vantageMult);
+            gameAudio.playFilmWind();
+            if (
+              bestEv.rank === 'S+' ||
+              (bestEv.bestRarity === 'UR' && bestEv.bestFaceAngle === 'front')
+            ) {
+              gameAudio.playGoldenShotFanfare();
+            }
+            for (const sub of bestEv.subjects) {
+              if (!sub.id.startsWith('prop_') && !s.photographedNpcIds.includes(sub.id)) {
+                s.photographedNpcIds.push(sub.id);
+              }
+              const targetN = npcsRef.current.find((n) => n.spec.id === sub.id);
+              if (targetN) {
+                targetN.photoCooldown = 7.5;
+                if (targetN.mood !== 'stunned') {
+                  targetN.reactionKind =
+                    targetN.mood === 'charmed' ||
+                    targetN.mood === 'rendezvous' ||
+                    targetN.mood === 'triangle'
+                      ? 'charmed_stagger'
+                      : 'surprise_jump';
+                  targetN.reactionDuration = 0.85;
+                  targetN.reactionTimer = 0.85;
+                  dirty.moodsDirty = true;
+                  spawnBurst(targetN.x, targetN.y + 1.75, targetN.z, '#fef08a', 6);
+                }
+              }
+            }
+            s.bestShotCount += 1;
+            sink.onCareerDelta({totalBestShots: 1});
+            sink.onDailyMissionEvent('live_snap');
+            gameAudio.playLevelUpStinger();
+            sink.awardScoop(
+              awardPts,
+              `【📖3連写・朝刊3コマ劇画!!】${bestEv.headlineJa} (+3コマボーナス!)`,
+              `[📖3-SHOT MANGA SCOOP!!] ${bestEv.headlineEn} (+Comic Strip Bonus!)`,
+              'romance',
+              {
+                majorFlash: true,
+                isFoil: bestEv.rank === 'S+' || bestEv.rank === 'S',
+                popupSuffix: `📖3コマ${bestEv.rank}!`,
+              },
+            );
+          }
+        } else if (shouldSnap && shutterRequestRef) {
           shutterRequestRef.current = 0;
-          if (!filmUnlimited && filmRemainingRef && filmRemainingRef.current <= 0) {
+          if (evalRes.subjects.length === 0) {
+            // v9.0 Idea #1: Empty-Frame Film Protection (Zero Wasted Film!)
+            gameAudio.playErrorBuzz();
+            spawnPopup(
+              s.px,
+              s.py + 2.25,
+              s.pz,
+              isEn
+                ? '⚠️ No subject in frame! (Film saved)'
+                : '⚠️ 被写体が枠外！（フィルム温存）',
+              'text-amber-100 bg-slate-900 border-amber-400',
+            );
+          } else if (!filmUnlimited && filmRemainingRef && filmRemainingRef.current <= 0) {
             gameAudio.playErrorBuzz();
             spawnPopup(
               s.px,
               2.3,
               s.pz,
               isEn
-                ? '🎞️ FILM EMPTY! Crack Safe or Drone Drop for +2!'
-                : '🎞️ フィルム切れ！金庫やドローン補給で+2補充！',
+                ? '🎞️ FILM EMPTY! Grab Golden Film / Safe / Drone (+2)!'
+                : '🎞️ フィルム切れ！黄金フィルム缶・金庫・ドローンで+2補充！',
               'text-red-100 bg-red-950 border-red-400',
             );
           } else {
+            // v9.1 Idea #9 Last-Film ×1.15 + v9.5 Idea #7 Golden Lens Fever ×1.35!
+            const isLastFilmShot =
+              !filmUnlimited && Boolean(filmRemainingRef && filmRemainingRef.current === 1);
+            const isGoldenLens = s.goldenLensTimer > 0;
+            const totalShotMult =
+              (isLastFilmShot ? 1.15 : 1.0) * (isGoldenLens ? 1.35 : 1.0);
             if (!filmUnlimited) onConsumeFilm?.();
             gameAudio.playCameraShutter();
+            gameAudio.playFilmWind();
+            if (
+              evalRes.rank === 'S+' ||
+              evalRes.doubleFaceLock ||
+              isGoldenLens ||
+              (evalRes.bestRarity === 'UR' && evalRes.bestFaceAngle === 'front')
+            ) {
+              gameAudio.playGoldenShotFanfare();
+            }
             s.cameraPunch = Math.max(s.cameraPunch, 0.28);
             onHapticPulse([18, 16, 28]);
 
             const edNum = photoEditionCountRef.current++;
             const stageTitle = isEn ? stage.nameEn : stage.name;
+            const boostedScore = Math.round(evalRes.totalScore * totalShotMult);
+            const finalEval: ViewfinderEvalResult =
+              totalShotMult > 1.01
+                ? {...evalRes, totalScore: boostedScore}
+                : evalRes;
             // Render fresh frame on-demand right before reading pixels (enables preserveDrawingBuffer: false for faster 60fps!)
             gl.render(scene, camera);
             const dataUrl = composeTabloidNewspaperPhoto({
               sourceCanvas: gl.domElement,
-              evalRes,
+              evalRes: finalEval,
               stageName: stageTitle,
               editionNum: edNum,
               lang: langNow,
+              lensFilter: cameraLensFilter,
             });
 
+            const vantage2F = s.py > 1.35;
+            const subjectCount = evalRes.subjects.filter(
+              (sub) => !sub.id.startsWith('prop_'),
+            ).length;
+            const hasDirector = evalRes.subjects.some((sub) => {
+              const targetN = npcsRef.current.find((n) => n.spec.id === sub.id);
+              return (
+                targetN &&
+                (targetN.spec.role === 'director' ||
+                  targetN.spec.role === 'inspector_boss')
+              );
+            });
+            const baseTags = isEn
+              ? [...evalRes.breakdownTagsEn]
+              : [...evalRes.breakdownTagsJa];
+            if (isGoldenLens) {
+              baseTags.unshift(isEn ? '🌟 GOLDEN LENS ×1.35' : '🌟 黄金レンズ ×1.35');
+            }
+            if (isLastFilmShot) {
+              baseTags.unshift(isEn ? '🎞️ LAST SHOT ×1.15' : '🎞️ ラスト1枚 ×1.15');
+            }
+            if (selfieMode) {
+              const pTag =
+                selfiePose === 'salute'
+                  ? isEn
+                    ? '🫡 SALUTE SELFIE'
+                    : '🫡 敬礼セルフィー'
+                  : selfiePose === 'point'
+                    ? isEn
+                      ? '👉 STAR-POINT SELFIE'
+                      : '👉 指差しセルフィー'
+                    : isEn
+                      ? '✌️ PEACE SELFIE'
+                      : '✌️ ピースセルフィー';
+              baseTags.unshift(pTag);
+            }
+            if (vantage2F) {
+              baseTags.unshift(isEn ? '🦅 2F CATWALK VANTAGE' : '🦅 2F高所アングル');
+            }
+            const filterTag =
+              cameraLensFilter === 'shojo'
+                ? isEn
+                  ? '🌸 Shojo Filter ×1.22'
+                  : '🌸 少女漫画フィルタ×1.22'
+                : cameraLensFilter === 'noir'
+                  ? isEn
+                    ? '🎞️ Noir Filter ×1.18'
+                    : '🎞️ 白黒特報フィルタ×1.18'
+                  : '';
+            const breakdownLines = [
+              ...baseTags.slice(0, 3),
+              ...(filterTag ? [filterTag] : []),
+            ].slice(0, 3);
             const photo: CapturedTabloidPhoto = {
               id: `${Date.now()}_${edNum}`,
               dataUrl,
               headline: isEn ? evalRes.headlineEn : evalRes.headlineJa,
               rank: evalRes.rank,
-              score: evalRes.totalScore,
+              score: boostedScore,
               stageName: stageTitle,
               timestamp: new Date().toLocaleTimeString(),
-              tags: isEn ? evalRes.breakdownTagsEn : evalRes.breakdownTagsJa,
+              tags: baseTags,
+              rarity: evalRes.bestRarity,
+              faceAngle: evalRes.bestFaceAngle,
+              scoreBreakdown: breakdownLines,
+              vantage2F,
+              subjectCount,
+              hasDirector,
             };
             onPhotoCaptured?.(photo);
             // P1 World Loop: Immediately pin the new shot on the in-world 3D Bulletin Board & draw curious NPCs!
             s.boardPhotoCount += 1;
             s.boardFreshTimer = 28.0;
+            checkRivalRaceBeat(evalRes);
+
+            // v9.5 Idea #6: Boss-Fight Weakpoint Front-Face Flash Stagger (+300pt!!)!
+            for (const sub of evalRes.subjects) {
+              if (sub.faceAngle !== 'front') continue;
+              const bossN = npcsRef.current.find((n) => n.spec.id === sub.id);
+              if (
+                bossN &&
+                bossN.mood !== 'stunned' &&
+                !bossN.hiddenInLocker &&
+                (bossN.spec.role === 'director' || bossN.spec.role === 'inspector_boss')
+              ) {
+                bossN.mood = 'stunned';
+                bossN.moodTimer = Math.max(bossN.moodTimer, 3.0);
+                bossN.detectGauge = 0;
+                bossN.reactionKind = 'hat_shock';
+                bossN.reactionDuration = 1.45;
+                bossN.reactionTimer = 1.45;
+                dirty.moodsDirty = true;
+                gameAudio.playGoldenShotFanfare();
+                sink.onSpeedlineFlash?.('viral');
+                spawnBurst(bossN.x, bossN.y + 1.9, bossN.z, '#facc15', 22);
+                spawnDialogue(
+                  bossN.x,
+                  bossN.y + 2.95,
+                  bossN.z,
+                  '「ちょっ今撮るなっ!! フラッシュで目がくらむぅ👑📸」',
+                  '"WAIT—DON’T SNAP ME RIGHT NOW!! TOO BRIGHT 👑📸"',
+                  'bg-amber-200 text-stone-950 border-rose-600',
+                );
+                sink.awardScoop(
+                  300,
+                  `【👑ボス弱点スクープ特写 +300pt!!】${bossN.spec.name}の正面顔を直撃フラッシュで強制ひるみ!!`,
+                  `[👑BOSS WEAKPOINT FLASH +300pt!!] Staggered ${bossN.spec.nameEn} with a direct front-face scoop!!`,
+                  'goal',
+                  {
+                    majorFlash: true,
+                    popupPos: [bossN.x, bossN.y + 2.5, bossN.z],
+                    popupSuffix: '👑弱点特写+300!',
+                  },
+                );
+                break;
+              }
+            }
+
+            // v9.2 Idea #3: Close-Range Strobe Flash Stun Defense!
+            // Snapping an alerted/suspicious guard right in front (<3.6m) blinds them for 2.5s + 180pt Clutch Scoop!
+            {
+              const fwdX = -Math.sin(s.rotY);
+              const fwdZ = -Math.cos(s.rotY);
+              let clutchBlinded = 0;
+              for (let fi = 0; fi < npcsRef.current.length; fi++) {
+                const gn = npcsRef.current[fi];
+                if (
+                  gn.hiddenInLocker ||
+                  gn.mood === 'stunned' ||
+                  isFriendlyNpcRole(gn.spec.role) ||
+                  Math.abs(gn.y - s.py) > 1.5
+                ) {
+                  continue;
+                }
+                const gdx = gn.x - s.px;
+                const gdz = gn.z - s.pz;
+                const gd = Math.hypot(gdx, gdz);
+                if (
+                  gd < 3.6 &&
+                  (gn.mood === 'alert' || gn.mood === 'suspicious' || gn.detectGauge > 0.35)
+                ) {
+                  const gDot = (gdx * fwdX + gdz * fwdZ) / Math.max(0.01, gd);
+                  if (gDot > 0.2) {
+                    gn.mood = 'stunned';
+                    gn.moodTimer = Math.max(gn.moodTimer, 2.5);
+                    gn.detectGauge = 0;
+                    gn.reactionKind = 'surprise_jump';
+                    gn.reactionDuration = 1.25;
+                    gn.reactionTimer = 1.25;
+                    dirty.moodsDirty = true;
+                    clutchBlinded++;
+                    spawnBurst(gn.x, gn.y + 1.8, gn.z, '#ffffff', 16);
+                    spawnDialogue(
+                      gn.x,
+                      gn.y + 2.9,
+                      gn.z,
+                      '「うわっ至近距離フラッシュ眩しっ!! 目がぁぁ⚡📸」',
+                      '"GAH!! POINT-BLANK STROBE FLASH!! MY EYES ⚡📸"',
+                      'bg-amber-100 text-stone-950 border-amber-400',
+                    );
+                  }
+                }
+              }
+              if (clutchBlinded > 0) {
+                gameAudio.playFlashbangPop();
+                sink.onSpeedlineFlash?.('viral');
+                sink.awardScoop(
+                  180 * clutchBlinded,
+                  `【⚡決死の至近距離スクープ +${180 * clutchBlinded}pt!!】ストロボ閃光で迫る看守${clutchBlinded}人を目くらまし防衛!!`,
+                  `[⚡POINT-BLANK STROBE DEFENSE +${180 * clutchBlinded}pt!!] Blinded ${clutchBlinded} rushing guard(s) mid-shot!!`,
+                  'justice',
+                  {majorFlash: true, popupSuffix: '⚡至近防衛+180!'},
+                );
+              }
+            }
 
             // Award live scoop score if we framed at least one fresh subject (+25% High-Ground 2F Catwalk Vantage Bonus!)
             if (evalRes.totalScore > 0) {
               const freshSubjects = evalRes.subjects.filter(
                 (sub) => !sub.onCooldown,
               );
-              const vantageMult = s.py > 1.35 ? 1.25 : 1.0;
+              const shotText = `${evalRes.headlineJa} ${evalRes.breakdownTagsJa.join(' ')}`;
+              const isRomanceShot = /密会|三角|メロメロ|そよ風|宴会/.test(shotText);
+              const isChaosShot = /KO|乱闘|バナナ|帽子|驚愕|同時/.test(shotText);
+              // v8.6 Idea #6: Real-Time Camera Lens Filter Thematic Score Bonus!
+              const filterMult =
+                cameraLensFilter === 'shojo' && isRomanceShot
+                  ? 1.22
+                  : cameraLensFilter === 'noir' && (isChaosShot || hasDirector)
+                    ? 1.18
+                    : 1.0;
+              const vantageMult =
+                (s.py > 1.35 ? 1.25 : 1.0) *
+                (roguePerks.includes('hypno_lens') ? 1.65 : 1.0) *
+                filterMult;
               const awardPts =
                 freshSubjects.length > 0
-                  ? Math.round(evalRes.totalScore * 0.55 * vantageMult)
-                  : Math.round(evalRes.totalScore * 0.12 * vantageMult);
+                  ? Math.round(boostedScore * 0.55 * vantageMult)
+                  : Math.round(boostedScore * 0.12 * vantageMult);
+
+              // v8.6 Idea #3: Tonight's 3-Line Photo Scoop Bingo Evaluator!
+              let missionPts = 0;
+              const checkM = (id: 'romance' | 'stealth_vantage' | 'chaos_action', cond: boolean) => {
+                if (!cond) return;
+                const mm = s.photoMissions.find((x) => x.id === id);
+                if (mm && !mm.done) {
+                  mm.done = true;
+                  missionPts += 150;
+                  gameAudio.playPowerupChime();
+                  spawnPopup(
+                    s.px,
+                    s.py + 2.7,
+                    s.pz,
+                    isEn ? `✅ PHOTO MISSION +150pt!` : `✅ 激写ミッション達成 +150pt!`,
+                    'text-emerald-100 bg-emerald-950 border-emerald-300',
+                  );
+                }
+              };
+              checkM('romance', isRomanceShot);
+              checkM(
+                'stealth_vantage',
+                evalRes.subjects.length > 0 &&
+                  (moveRes.effectiveSneaking || moveRes.inCrawlCover || s.py > 1.35),
+              );
+              checkM('chaos_action', isChaosShot || subjectCount >= 2);
+              if (
+                !s.photoBingoBonusAwarded &&
+                s.photoMissions.every((x) => x.done)
+              ) {
+                s.photoBingoBonusAwarded = true;
+                missionPts += 400;
+                gameAudio.playVictoryFanfare();
+                sink.awardScoop(
+                  400,
+                  '【📸完全制覇!! 今夜の激写ビンゴ全3問クリア +400pt!!】',
+                  '[📸PHOTO BINGO SWEEP!! All 3 Tonight’s Photo Missions Cleared +400pt!!]',
+                  'goal',
+                  {majorFlash: true, popupSuffix: '📸BINGO+400!'},
+                );
+              } else if (missionPts > 0) {
+                s.stageScoop += missionPts;
+                setGameState((prev) => ({...prev, score: prev.score + missionPts}));
+              }
               for (const sub of evalRes.subjects) {
+                if (!sub.id.startsWith('prop_') && !s.photographedNpcIds.includes(sub.id)) {
+                  s.photographedNpcIds.push(sub.id);
+                }
                 const targetN = npcsRef.current.find((n) => n.spec.id === sub.id);
                 if (targetN) {
                   targetN.photoCooldown = 7.5;
+                  // v9.0 Idea #6: Personality-Based Post-Shutter NPC Reactions!
+                  if (targetN.mood !== 'stunned') {
+                    const isGlamRole =
+                      targetN.spec.role === 'director' ||
+                      targetN.spec.role === 'tv_anchor' ||
+                      targetN.spec.role === 'magician' ||
+                      targetN.spec.role === 'radio_dj' ||
+                      targetN.spec.role === 'vip_rich' ||
+                      targetN.spec.role === 'rival_paparazzi' ||
+                      targetN.spec.role === 'weather_caster';
+                    if (isGlamRole) {
+                      targetN.rotY = Math.atan2(s.px - targetN.x, s.pz - targetN.z) + Math.PI;
+                      targetN.reactionKind = 'charmed_stagger';
+                      targetN.reactionDuration = 1.05;
+                      targetN.reactionTimer = 1.05;
+                      spawnBurst(targetN.x, targetN.y + 1.85, targetN.z, '#f472b6', 10);
+                      spawnDialogue(
+                        targetN.x,
+                        targetN.y + 2.85,
+                        targetN.z,
+                        '「フッ、最高の角度で頼むわよ✨📸」',
+                        '"Heh, make sure you get my good side ✨📸"',
+                        'bg-pink-100 text-rose-950 border-amber-400',
+                      );
+                    } else {
+                      targetN.reactionKind =
+                        targetN.mood === 'charmed' ||
+                        targetN.mood === 'rendezvous' ||
+                        targetN.mood === 'triangle'
+                          ? 'charmed_stagger'
+                          : 'surprise_jump';
+                      targetN.reactionDuration = 0.85;
+                      targetN.reactionTimer = 0.85;
+                      spawnBurst(targetN.x, targetN.y + 1.75, targetN.z, '#fef08a', 6);
+                      if (
+                        targetN.spec.role === 'guard' ||
+                        targetN.spec.role === 'warden' ||
+                        targetN.spec.role === 'inspector_boss'
+                      ) {
+                        spawnDialogue(
+                          targetN.x,
+                          targetN.y + 2.85,
+                          targetN.z,
+                          '「うわっ撮るなっ！顔が真っ赤だろ😳📸」',
+                          '"Hey—don’t snap me! I’m blushing 😳📸"',
+                          'bg-amber-50 text-stone-950 border-rose-400',
+                        );
+                      }
+                    }
+                    dirty.moodsDirty = true;
+                  }
                 }
+              }
+              // v9.0 Idea #8: Full Stage Cast Photography Sweep Bonus (+500pt!!)
+              const castTotal = npcsRef.current.filter(
+                (n) => n.spec.role !== 'clean_bot',
+              ).length;
+              onCastPhotoProgressChange?.(s.photographedNpcIds.length, castTotal);
+              if (
+                !s.fullCastSweepAwarded &&
+                castTotal >= 2 &&
+                s.photographedNpcIds.length >= castTotal
+              ) {
+                s.fullCastSweepAwarded = true;
+                gameAudio.playVictoryFanfare();
+                sink.awardScoop(
+                  500,
+                  `【🏆全キャスト激写コンプリート!!】今夜の全${castTotal}名を完全撮影 +500pt!!`,
+                  `[🏆FULL CAST PHOTO SWEEP!!] Photographed all ${castTotal} stars tonight +500pt!!`,
+                  'goal',
+                  {majorFlash: true, popupSuffix: '🏆全員激写+500!'},
+                );
+              }
+              // v9.0 Idea #2: 3-Stage Environmental Scoop Director Combo (Bell/CO2/Electro -> Multi-Subject Photo = +350pt!!)
+              if (s.envTrapSetupTimer > 0 && subjectCount >= 2) {
+                s.envTrapSetupTimer = 0;
+                gameAudio.playGoldenShotFanfare();
+                sink.awardScoop(
+                  350,
+                  '【🎬完璧なスクープ演出家 +350pt!!】環境ギミック誘導からの複数人同時激写コンボ炸裂!!',
+                  '[🎬MASTER SCOOP DIRECTOR +350pt!!] Environmental trap setup into multi-subject photo!!',
+                  'goal',
+                  {majorFlash: true, popupSuffix: '🎬演出家+350!'},
+                );
               }
               if (awardPts >= 25) {
                 s.bestShotCount += 1;
@@ -2466,6 +3909,46 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     s.statsSyncAccum += dt;
     if (s.statsSyncAccum >= FEEL_TUNING.hudSyncIntervalSec) {
       s.statsSyncAccum = 0;
+      const poppedCnt = s.extinguishers.filter((ex) => ex.popped).length;
+      if (
+        extinguishersVisual.length !== s.extinguishers.length ||
+        poppedCnt !== lastExtPoppedRef.current
+      ) {
+        lastExtPoppedRef.current = poppedCnt;
+        setExtinguishersVisual(s.extinguishers.map((ex) => ({...ex})));
+      }
+      const bellSig = s.alarmBells
+        .map((bl) => `${bl.id}:${bl.ringTimer > 0 ? 1 : 0}:${bl.cooldown <= 0 ? 1 : 0}`)
+        .join('|');
+      if (bellSig !== lastBellSigRef.current) {
+        lastBellSigRef.current = bellSig;
+        setAlarmBellsVisual(s.alarmBells.map((bl) => ({...bl})));
+      }
+      if (
+        Boolean(s.goldenFilmRoll) !== Boolean(goldenFilmVisual) ||
+        s.goldenFilmRoll?.collected !== goldenFilmVisual?.collected
+      ) {
+        setGoldenFilmVisual(s.goldenFilmRoll ? {...s.goldenFilmRoll} : null);
+      }
+      // v8.9 Idea #8: Dojo Interactive Step-by-Step 3D Golden Target Beacon Position!
+      if (playMode === 'dojo') {
+        const frontTbl = stage.walls.find((w) => w.kind === 'table');
+        const firstGuard = npcsRef.current[0];
+        const unpopExt = s.extinguishers.find((ex) => !ex.popped);
+        if (s.stageScoop <= 0 && !s.inCrawlCover && frontTbl) {
+          s.dojoGuidePos = [frontTbl.x, frontTbl.z];
+        } else if (s.romanceCount === 0 && firstGuard) {
+          s.dojoGuidePos = [firstGuard.x, firstGuard.z];
+        } else if (s.bestShotCount === 0 && firstGuard) {
+          s.dojoGuidePos = [firstGuard.x, firstGuard.z];
+        } else if (s.ambushCount === 0 && unpopExt) {
+          s.dojoGuidePos = [unpopExt.x, unpopExt.z];
+        } else {
+          s.dojoGuidePos = [stage.mailboxPos[0], stage.mailboxPos[1]];
+        }
+      } else {
+        s.dojoGuidePos = null;
+      }
       if (s.safeClues !== safeCluesVisual) setSafeCluesVisual(s.safeClues);
       if ((s.chickenPanicTimer > 0) !== chickenPanicVisual) setChickenPanicVisual(s.chickenPanicTimer > 0);
       if ((s.goldenTimeTimer > 0) !== goldenTimeVisual) setGoldenTimeVisual(s.goldenTimeTimer > 0);
@@ -2600,6 +4083,9 @@ const Scene = React.memo(function Scene(props: SceneProps) {
     [accessoryLoadout, disguiseRankVisual],
   );
 
+  // Keep 3D character, animal & environment animations alive during the Opening Live Prison Showcase!
+  const animPaused = isPaused && !isTitleShowcase;
+
   const activeBg = nightmareMode
     ? '#05060f'
     : lightingTint !== 'default'
@@ -2622,7 +4108,11 @@ const Scene = React.memo(function Scene(props: SceneProps) {
                       ? '#3b1c2c'
                       : weather === 'storm'
                         ? '#0f172a'
-                        : stage.themeBg;
+                        : dawnPhase === 'magichour'
+                          ? '#4a2511'
+                          : dawnPhase === 'predawn'
+                            ? '#2e1635'
+                            : stage.themeBg;
 
   return (
     <group>
@@ -2636,7 +4126,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         stage={stage}
         themeBg={activeBg}
         mailboxUnlocked={mailboxUnlocked}
-        isPaused={isPaused}
+        isPaused={animPaused}
         showWorldLabels={showWorldLabels}
         usingTouch={usingTouch}
         conveyorsReversed={conveyorsReversedVisual}
@@ -2662,6 +4152,9 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         nearPiano={nearPianoVisual}
         celebrating={celebratingVisual}
         season={season}
+        extinguishers={extinguishersVisual}
+        alarmBells={alarmBellsVisual}
+        goldenFilmRoll={goldenFilmVisual}
       />
 
       <StageGimmicksLayer
@@ -2675,7 +4168,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         arenaHalfSize={stage.arenaHalfSize}
         floorType={stage.floorType}
         lang={lang}
-        isPaused={isPaused}
+        isPaused={animPaused}
         showLabels={showWorldLabels}
         usingTouch={usingTouch}
         nearGimmickId={nearGimmickIdVisual}
@@ -2689,7 +4182,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
       <StageAnimalsLayer
         animals={stage.animals ?? EMPTY_ANIMALS}
         lang={lang}
-        isPaused={isPaused}
+        isPaused={animPaused}
         showLabels={showWorldLabels}
         usingTouch={usingTouch}
         nearAnimalId={nearAnimalIdVisual}
@@ -2708,10 +4201,13 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         nearDoorId={nearDoorIdVisual}
         nearShutterId={nearShutterIdVisual}
         nearControlTerminal={nearTerminalVisual}
+        hangingSignDropped={hangingSignDroppedVisual}
+        nearSignLatch={nearSignLatchVisual}
+        nearZiplineEnd={nearZiplineEndVisual}
         showLabels={showWorldLabels && !viewfinderActive}
         usingTouch={usingTouch}
         lang={lang}
-        isPaused={isPaused}
+        isPaused={animPaused}
       />
 
       {/* P1 Live In-World 3D Scoop Bulletin Board & Dynamic Wanted Poster (reflects real [P] shots!) */}
@@ -2723,7 +4219,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         alignment={boardHudVisual.align}
         lang={lang}
         showLabel={showWorldLabels && nearBoardVisual}
-        isPaused={isPaused}
+        isPaused={animPaused}
       />
 
       {showWorldLabels && activeHidePos && (
@@ -2776,7 +4272,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
           <circleGeometry args={[0.42, 16]} />
           <meshBasicMaterial color="#020617" transparent opacity={0.34} depthWrite={false} />
         </mesh>
-        <AnimalCharacter type="cat" color="#fb923c" state="walk" size={0.92} isPaused={isPaused} />
+        <AnimalCharacter type="cat" color="#fb923c" state="walk" size={0.92} isPaused={animPaused} />
         {showWorldLabels && nearCatVisual && (
           <Html position={[0, 1.35, 0]} center zIndexRange={[10, 0]}>
             <div className="px-1.5 py-0.5 rounded-full border text-[10px] font-black whitespace-nowrap shadow pointer-events-none select-none bg-pink-400 text-stone-950 border-white animate-bounce">
@@ -2797,7 +4293,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
           <circleGeometry args={[0.38, 16]} />
           <meshBasicMaterial color="#020617" transparent opacity={0.34} depthWrite={false} />
         </mesh>
-        <AnimalCharacter type="chicken" color="#fef3c7" state={chickenPanicVisual ? 'run' : 'walk'} size={0.95} isPaused={isPaused} />
+        <AnimalCharacter type="chicken" color="#fef3c7" state={chickenPanicVisual ? 'run' : 'walk'} size={0.95} isPaused={animPaused} />
         {showWorldLabels && chickenPanicVisual && (
           <Html position={[0, 1.35, 0]} center zIndexRange={[10, 0]}>
             <div className="px-1.5 py-0.5 rounded-full border text-[9px] font-black whitespace-nowrap shadow pointer-events-none select-none bg-red-500 text-white border-yellow-200 animate-bounce">
@@ -2813,7 +4309,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             <circleGeometry args={[0.85, 20]} />
             <meshBasicMaterial color="#020617" transparent opacity={0.36} depthWrite={false} />
           </mesh>
-          <AnimalCharacter type="horse" color="#f8fafc" state="walk" size={1.08} isPaused={isPaused} />
+          <AnimalCharacter type="horse" color="#f8fafc" state="walk" size={1.08} isPaused={animPaused} />
           {showWorldLabels && nearHorseVisual && (
             <Html position={[0, 2.05, 0]} center zIndexRange={[10, 0]}>
               <div className="px-1.5 py-0.5 rounded-full border text-[10px] font-black whitespace-nowrap shadow pointer-events-none select-none bg-amber-400 text-stone-950 border-white animate-bounce">
@@ -2834,7 +4330,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         position={simRef.current.secretSwitchPos}
         open={secretGateOpenVisual}
         showWorldLabels={showWorldLabels && (nearSecretSwitchVisual || secretGateOpenVisual)}
-        isPaused={isPaused}
+        isPaused={animPaused}
         lang={lang}
       />
 
@@ -2843,7 +4339,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         droneGroupRef={droneGroupRef}
         crateGroupRef={crateGroupRef}
         showWorldLabels={showWorldLabels}
-        isPaused={isPaused}
+        isPaused={animPaused}
         lang={lang}
       />
 
@@ -2878,8 +4374,8 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         ) : (
           <CapsuleCollider
             key="stand_col"
-            args={[0.45, 0.36]}
-            position={[0, 0.81, 0]}
+            args={[0.45, 0.34]}
+            position={[0, 0.79, 0]}
             friction={0}
           />
         )}
@@ -2932,8 +4428,10 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             </group>
           ) : (
             <HumanoidCharacter
-              isPaused={isPaused}
-              state={playerAnim}
+              lodDetail={lightweight3d ? 'npc' : 'full'}
+              castShadow={!lightweight3d}
+              isPaused={animPaused}
+              state={isTitleShowcase ? 'walk' : playerAnim}
               toolType={hasBatonVisual ? 'sword' : 'none'}
               heldProp={
                 (hasBatonVisual
@@ -2950,11 +4448,12 @@ const Scene = React.memo(function Scene(props: SceneProps) {
                             ? 'firecracker'
                             : activeGadget === 'snack'
                               ? 'snack'
-                              : activeGadget === 'holo' || activeGadget === 'magnet'
-                                ? 'camera'
-                                : activeLetter === 'love'
-                                  ? 'camera'
-                                  : activeLetter) as HeldPropId
+                              : loveHandFlashVisual ||
+                                  snipeArcVisual ||
+                                  handItemMode === 'letter' ||
+                                  activeLetter !== 'love'
+                                ? activeLetter
+                                : 'camera') as HeldPropId
               }
               firstPersonMode={
                 cameraPreset === 'first_person' && defeatKindVisual === 'none'
@@ -3010,7 +4509,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
                   ? 'happy'
                   : defeatKindVisual !== 'none' || isHurtVisual
                     ? 'stunned'
-                    : celebratingVisual
+                    : celebratingVisual || (viewfinderActive && selfieMode)
                       ? 'happy'
                     : playerAnim === 'action'
                       ? 'happy'
@@ -3160,17 +4659,15 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             </group>
           )}
           </group>
-          {/* Dynamic Player Flashlight PointLight ONLY during Nightmare / Blackout (saves a full scene-wide fragment pass in normal play!) */}
-          {(nightmareMode || isBlackoutVisual) && (
-            <pointLight
-              color={nightmareMode ? '#fef08a' : '#f9a8d4'}
-              intensity={nightmareMode ? 8.0 : 4.2}
-              distance={9}
-              decay={1.8}
-              position={[0.85, 2.75, -2.1]}
-              castShadow={false}
-            />
-          )}
+          {/* Permanently mounted player flashlight PointLight (intensity 0 when off -> ZERO shader recompile freeze when flipping Breaker!) */}
+          <pointLight
+            color={nightmareMode ? '#fef08a' : '#f9a8d4'}
+            intensity={nightmareMode ? 8.0 : isBlackoutVisual ? 4.2 : 0}
+            distance={9}
+            decay={1.8}
+            position={[0.85, 2.75, -2.1]}
+            castShadow={false}
+          />
           {/* Subtle stealth-status foot ring (hidden during normal standing play so no hitbox ring shows!) */}
           <mesh
             ref={stealthRingRef}
@@ -3210,6 +4707,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         const curKoHp = runtimeN?.koHp ?? 2;
         const maxKoHp = runtimeN?.maxKoHp ?? 2;
         const showNpcLbl =
+          !runtimeN?.hiddenInLocker &&
           showWorldLabels &&
           !viewfinderActive &&
           (activeReaction === 'peek_search' ||
@@ -3238,7 +4736,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             usingTouch={usingTouch}
             isTargetable={targetNpcId === spec.id}
             isBlackout={isBlackoutVisual || nightmareMode}
-            isPaused={isPaused}
+            isPaused={animPaused}
             gazeTargetRef={playerGazePosRef}
             registerRefs={registerNpcRefs}
           />
@@ -3269,14 +4767,14 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             showWorldLabels={
               showWorldLabels && (dMood !== 'patrol' || nearDogLabelId === spec.id)
             }
-            isPaused={isPaused}
+            isPaused={animPaused}
             registerRefs={registerDogRefs}
           />
         );
       })}
 
       {pickupsState.map((pk) => (
-        <PickupMesh key={pk.id} pickup={pk} isPaused={isPaused} />
+        <PickupMesh key={pk.id} pickup={pk} isPaused={animPaused} />
       ))}
       {luresVisual.map((lr) => (
         <LureMesh key={lr.id} lure={lr} isPaused={isPaused} />
@@ -3330,7 +4828,7 @@ const Scene = React.memo(function Scene(props: SceneProps) {
             hackActiveVisual ||
             archVisualState.controlRoomOverridden
           }
-          isPaused={isPaused}
+          isPaused={animPaused}
         />
       ))}
 
@@ -3344,8 +4842,16 @@ const Scene = React.memo(function Scene(props: SceneProps) {
         registerRef={registerFlyingPropRef}
       />
 
-      {/* Milestone 4: Acoustic Sound Propagation Rings, LKP Ghost Silhouette & Arrest Cutscene Spotlight */}
-      <StealthFieldIndicators simRef={simRef} isPaused={isPaused} />
+      {/* Milestone 4 + Commercial Polish #4: Atmospheric Motes, Acoustic Rings, 3D Lock-On & Cutscene Spotlights */}
+      <StealthFieldIndicators
+        simRef={simRef}
+        isPaused={animPaused}
+        floorType={stage.floorType}
+        weather={weather}
+        arenaHalfSize={stage.arenaHalfSize}
+        mailboxPos={stage.mailboxPos}
+        lowGraphics={lightweight3d}
+      />
 
       {/* Debug wireframes & hitbox circles ONLY appear when user explicitly toggles Debug Rays ON! */}
       <ActionGymDebugLayer
@@ -3360,21 +4866,37 @@ const Scene = React.memo(function Scene(props: SceneProps) {
   );
 });
 
+let cachedWebGlAvailable: boolean | null = null;
 function canCreateWebGLContext(): boolean {
+  if (cachedWebGlAvailable !== null) return cachedWebGlAvailable;
   if (typeof document === 'undefined') return true;
   try {
     const probeCanvas = document.createElement('canvas');
     probeCanvas.width = 1;
     probeCanvas.height = 1;
     const gl = probeCanvas.getContext('webgl2');
-    if (!gl) return false;
+    if (!gl) {
+      cachedWebGlAvailable = false;
+      return false;
+    }
     gl.getExtension('WEBGL_lose_context')?.loseContext();
     probeCanvas.width = 0;
     probeCanvas.height = 0;
+    cachedWebGlAvailable = true;
     return true;
   } catch {
+    cachedWebGlAvailable = false;
     return false;
   }
+}
+
+/** Triggers a single on-demand repaint while paused/in-title whenever visual props or viewport change! */
+function DemandInvalidator({signal}: {signal: string}) {
+  const {invalidate, size} = useThree();
+  useEffect(() => {
+    invalidate();
+  }, [invalidate, signal, size.width, size.height]);
+  return null;
 }
 
 function WebGlUnavailableFallback() {
@@ -3431,6 +4953,7 @@ export const Game = React.memo(function Game(
     SceneProps,
     'inputRef' | 'onBlackoutVisualChange' | 'onFeverVisualChange' | 'usingTouch' | 'balancedLoadout'
   > & {
+    runKey?: number;
     exitChat?: (payload: Record<string, unknown>) => Promise<void>;
     externalInputRef?: MutableRefObject<InputSnapshot>;
     lowGraphicsMode: boolean;
@@ -3440,16 +4963,19 @@ export const Game = React.memo(function Game(
   },
 ) {
   const {
+    runKey = 0,
     externalInputRef,
     lowGraphicsMode,
     ecoMode,
     isPaused,
+    isTitleShowcase = false,
     weather,
     nightmareMode,
     usingTouch = false,
     balancedLoadout = false,
     ...sceneRest
   } = props;
+  const demandSignal = `${runKey}|${isPaused ? 1 : 0}|${sceneRest.gameLevel}|${sceneRest.playMode}|${sceneRest.outfit}|${sceneRest.palette}|${sceneRest.playerBodyType ?? ''}|${sceneRest.playerCosplay ?? ''}|${sceneRest.accessory}|${weather}|${sceneRest.season}|${sceneRest.lightingTint}|${nightmareMode ? 1 : 0}|${lowGraphicsMode ? 1 : 0}|${ecoMode ? 1 : 0}`;
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useInput(containerRef, {enabled: true, externalInputRef});
   const [webGlAvailable, setWebGlAvailable] = useState(canCreateWebGLContext);
@@ -3489,6 +5015,7 @@ export const Game = React.memo(function Game(
       renderer.autoClear = true;
       renderer.autoClearColor = true;
       renderer.autoClearDepth = true;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 0.98;
       return renderer;
@@ -3670,11 +5197,13 @@ export const Game = React.memo(function Game(
       {webGlAvailable ? (
         <CanvasErrorBoundary>
           <Canvas
-            shadows={!lowGraphicsMode && !ecoMode}
+            frameloop={isPaused && !isTitleShowcase ? 'demand' : 'always'}
+            shadows={lowGraphicsMode || ecoMode ? false : 'percentage'}
             dpr={ecoMode ? 0.72 : lowGraphicsMode ? 0.85 : 1}
             camera={INITIAL_CAMERA}
             gl={createGlRenderer}
             className="w-full h-full block">
+            <DemandInvalidator signal={demandSignal} />
             <Suspense fallback={null}>
               <ambientLight
                 color={
@@ -3699,6 +5228,7 @@ export const Game = React.memo(function Game(
                   nightmareMode || isBlackout || isFever || weather === 'neon'
                 }
                 castShadow={!lowGraphicsMode && !ecoMode}
+                highResShadow={!lowGraphicsMode && !ecoMode && !usingTouch}
               />
               <hemisphereLight
                 color={
@@ -3725,19 +5255,24 @@ export const Game = React.memo(function Game(
               />
 
               <Physics
+                key={runKey}
                 gravity={[0, getConfig('gravity'), 0]}
                 timeStep={1 / 60}
                 interpolate={false}
                 paused={isPaused}>
                 <Scene
+                  key={runKey}
                   {...sceneRest}
                   cameraOrbitVelRef={orbitVelRef}
                   inputRef={inputRef}
                   isPaused={isPaused}
+                  isTitleShowcase={isTitleShowcase}
                   weather={weather}
                   nightmareMode={nightmareMode}
                   usingTouch={usingTouch}
                   balancedLoadout={balancedLoadout}
+                  lowGraphicsMode={lowGraphicsMode}
+                  ecoMode={ecoMode}
                   onBlackoutVisualChange={setIsBlackout}
                   onFeverVisualChange={setIsFever}
                 />

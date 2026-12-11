@@ -271,6 +271,7 @@ export interface MenuOverlayProps {
   tone?: OverlayTone;
   zIndex?: number;
   autoFocus?: boolean;
+  maxWidthClass?: string;
   onBackdropClick?: () => void;
 }
 
@@ -279,6 +280,7 @@ export function MenuOverlay({
   tone = 'neutral',
   zIndex = 40,
   autoFocus = true,
+  maxWidthClass = 'max-w-md',
   onBackdropClick,
 }: MenuOverlayProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -338,7 +340,7 @@ export function MenuOverlay({
             onBackdropClick();
           }
         }}>
-        <div className="m-auto w-full max-w-md flex flex-col items-center">
+        <div className={`m-auto w-full ${maxWidthClass} flex flex-col items-center`}>
           {children}
         </div>
       </div>
@@ -958,6 +960,16 @@ class GameAudio {
     this.noiseBurst(b, b.now, {dur: 0.035, gain: 0.03, from: 760, to: 280});
   }
 
+  /** v9.2 Idea #9: Crisp Metallic Catwalk Footstep Clang (2F Steel Grating!) */
+  playFootstepMetal() {
+    const b = this.begin();
+    if (!b) return;
+    const v = this.vary(0.06);
+    this.blip(b, b.now, {type: 'triangle', freq: 720 * v, freqTo: 340 * v, dur: 0.055, gain: 0.042});
+    this.blip(b, b.now + 0.008, {type: 'sine', freq: 1480 * v, freqTo: 920 * v, dur: 0.045, gain: 0.024});
+    this.noiseBurst(b, b.now, {dur: 0.03, gain: 0.03, from: 2800, to: 900});
+  }
+
   playSkidBrake() {
     const b = this.begin();
     if (!b) return;
@@ -971,6 +983,460 @@ class GameAudio {
     if (!b) return;
     const v = this.vary();
     this.blip(b, b.now, {type: 'sine', freq: 1200 * v, dur: 0.015, gain: 0.1});
+  }
+
+  /** Commercial Polish #6: Ultra-subtle tactile button hover micro-ping */
+  playHoverMicroTone() {
+    const b = this.begin();
+    if (!b) return;
+    const v = this.vary(0.03);
+    this.blip(b, b.now, {
+      type: 'sine',
+      freq: 1680 * v,
+      freqTo: 1920 * v,
+      dur: 0.018,
+      gain: 0.028,
+    });
+  }
+
+  /** Commercial Polish #3: Crisp mechanical score counter tick for Result tally */
+  playScoreTick(progress = 0.5) {
+    const b = this.begin();
+    if (!b) return;
+    const pitch = 720 + Math.min(1, Math.max(0, progress)) * 680;
+    this.blip(b, b.now, {
+      type: 'triangle',
+      freq: pitch,
+      dur: 0.022,
+      gain: 0.055,
+    });
+  }
+
+  /** Commercial Polish #3: Heavy Editorial Rank Stamp Slam Thud + Brass Ring */
+  playStampThud() {
+    const b = this.begin();
+    if (!b) return;
+    this.blip(b, b.now, {
+      type: 'sine',
+      freq: 165,
+      freqTo: 42,
+      dur: 0.22,
+      gain: 0.28,
+    });
+    this.noiseBurst(b, b.now, {dur: 0.09, gain: 0.16, from: 1100, to: 180});
+    this.blip(b, b.now + 0.03, {
+      type: 'triangle',
+      freq: 523.25,
+      freqTo: 1046.5,
+      dur: 0.18,
+      gain: 0.11,
+    });
+  }
+
+  /** Steam Polish: Iconic 3-Pulse Boss Appearance Klaxon Alert Horn */
+  playBossWarningKlaxon(overdrive = false) {
+    const b = this.begin();
+    if (!b) return;
+    const baseLo = overdrive ? 290 : 240;
+    const baseHi = overdrive ? 590 : 480;
+    for (let i = 0; i < 3; i++) {
+      const t0 = b.now + i * 0.34;
+      this.blip(b, t0, {
+        type: 'sawtooth',
+        freq: baseLo,
+        freqTo: baseHi,
+        dur: 0.22,
+        gain: 0.13,
+      });
+      this.blip(b, t0, {
+        type: 'triangle',
+        freq: baseLo * 0.5,
+        freqTo: baseHi * 0.5,
+        dur: 0.24,
+        gain: 0.15,
+      });
+    }
+  }
+
+  /** v8.0: Slapstick Guard Bowling STRIKE Pin Crash! */
+  playBowlingStrike() {
+    const b = this.begin();
+    if (!b) return;
+    this.noiseBurst(b, b.now, {dur: 0.14, gain: 0.18, from: 2600, to: 420});
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      this.blip(b, b.now + i * 0.045, {
+        type: 'triangle',
+        freq: f,
+        dur: 0.16,
+        gain: 0.12,
+      });
+    });
+  }
+
+  /** v8.0: Sparkly Love Letter Envelope Whoosh + Heart Chime */
+  playLoveLetterToss() {
+    const b = this.begin();
+    if (!b) return;
+    this.noiseBurst(b, b.now, {dur: 0.08, gain: 0.07, from: 2200, to: 800});
+    this.blip(b, b.now + 0.02, {
+      type: 'sine',
+      freq: 784,
+      freqTo: 1318.5,
+      dur: 0.14,
+      gain: 0.09,
+    });
+  }
+
+  /** v8.0: Brief Analog CCTV Channel Zap Static Click */
+  playCctvZap() {
+    const b = this.begin();
+    if (!b) return;
+    this.noiseBurst(b, b.now, {dur: 0.055, gain: 0.04, from: 3200, to: 1100});
+  }
+
+  /** v8.5 Idea #9: Deep Stealth / Bullet-Time Lub-Dub Heartbeat Pulse */
+  playHeartbeatPulse(intensity = 0.7) {
+    const b = this.begin();
+    if (!b) return;
+    const g = Math.max(0.05, Math.min(0.24, intensity * 0.2));
+    this.blip(b, b.now, {type: 'sine', freq: 68, freqTo: 36, dur: 0.11, gain: g});
+    this.blip(b, b.now + 0.14, {
+      type: 'sine',
+      freq: 56,
+      freqTo: 32,
+      dur: 0.13,
+      gain: g * 0.78,
+    });
+  }
+
+  /** v8.5 Idea #4: Explosive Door-Bash Tackle Slam */
+  playDoorBash() {
+    const b = this.begin();
+    if (!b) return;
+    this.blip(b, b.now, {type: 'sine', freq: 145, freqTo: 38, dur: 0.24, gain: 0.3});
+    this.noiseBurst(b, b.now, {dur: 0.15, gain: 0.22, from: 1600, to: 220});
+  }
+
+  /** v8.5 Idea #5: Electric Puddle Chain Zap */
+  playElectricZap() {
+    const b = this.begin();
+    if (!b) return;
+    this.noiseBurst(b, b.now, {dur: 0.18, gain: 0.16, from: 4200, to: 900});
+    this.blip(b, b.now, {
+      type: 'sawtooth',
+      freq: 980,
+      freqTo: 240,
+      dur: 0.18,
+      gain: 0.12,
+    });
+  }
+
+  /** v8.6 Idea #5: Pressurized Red Fire Extinguisher CO2 Smoke Burst SE */
+  playExtinguisherBurst() {
+    const b = this.begin();
+    if (!b) return;
+    this.blip(b, b.now, {
+      type: 'triangle',
+      freq: 210,
+      freqTo: 58,
+      dur: 0.14,
+      gain: 0.24,
+    });
+    this.noiseBurst(b, b.now + 0.02, {
+      dur: 0.52,
+      gain: 0.2,
+      from: 2400,
+      to: 700,
+    });
+  }
+
+  /** v8.6 Idea #1: Golden Frame Shutter-Chance Sparkle Chime */
+  playGoldenFrameChime() {
+    const b = this.begin();
+    if (!b) return;
+    this.blip(b, b.now, {
+      type: 'sine',
+      freq: 1046,
+      freqTo: 1318,
+      dur: 0.09,
+      gain: 0.085,
+    });
+    this.blip(b, b.now + 0.07, {
+      type: 'sine',
+      freq: 1568,
+      dur: 0.14,
+      gain: 0.075,
+    });
+  }
+
+  /** v8.6 Idea #7: Stereo-Panned Spatial Ambient Cue (footstep / whisper / unlocked postbox beacon) */
+  playSpatialCue(
+    kind: 'footstep' | 'whisper' | 'beacon',
+    pan: number,
+    gainScale: number,
+  ) {
+    const b = this.begin();
+    if (!b || gainScale <= 0.02) return;
+    const clampedPan = Math.max(-1, Math.min(1, pan));
+    const g = Math.min(0.16, Math.max(0.012, gainScale));
+    if (kind === 'footstep') {
+      this.blip(b, b.now, {
+        type: 'triangle',
+        freq: 118,
+        freqTo: 48,
+        dur: 0.075,
+        gain: g * 0.85,
+        pan: clampedPan,
+      });
+    } else if (kind === 'whisper') {
+      this.blip(b, b.now, {
+        type: 'sine',
+        freq: 760,
+        freqTo: 1120,
+        dur: 0.16,
+        gain: g * 0.55,
+        pan: clampedPan,
+      });
+    } else {
+      this.blip(b, b.now, {
+        type: 'sine',
+        freq: 660,
+        freqTo: 880,
+        dur: 0.14,
+        gain: g * 0.6,
+        pan: clampedPan,
+      });
+    }
+  }
+
+  /** v8.7 Idea #6: Sprint-to-Slide Low Baseball Screech SE */
+  playSlideScreech() {
+    const b = this.begin();
+    if (!b) return;
+    this.noiseBurst(b, b.now, {dur: 0.28, gain: 0.14, from: 2600, to: 650});
+    this.blip(b, b.now, {
+      type: 'triangle',
+      freq: 340,
+      freqTo: 135,
+      dur: 0.22,
+      gain: 0.11,
+    });
+  }
+
+  /** v8.7 Idea #9: Stage-Theme Regional Intro Jingle (0.9s-1.2s lightweight WebAudio motif!) */
+  playStageThemeJingle(floorType: string) {
+    const b = this.begin();
+    if (!b) return;
+    if (floorType === 'ninja_mansion' || floorType === 'sakura_spa') {
+      // Japanese Yo/In-sen pentatonic shamisen pluck motif
+      const notes = [440, 493.88, 659.25, 587.33, 880];
+      notes.forEach((f, idx) => {
+        this.blip(b, b.now + idx * 0.12, {
+          type: 'triangle',
+          freq: f,
+          freqTo: f * 0.99,
+          dur: 0.16,
+          gain: 0.13,
+        });
+      });
+    } else if (floorType === 'space_station' || floorType === 'lunar_base') {
+      // Sci-fi cosmic synth sweep arpeggio
+      const notes = [392, 523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((f, idx) => {
+        this.blip(b, b.now + idx * 0.11, {
+          type: 'sine',
+          freq: f,
+          freqTo: f * 1.04,
+          dur: 0.22,
+          gain: 0.1,
+        });
+      });
+    } else if (floorType === 'undersea_dome' || floorType === 'ferry') {
+      // Shimmering ocean harp glissando
+      const notes = [329.63, 440, 554.37, 659.25, 880];
+      notes.forEach((f, idx) => {
+        this.blip(b, b.now + idx * 0.1, {
+          type: 'sine',
+          freq: f,
+          dur: 0.24,
+          gain: 0.1,
+        });
+      });
+    } else if (floorType === 'circus_tent' || floorType === 'sweets_factory') {
+      // Playful upbeat calliope circus fanfare
+      const notes = [523.25, 659.25, 587.33, 783.99, 1046.5];
+      notes.forEach((f, idx) => {
+        this.blip(b, b.now + idx * 0.1, {
+          type: 'square',
+          freq: f,
+          dur: 0.11,
+          gain: 0.065,
+        });
+      });
+    } else {
+      // Classic Midnight Noir Heist Jazz Riff (D-minor blues sting!)
+      const notes = [293.66, 349.23, 392.0, 415.3, 440.0];
+      notes.forEach((f, idx) => {
+        this.blip(b, b.now + idx * 0.12, {
+          type: 'sawtooth',
+          freq: f,
+          dur: idx === 4 ? 0.28 : 0.12,
+          gain: 0.07,
+        });
+      });
+    }
+  }
+
+  /** v8.8 Idea #10: Crisp Broadsheet Newspaper Unfold ("バサッ!") SE */
+  playPaperUnfold() {
+    const b = this.begin();
+    if (!b) return;
+    this.noiseBurst(b, b.now, {dur: 0.16, gain: 0.16, from: 2200, to: 800});
+    this.noiseBurst(b, b.now + 0.09, {dur: 0.14, gain: 0.14, from: 1500, to: 520});
+  }
+
+  /** v8.8 Idea #10: Heavy Editorial Red-Ink Stamp Slam ("ドォン!") SE */
+  playStampSlam() {
+    const b = this.begin();
+    if (!b) return;
+    this.blip(b, b.now, {
+      type: 'triangle',
+      freq: 145,
+      freqTo: 42,
+      dur: 0.19,
+      gain: 0.28,
+    });
+    this.noiseBurst(b, b.now, {dur: 0.08, gain: 0.14, from: 1100, to: 320});
+  }
+
+  /** v8.8 Idea #10: Crisp Page Flip Transition ("シュッ!") SE */
+  playPageFlip() {
+    const b = this.begin();
+    if (!b) return;
+    this.noiseBurst(b, b.now, {dur: 0.11, gain: 0.12, from: 3200, to: 1200});
+    this.blip(b, b.now, {
+      type: 'sine',
+      freq: 520,
+      freqTo: 780,
+      dur: 0.09,
+      gain: 0.07,
+    });
+  }
+
+  /** v8.9 Idea #1: Crisp High-Pitch Facial Recognition Double-Lock Beep ("ピピッ!") */
+  playFaceLockBeep() {
+    const b = this.begin();
+    if (!b) return;
+    this.blip(b, b.now, {type: 'sine', freq: 1960, dur: 0.045, gain: 0.075});
+    this.blip(b, b.now + 0.06, {type: 'sine', freq: 2480, dur: 0.065, gain: 0.085});
+  }
+
+  /** v8.9 Idea #9: Mechanical SLR Film Advance / Motor-Winder Whir ("ジジッ!") */
+  playFilmWind() {
+    const b = this.begin();
+    if (!b) return;
+    for (let i = 0; i < 3; i++) {
+      this.blip(b, b.now + 0.07 + i * 0.036, {
+        type: 'triangle',
+        freq: 320 + i * 95,
+        freqTo: 240 + i * 80,
+        dur: 0.03,
+        gain: 0.065,
+      });
+    }
+    this.noiseBurst(b, b.now + 0.06, {dur: 0.13, gain: 0.06, from: 1600, to: 2800});
+  }
+
+  /** v8.9 Idea #9: S+ / UR Front-Face Golden Scoop Reward Shimmer Jingle ("キラキラァン✨") */
+  playGoldenShotFanfare() {
+    const b = this.begin();
+    if (!b) return;
+    const notes = [880, 1108.73, 1318.51, 1760];
+    notes.forEach((f, idx) => {
+      this.blip(b, b.now + 0.04 + idx * 0.055, {
+        type: 'sine',
+        freq: f,
+        freqTo: f * 1.015,
+        dur: idx === 3 ? 0.28 : 0.12,
+        gain: 0.11,
+      });
+    });
+  }
+
+  /** v8.9 Idea #7: Classic Wall-Mounted Brass Emergency Alarm Bell ("ジリリリッ!!") */
+  playAlarmBellRing() {
+    const b = this.begin();
+    if (!b) return;
+    for (let i = 0; i < 6; i++) {
+      this.blip(b, b.now + i * 0.055, {
+        type: 'triangle',
+        freq: i % 2 === 0 ? 1568 : 1396,
+        dur: 0.048,
+        gain: 0.14,
+      });
+      this.blip(b, b.now + i * 0.055, {
+        type: 'sine',
+        freq: i % 2 === 0 ? 3136 : 2793,
+        dur: 0.04,
+        gain: 0.07,
+      });
+    }
+  }
+
+  /** v9.4 Idea #8: Record-Breaking Circulation Press Applause + Rapid Camera Flash Celebration SE! */
+  playPressApplauseFlash() {
+    const b = this.begin();
+    if (!b) return;
+    // Warm filtered crowd applause burst
+    this.noiseBurst(b, b.now, {dur: 0.85, gain: 0.13, from: 1900, to: 1100});
+    // 3 rapid press-conference flash bulb pops + triumphant triad
+    const flashOffsets = [0.06, 0.24, 0.44];
+    const triad = [784, 987.77, 1174.66];
+    flashOffsets.forEach((off, i) => {
+      this.noiseBurst(b, b.now + off, {dur: 0.05, gain: 0.12, from: 4400, to: 1800});
+      this.blip(b, b.now + off, {
+        type: 'sine',
+        freq: triad[i],
+        dur: 0.22,
+        gain: 0.095,
+      });
+    });
+  }
+
+  /** v9.5 Idea #8: Mechanical Telephoto Lens Zoom-Ring Detent Click ("カチッ!") */
+  playZoomClick(zoomLevel = 1.5) {
+    const b = this.begin();
+    if (!b) return;
+    const f = 540 + Math.min(3.5, Math.max(1.0, zoomLevel)) * 220;
+    this.blip(b, b.now, {
+      type: 'triangle',
+      freq: f,
+      freqTo: f * 0.72,
+      dur: 0.032,
+      gain: 0.075,
+    });
+    this.noiseBurst(b, b.now, {dur: 0.02, gain: 0.035, from: 2600, to: 1200});
+  }
+
+  /** Commercial Polish #2: Dramatic "CLOSE CALL!" Slow-Mo Bass Drop + Shimmer */
+  playCloseCallSlowMo() {
+    const b = this.begin();
+    if (!b) return;
+    this.blip(b, b.now, {
+      type: 'sine',
+      freq: 220,
+      freqTo: 52,
+      dur: 0.28,
+      gain: 0.22,
+    });
+    this.blip(b, b.now + 0.04, {
+      type: 'triangle',
+      freq: 880,
+      freqTo: 1760,
+      dur: 0.24,
+      gain: 0.09,
+    });
+    this.noiseBurst(b, b.now, {dur: 0.16, gain: 0.11, from: 3200, to: 420});
   }
 
   playConfirmSelect() {
@@ -1064,13 +1530,23 @@ class GameAudio {
   playGeneralDamage() {
     const b = this.begin();
     if (!b) return;
-    this.blip(b, b.now, {type: 'sawtooth', freq: 180, dur: 0.1, gain: 0.22});
-    this.blip(b, b.now + 0.1, {
-      type: 'sawtooth',
-      freq: 90,
-      dur: 0.15,
-      gain: 0.22,
+    // Idea #10: Heavy Layered Sub-Bass Body Impact + Cloth Rustle + Player Vocal "Oof!"
+    this.blip(b, b.now, {
+      type: 'sine',
+      freq: 148,
+      freqTo: 36,
+      dur: 0.19,
+      gain: 0.28,
     });
+    this.blip(b, b.now + 0.01, {
+      type: 'sawtooth',
+      freq: 195,
+      freqTo: 78,
+      dur: 0.14,
+      gain: 0.16,
+    });
+    this.noiseBurst(b, b.now, {dur: 0.11, gain: 0.16, from: 1800, to: 140});
+    this.playVoiceBark('player_oof');
   }
 
   playLevelUpStinger() {
@@ -1151,6 +1627,23 @@ class GameAudio {
         dur: 0.35,
         gain: 0.06,
       });
+    });
+  }
+
+  playAfLockBeep() {
+    const b = this.begin();
+    if (!b) return;
+    this.blip(b, b.now, {
+      type: 'sine',
+      freq: 2150,
+      dur: 0.042,
+      gain: 0.065,
+    });
+    this.blip(b, b.now + 0.055, {
+      type: 'sine',
+      freq: 2680,
+      dur: 0.052,
+      gain: 0.075,
     });
   }
 
@@ -1894,19 +2387,39 @@ class GameAudio {
     });
   }
 
-  /** #725 Ascending Musical Scale Combo Chime */
+  /** #725 + Dopamine Polish #1: Escalating Pentatonic Harmonic Combo Chime */
   playComboChime(comboCount: number) {
     const b = this.begin();
     if (!b) return;
-    const scale = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51];
+    const scale = [
+      523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51, 1567.98,
+    ];
     const idx = Math.min(scale.length - 1, Math.max(0, comboCount - 1));
+    const root = scale[idx];
     this.blip(b, b.now, {
       type: 'triangle',
-      freq: scale[idx],
-      freqTo: scale[idx] * 1.12,
-      dur: 0.14,
-      gain: 0.08,
+      freq: root,
+      freqTo: root * 1.06,
+      dur: 0.16,
+      gain: 0.11,
     });
+    // Add bright harmonic 5th shimmer from 3+ combo upward for unmistakable dopamine climb!
+    if (comboCount >= 3) {
+      this.blip(b, b.now + 0.045, {
+        type: 'sine',
+        freq: root * 1.5,
+        dur: 0.18,
+        gain: 0.075,
+      });
+    }
+    if (comboCount >= 5) {
+      this.blip(b, b.now + 0.085, {
+        type: 'sine',
+        freq: root * 2.0,
+        dur: 0.22,
+        gain: 0.07,
+      });
+    }
   }
 
   /** #745 3D Stereo-Panned Guard Alert Ping */
@@ -1932,42 +2445,254 @@ class GameAudio {
     });
   }
 
-  /** #730 Low-Health Subtle Heartbeat Thump */
-  playHeartbeatPulse() {
+  /**
+   * Idea #10 — Dual-Formant Vocal Synthesizer (`F1` + `F2` vowel resonators)
+   * Generates comedic, expressive character voice barks with zero external MP3s!
+   */
+  private formantSyllable(
+    b: Beat,
+    at: number,
+    o: {
+      pitchStart: number;
+      pitchEnd: number;
+      dur: number;
+      f1: number;
+      f2: number;
+      gain?: number;
+      pan?: number;
+    },
+  ) {
+    const {ctx, out} = b;
+    const startAt = Math.max(0, at);
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(Math.max(55, o.pitchStart), startAt);
+    osc.frequency.exponentialRampToValueAtTime(
+      Math.max(55, o.pitchEnd),
+      startAt + o.dur,
+    );
+
+    const filt1 = ctx.createBiquadFilter();
+    filt1.type = 'bandpass';
+    filt1.frequency.setValueAtTime(o.f1, startAt);
+    filt1.Q.setValueAtTime(5.2, startAt);
+
+    const filt2 = ctx.createBiquadFilter();
+    filt2.type = 'bandpass';
+    filt2.frequency.setValueAtTime(o.f2, startAt);
+    filt2.Q.setValueAtTime(6.8, startAt);
+
+    const g1 = ctx.createGain();
+    const g2 = ctx.createGain();
+    const env = ctx.createGain();
+    const pk = o.gain ?? 0.22;
+    g1.gain.setValueAtTime(0.75, startAt);
+    g2.gain.setValueAtTime(0.45, startAt);
+    env.gain.setValueAtTime(0.0001, startAt);
+    env.gain.linearRampToValueAtTime(pk, startAt + Math.min(0.02, o.dur * 0.2));
+    env.gain.exponentialRampToValueAtTime(0.0001, startAt + o.dur);
+
+    osc.connect(filt1);
+    osc.connect(filt2);
+    filt1.connect(g1);
+    filt2.connect(g2);
+    g1.connect(env);
+    g2.connect(env);
+
+    if (
+      this.stereoPanEnabled &&
+      o.pan !== undefined &&
+      Number.isFinite(o.pan) &&
+      typeof ctx.createStereoPanner === 'function'
+    ) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-1, Math.min(1, o.pan)), startAt);
+      env.connect(panner);
+      panner.connect(out);
+    } else {
+      env.connect(out);
+    }
+    osc.start(startAt);
+    osc.stop(startAt + o.dur + 0.02);
+  }
+
+  /** Idea #10: Comedic Character Formant Voice Barks (Guard "Hey!", "Huh?", Director "Ohoho!", Romance "Kyaa♡", Player "Oof!", Salute "Sir!") */
+  playVoiceBark(
+    kind:
+      | 'guard_hey'
+      | 'guard_huh'
+      | 'director_ohoho'
+      | 'romance_kya'
+      | 'player_oof'
+      | 'salute_sir'
+      | 'boss_grr',
+    pan?: number,
+  ) {
+    const b = this.begin();
+    if (!b) return;
+    const v = this.vary(0.04);
+    if (kind === 'guard_hey') {
+      // Punchy baritone "Oi! / Hey!" (vowel /o/ -> /i/)
+      this.formantSyllable(b, b.now, {
+        pitchStart: 165 * v,
+        pitchEnd: 215 * v,
+        dur: 0.095,
+        f1: 520,
+        f2: 1100,
+        gain: 0.28,
+        pan,
+      });
+      this.formantSyllable(b, b.now + 0.085, {
+        pitchStart: 215 * v,
+        pitchEnd: 155 * v,
+        dur: 0.12,
+        f1: 420,
+        f2: 2050,
+        gain: 0.25,
+        pan,
+      });
+    } else if (kind === 'guard_huh') {
+      // Curious rising "Nani? / Huh?"
+      this.formantSyllable(b, b.now, {
+        pitchStart: 145 * v,
+        pitchEnd: 235 * v,
+        dur: 0.16,
+        f1: 680,
+        f2: 1320,
+        gain: 0.22,
+        pan,
+      });
+    } else if (kind === 'director_ohoho') {
+      // Noble soprano "O-ho-ho!" 3-laugh cascade!
+      [0, 0.11, 0.22].forEach((off, idx) => {
+        this.formantSyllable(b, b.now + off, {
+          pitchStart: (380 - idx * 24) * v,
+          pitchEnd: (320 - idx * 20) * v,
+          dur: 0.095,
+          f1: 540,
+          f2: 1050,
+          gain: 0.24,
+          pan,
+        });
+      });
+    } else if (kind === 'romance_kya') {
+      // Bright anime gasp "Kyaa♡"
+      this.formantSyllable(b, b.now, {
+        pitchStart: 390 * v,
+        pitchEnd: 560 * v,
+        dur: 0.18,
+        f1: 760,
+        f2: 2250,
+        gain: 0.22,
+        pan,
+      });
+    } else if (kind === 'player_oof') {
+      // Crisp hit-react grunt "Ugh! / Oof!"
+      this.formantSyllable(b, b.now, {
+        pitchStart: 210 * v,
+        pitchEnd: 118 * v,
+        dur: 0.14,
+        f1: 460,
+        f2: 980,
+        gain: 0.26,
+        pan,
+      });
+    } else if (kind === 'salute_sir') {
+      // Crisp military snap "Ha! / Sir!"
+      this.formantSyllable(b, b.now, {
+        pitchStart: 195 * v,
+        pitchEnd: 165 * v,
+        dur: 0.11,
+        f1: 720,
+        f2: 1280,
+        gain: 0.26,
+        pan,
+      });
+    } else {
+      // Deep boss growl "Grr!"
+      this.formantSyllable(b, b.now, {
+        pitchStart: 115 * v,
+        pitchEnd: 92 * v,
+        dur: 0.2,
+        f1: 420,
+        f2: 920,
+        gain: 0.28,
+        pan,
+      });
+    }
+  }
+
+  /** Idea #10: Heavy Layered Prison Alert Siren Pulse */
+  playHeavySirenPulse() {
     const b = this.begin();
     if (!b) return;
     this.blip(b, b.now, {
-      type: 'sine',
-      freq: 78,
-      freqTo: 42,
-      dur: 0.12,
-      gain: 0.14,
+      type: 'sawtooth',
+      freq: 460,
+      freqTo: 780,
+      dur: 0.28,
+      gain: 0.11,
     });
-    this.blip(b, b.now + 0.18, {
-      type: 'sine',
-      freq: 68,
-      freqTo: 38,
-      dur: 0.11,
+    this.blip(b, b.now + 0.26, {
+      type: 'sawtooth',
+      freq: 780,
+      freqTo: 420,
+      dur: 0.3,
       gain: 0.11,
     });
   }
 
-  /** #760 Expressive Synth Character Voice Callout Blips */
-  playVoiceCallout(mood: 'cheer' | 'shock' | 'love' | 'taunt') {
+  /** Wave 1 #3: Prison Midnight Shift-Change Corridor Bell Chime */
+  playShiftChime() {
     const b = this.begin();
     if (!b) return;
-    if (mood === 'love') {
-      this.blip(b, b.now, {type: 'sine', freq: 640, freqTo: 980, dur: 0.12, gain: 0.1});
-      this.blip(b, b.now + 0.12, {type: 'sine', freq: 880, freqTo: 1320, dur: 0.16, gain: 0.1});
-    } else if (mood === 'shock') {
-      this.blip(b, b.now, {type: 'sawtooth', freq: 920, freqTo: 320, dur: 0.16, gain: 0.11});
-    } else if (mood === 'taunt') {
-      this.blip(b, b.now, {type: 'triangle', freq: 520, freqTo: 760, dur: 0.09, gain: 0.1});
-      this.blip(b, b.now + 0.1, {type: 'triangle', freq: 760, freqTo: 640, dur: 0.11, gain: 0.1});
-    } else {
-      [587.33, 783.99, 1046.5].forEach((f, i) => {
-        this.blip(b, b.now + i * 0.06, {type: 'triangle', freq: f, dur: 0.12, gain: 0.09});
+    const notes = [659.25, 523.25, 587.33, 392.0];
+    notes.forEach((f, i) => {
+      this.blip(b, b.now + i * 0.16, {
+        type: 'triangle',
+        freq: f,
+        dur: i === 3 ? 0.45 : 0.2,
+        gain: 0.11,
       });
+      this.blip(b, b.now + i * 0.16, {
+        type: 'sine',
+        freq: f * 2,
+        dur: 0.12,
+        gain: 0.04,
+      });
+    });
+  }
+
+  /** Wave 1 #4: Wet Water Puddle Splash */
+  playWaterSplash() {
+    const b = this.begin();
+    if (!b) return;
+    const v = this.vary(0.08);
+    this.noiseBurst(b, b.now, {
+      dur: 0.11,
+      gain: 0.09,
+      from: 2400 * v,
+      to: 480 * v,
+    });
+    this.blip(b, b.now + 0.015, {
+      type: 'sine',
+      freq: 360 * v,
+      freqTo: 720 * v,
+      dur: 0.08,
+      gain: 0.06,
+    });
+  }
+
+  /** #760 Expressive Formant-Enhanced Character Voice Callout */
+  playVoiceCallout(mood: 'cheer' | 'shock' | 'love' | 'taunt') {
+    if (mood === 'love') {
+      this.playVoiceBark('romance_kya');
+    } else if (mood === 'shock') {
+      this.playVoiceBark('guard_hey');
+    } else if (mood === 'taunt') {
+      this.playVoiceBark('director_ohoho');
+    } else {
+      this.playVoiceBark('salute_sir');
     }
   }
 }

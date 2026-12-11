@@ -543,8 +543,34 @@ export function buildRadarBlips(
       kind: 'duct',
     });
   }
+  // v9.4 Idea #6: Interactive Environmental Traps & Golden Film Roll on Minimap Radar!
+  for (let i = 0; i < s.extinguishers.length; i++) {
+    const ex = s.extinguishers[i];
+    if (ex.popped) continue;
+    blips.push({
+      x: THREE.MathUtils.clamp(ex.x * invHalf, -1, 1),
+      z: THREE.MathUtils.clamp(ex.z * invHalf, -1, 1),
+      kind: 'extinguisher',
+    });
+  }
+  for (let i = 0; i < s.alarmBells.length; i++) {
+    const bl = s.alarmBells[i];
+    blips.push({
+      x: THREE.MathUtils.clamp(bl.x * invHalf, -1, 1),
+      z: THREE.MathUtils.clamp(bl.z * invHalf, -1, 1),
+      kind: 'bell',
+    });
+  }
+  if (s.goldenFilmRoll && !s.goldenFilmRoll.collected) {
+    blips.push({
+      x: THREE.MathUtils.clamp(s.goldenFilmRoll.x * invHalf, -1, 1),
+      z: THREE.MathUtils.clamp(s.goldenFilmRoll.z * invHalf, -1, 1),
+      kind: 'golden_film',
+    });
+  }
   for (let i = 0; i < npcs.length; i++) {
     const n = npcs[i];
+    if (n.hiddenInLocker) continue;
     const kind: RadarBlip['kind'] =
       n.mood === 'rendezvous' || n.mood === 'triangle' || n.mood === 'scuffle'
         ? 'drama'
@@ -754,6 +780,80 @@ export function buildPrisonStatsSnapshot(params: {
     hasBaton: s.batonTimer > 0,
     mailboxUnlocked: s.mailboxUnlocked,
     disguiseTimer: Math.ceil(s.disguiseTimer),
+    saluteCheckActive: s.saluteCheckActive,
+    saluteCheckTimer: Number(s.saluteCheckTimer.toFixed(1)),
+    saluteCheckNpcName: s.saluteCheckNpcName,
+    controlRoomOverridden: s.controlRoomOverridden,
+    fakeAlarmCooldown: Math.ceil(s.fakeAlarmCooldown),
+    draggingNpcName: s.draggingNpcId
+      ? (() => {
+          const dn = npcs.find((n) => n.spec.id === s.draggingNpcId);
+          return dn ? (isEn ? dn.spec.nameEn : dn.spec.name) : '';
+        })()
+      : '',
+    canBluffNpcName: prox.bluffTargetNpc
+      ? isEn
+        ? prox.bluffTargetNpc.spec.nameEn
+        : prox.bluffTargetNpc.spec.name
+      : '',
+    shiftChangeActive: s.shiftBannerTimer > 0,
+    wetShoesActive: s.wetShoesTimer > 0,
+    urgentOrderText: s.urgentOrderKind
+      ? isEn
+        ? s.urgentOrderLabelEn
+        : s.urgentOrderLabelJa
+      : '',
+    urgentOrderTimer: Math.ceil(s.urgentOrderTimer),
+    rivalRaceText: s.rivalRaceText,
+    rivalRaceProgress: s.rivalRaceProgress,
+    bossPhaseActive: s.bossPhase === 2,
+    bossPhaseBanner: s.bossPhaseBannerTimer > 0,
+    bossPhaseName: s.bossPhaseName,
+    bodiesHiddenCount: s.bodiesHiddenCount,
+    urgentOrdersDone: s.urgentOrdersDone,
+    dangerArcAngle: s.dangerArcAngle,
+    dangerArcIntensity: s.dangerArcIntensity,
+    closeCallActive: s.closeCallBannerTimer > 0,
+    closeCallCount: s.closeCallCount,
+    usingGamepad: s.usingGamepad,
+    viralLikes: s.viralLikes,
+    viralTrendTag: s.viralTrendTag,
+    viralFeverTimer: s.viralFeverTimer,
+    shurabaChainCount: s.shurabaChainCount,
+    cupidChainCount: s.cupidChainCount,
+    // v8.6 Idea #1: Live Golden Frame Shutter-Chance Alert (syncs [P] SNAP button glow!)
+    ...(() => {
+      let hotLabel = '';
+      for (let i = 0; i < npcs.length; i++) {
+        const n = npcs[i];
+        if (n.hiddenInLocker) continue;
+        if (Math.hypot(n.x - s.px, n.z - s.pz) > 14.5) continue;
+        if (n.mood === 'triangle') {
+          hotLabel = isEn ? '💔 TRIANGLE!' : '💔 修羅場激写!';
+          break;
+        }
+        if (n.mood === 'rendezvous') {
+          hotLabel = isEn ? '💘 COUPLE!' : '💘 密会激写!';
+          break;
+        }
+        if (
+          n.reactionTimer > 0 &&
+          (n.reactionKind === 'banana_wipeout' || n.reactionKind === 'hat_shock')
+        ) {
+          hotLabel = isEn ? '🍌 WIPEOUT!' : '🍌 衝撃瞬間!';
+          break;
+        }
+        if (n.skirtFlutterTimer > 0 || n.mood === 'dancing' || n.mood === 'scuffle') {
+          hotLabel = isEn ? '✨ GOLDEN SHOT!' : '✨ 神シャッター!';
+        }
+      }
+      return {
+        goldenFrameActive: Boolean(hotLabel),
+        goldenFrameLabel: hotLabel,
+      };
+    })(),
+    // v8.6 Idea #3: Tonight's 3-Line Photo Scoop Bingo
+    photoMissions: s.photoMissions.map((m) => ({...m})),
     lastHeadline: s.lastHeadline,
     lastHeadlineTone: s.lastHeadlineTone,
     alertCount: s.alertCount,

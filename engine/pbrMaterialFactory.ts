@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import type {StageDefinition} from '../types';
+import {LruDisposeCache} from './lruTextureCache';
 
 export interface PbrTextureSet {
   map: THREE.CanvasTexture;
@@ -17,12 +18,19 @@ export interface PbrTextureSet {
   metalness: number;
 }
 
-const floorPbrCache = new Map<string, PbrTextureSet>();
-const wallPbrCache = new Map<string, PbrTextureSet>();
-const propPbrCache = new Map<string, PbrTextureSet>();
+const disposePbrSet = (set: PbrTextureSet) => {
+  set.map.dispose();
+  set.normalMap.dispose();
+  set.roughnessMap.dispose();
+};
+
+// Bounded LRU GPU texture caches -> guarantees VRAM stays flat across all 20 Nights & Infinite Dungeon!
+const floorPbrCache = new LruDisposeCache<PbrTextureSet>(6, disposePbrSet);
+const wallPbrCache = new LruDisposeCache<PbrTextureSet>(6, disposePbrSet);
+const propPbrCache = new LruDisposeCache<PbrTextureSet>(10, disposePbrSet);
 let radialLightPoolTex: THREE.CanvasTexture | null = null;
 let lightShaftGradTex: THREE.CanvasTexture | null = null;
-const hazeTexCache = new Map<string, THREE.CanvasTexture>();
+const hazeTexCache = new LruDisposeCache<THREE.CanvasTexture>(8, (t) => t.dispose());
 
 /** Deterministic PRNG so textures look organic & reproducible across reloads. */
 function mulberry32(seed: number): () => number {
@@ -949,26 +957,28 @@ export function getLightShaftGradientTexture(): THREE.CanvasTexture {
   return lightShaftGradTex;
 }
 
-export function getHorizonHazeTexture(hexColor: string): THREE.CanvasTexture {
-  const hit = hazeTexCache.get(hexColor);
-  if (hit) return hit;
+let horizonHazeAlphaTex: THREE.CanvasTexture | null = null;
+
+/**
+ * Single cached white-alpha horizon haze gradient texture (`v7.28`).
+ * Tint dynamically via `<meshBasicMaterial color={hexColor} />` -> ZERO texture allocations
+ * or GPU stalls when Blackout / Fever / Golden Time / Weather changes!
+ */
+export function getHorizonHazeTexture(_hexColor?: string): THREE.CanvasTexture {
+  if (horizonHazeAlphaTex) return horizonHazeAlphaTex;
   const c = document.createElement('canvas');
   c.width = 16;
   c.height = 128;
   const ctx = c.getContext('2d')!;
-  const col = new THREE.Color(hexColor);
-  const r = Math.round(col.r * 255);
-  const g = Math.round(col.g * 255);
-  const b = Math.round(col.b * 255);
   const grad = ctx.createLinearGradient(0, 128, 0, 0);
-  grad.addColorStop(0.0, `rgba(${r},${g},${b},0.96)`);
-  grad.addColorStop(0.45, `rgba(${r},${g},${b},0.48)`);
-  grad.addColorStop(0.85, `rgba(${r},${g},${b},0.0)`);
-  grad.addColorStop(1.0, `rgba(${r},${g},${b},0.0)`);
+  grad.addColorStop(0.0, 'rgba(255,255,255,0.96)');
+  grad.addColorStop(0.45, 'rgba(255,255,255,0.48)');
+  grad.addColorStop(0.85, 'rgba(255,255,255,0.0)');
+  grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 16, 128);
   const tex = new THREE.CanvasTexture(c);
   tex.needsUpdate = true;
-  hazeTexCache.set(hexColor, tex);
+  horizonHazeAlphaTex = tex;
   return tex;
 }

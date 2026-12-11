@@ -36,6 +36,9 @@ export interface DungeonMapSnapshot {
   rotY: number;
   safeOpened: boolean;
   mailboxUnlocked: boolean;
+  extinguishers?: Array<{id: string; x: number; z: number; popped: boolean}>;
+  alarmBells?: Array<{id: string; x: number; z: number; cooldown: number; ringTimer: number}>;
+  goldenFilmRoll?: {x: number; z: number; collected: boolean} | null;
   npcs: DungeonMapNpcMarker[];
 }
 
@@ -62,6 +65,9 @@ export function DungeonMapOverlay({
     rotY,
     safeOpened,
     mailboxUnlocked,
+    extinguishers = [],
+    alarmBells = [],
+    goldenFilmRoll = null,
     npcs,
   } = snapshot;
   const onSecondFloor = py > 1.35;
@@ -430,6 +436,40 @@ export function DungeonMapOverlay({
               </g>
             )}
 
+            {/* v9.4 Idea #6: Interactive CO2 Extinguishers, Wall Alarm Bells & Golden Film Roll */}
+            {extinguishers.map((ex) =>
+              ex.popped ? null : (
+                <g key={ex.id} transform={`translate(${toSvg(ex.x)},${toSvg(ex.z)})`}>
+                  <circle r={6.5} fill="#7f1d1d" stroke="#f87171" strokeWidth={1.5} />
+                  <text y={3} textAnchor="middle" fontSize="8.5" fill="#fef2f2">
+                    🧯
+                  </text>
+                </g>
+              ),
+            )}
+            {alarmBells.map((bl) => (
+              <g key={bl.id} transform={`translate(${toSvg(bl.x)},${toSvg(bl.z)})`}>
+                <circle
+                  r={6.5}
+                  fill={bl.ringTimer > 0 ? '#ca8a04' : '#713f12'}
+                  stroke="#fde047"
+                  strokeWidth={1.5}
+                />
+                <text y={3} textAnchor="middle" fontSize="8.5" fill="#fef9c3">
+                  🔔
+                </text>
+              </g>
+            ))}
+            {goldenFilmRoll && !goldenFilmRoll.collected && (
+              <g
+                transform={`translate(${toSvg(goldenFilmRoll.x)},${toSvg(goldenFilmRoll.z)})`}>
+                <circle r={7} fill="#854d0e" stroke="#fef08a" strokeWidth={1.8} />
+                <text y={3} textAnchor="middle" fontSize="9" fill="#fef9c3">
+                  🎞️
+                </text>
+              </g>
+            )}
+
             {/* Drop-off Postbox (Goal!) */}
             <g transform={`translate(${toSvg(stage.mailboxPos[0])},${toSvg(stage.mailboxPos[1])})`}>
               <circle
@@ -544,8 +584,8 @@ export function DungeonMapOverlay({
             <span>{isEn ? 'Crawl Duct / Table' : 'ダクト/机下(しゃがみ)'}</span>
           </div>
           <div className="flex items-center gap-1.5 bg-slate-800/80 px-2 py-1 rounded">
-            <span>🔐/⚡/🎤</span>
-            <span>{isEn ? 'Gimmicks' : '金庫・罠'}</span>
+            <span>🧯/🔔/🎞️</span>
+            <span>{isEn ? 'CO2/Bell/Film' : '消火器・ベル・フィルム'}</span>
           </div>
           <div className="flex items-center gap-1.5 bg-slate-800/80 px-2 py-1 rounded">
             <span>📮</span>

@@ -90,6 +90,25 @@ export interface RuntimeNpc {
   boardReactCooldown: number;
   climbStairCooldown: number;
   activeStairId: string | null;
+  /** Wave 1 (#1, #2, #3): Locker body stash, Bluff order cooldown & Shift Change direction/chat */
+  hiddenInLocker: boolean;
+  patrolDir: 1 | -1;
+  shiftChatTimer: number;
+  bluffCooldown: number;
+  /** v8.0 Slapstick Ragdoll Spin & Guard Bowling Domino velocity! */
+  bowlingSpinVel: number;
+  bowlingHitCooldown: number;
+  /** v8.4 Dead-end & blocked-corridor stall timer for automatic 180° turn-back */
+  stuckTimer: number;
+  /** v8.5 Idea #6: Lived-in off-duty patrol break (coffee / bulletin board / doze) */
+  breakTimer: number;
+  breakCooldown: number;
+  /** v8.9 Idea #3: Post-Love/Whistle Turn-Around Camera-Look Combo Window (3.2s -> +150pt!) */
+  turnLookTimer: number;
+  /** v9.2 Idea #8: Comedic post-KO lost-hat searching stagger timer */
+  hatSearchTimer: number;
+  /** v9.3 Idea #8: Locker / under-table close-pass heartbeat stealth bonus cooldown */
+  nearMissPassCooldown: number;
   groupRef: THREE.Group | null;
   coneMatRef: THREE.MeshBasicMaterial | null;
   coneMeshRef: THREE.Mesh | null;
@@ -114,6 +133,8 @@ export interface RuntimeDog {
   navTimer: number;
   navGoalX: number;
   navGoalZ: number;
+  patrolDir: 1 | -1;
+  stuckTimer: number;
   groupRef: THREE.Group | null;
   coneMatRef: THREE.MeshBasicMaterial | null;
   coneMeshRef: THREE.Mesh | null;
@@ -339,6 +360,146 @@ export interface SimRuntime {
   vz: number;
   dungeonKeysCount: number;
   controlRoomOverridden: boolean;
+  fakeAlarmCooldown: number;
+  saluteCheckActive: boolean;
+  saluteCheckTimer: number;
+  saluteCheckNpcId: string | null;
+  saluteCheckNpcName: string;
+  saluteCheckCooldown: number;
+  /** Wave 1 (#1, #3, #4): Body drag/stash, Guard Shift Change, Water Puddles & Wet Footprints */
+  draggingNpcId: string | null;
+  bodiesHiddenCount: number;
+  shiftChangeTimer: number;
+  shiftBannerTimer: number;
+  wetShoesTimer: number;
+  wetFootprintDist: number;
+  puddles: Array<{x: number; z: number; r: number}>;
+  wetFootprints: Array<{
+    x: number;
+    z: number;
+    rotY: number;
+    age: number;
+    maxAge: number;
+    side: -1 | 1;
+  }>;
+  /** Wave 2 (#5, #6): Chief Editor Urgent Orders & Rival Paparazzi Scoop Race */
+  urgentOrderKind: 'romance' | 'ambush' | 'photo' | 'lure' | 'hide_body' | null;
+  urgentOrderLabelJa: string;
+  urgentOrderLabelEn: string;
+  urgentOrderTimer: number;
+  urgentOrderCooldown: number;
+  urgentOrderBaseline: number;
+  urgentOrdersDone: number;
+  rivalRaceText: string;
+  rivalRaceProgress: number;
+  rivalRaceTargetId: string | null;
+  /** Wave 3 #8: 2F High-Ground Hanging Sign Drop Trap & Zipline Glide */
+  hangingSignDropped: boolean;
+  hangingSignResetTimer: number;
+  ziplineActive: boolean;
+  ziplineProgress: number;
+  ziplineStart: [number, number, number];
+  ziplineEnd: [number, number, number];
+  /** Commercial Polish #2: 3D Space Primary Action Lock-On Reticle (zero-GC mutable state) */
+  lockOnActive: boolean;
+  lockOnX: number;
+  lockOnY: number;
+  lockOnZ: number;
+  lockOnColor: string;
+  /** v8.4 Mid-Range 3D Parabolic Love-Letter Snipe Aim Arc */
+  snipeArcActive: boolean;
+  snipeTargetX: number;
+  snipeTargetY: number;
+  snipeTargetZ: number;
+  /** v8.4 Brief timer showing Love Letter in hand during a toss even when Camera is default! */
+  loveHandFlashTimer: number;
+  /** v8.5 Idea #1: Bullet-Time 0.28x Slow-Mo Camera Aim Energy (0..1) */
+  bulletTimeEnergy: number;
+  /** v8.5 Idea #9: Heartbeat audio cadence timer */
+  heartbeatTimer: number;
+  /** v8.5 Idea #3 + v9.4 Idea #3: Live 3D Red-Thread, Jealousy Lightning & Fated-Pair Gold Match Hint Beams */
+  dramaBeams: Array<{
+    ax: number;
+    ay: number;
+    az: number;
+    bx: number;
+    by: number;
+    bz: number;
+    kind: 'love' | 'triangle' | 'fated';
+  }>;
+  /** v8.6 Idea #5: Interactive Red CO2 Fire Extinguishers */
+  extinguishers: Array<{id: string; x: number; z: number; popped: boolean}>;
+  /** v8.6 Idea #3: Tonight's 3 Mini Photo Scoop Bingo Missions */
+  photoMissions: Array<{
+    id: 'romance' | 'stealth_vantage' | 'chaos_action';
+    labelJa: string;
+    labelEn: string;
+    done: boolean;
+  }>;
+  photoBingoBonusAwarded: boolean;
+  /** v8.6 Idea #10: Stage-Start 0.95s Telephoto Target Intro Cut */
+  introZoomTimer: number;
+  introTargetPos: [number, number, number] | null;
+  introTargetNameJa: string;
+  introTargetNameEn: string;
+  /** v8.6 Idea #7: Spatial ambient audio cadence timer */
+  spatialCueTimer: number;
+  /** v8.7 Idea #1: Wall-Bounce Trick-Shot Love Letter Snipe Preview */
+  snipeBounceActive: boolean;
+  snipeBounceX: number;
+  snipeBounceZ: number;
+  /** v8.7 Idea #4: Ambient NPC Banter Mini-Dialogue Cooldown */
+  banterCooldown: number;
+  /** v8.7 Idea #5: Live Guard Flashlight Beam Transforms (active during blackout / darkness!) */
+  guardFlashBeams: Array<{x: number; y: number; z: number; rotY: number}>;
+  /** v8.7 Idea #6: Sprint-to-Slide Low Baseball Slide Physics */
+  slideTimer: number;
+  slideCooldown: number;
+  slideVx: number;
+  slideVz: number;
+  prevSneakPressed: boolean;
+  /** v8.9 Idea #2: Tonight's First-Time Photographed NPC IDs (NEW SUBJECT +120pt!) */
+  photographedNpcIds: string[];
+  /** v8.9 Idea #7: Interactive Wall-Mounted Brass Emergency Alarm Bells (crowd-gather lure!) */
+  alarmBells: Array<{id: string; x: number; z: number; cooldown: number; ringTimer: number}>;
+  /** v8.9 Idea #8: Dojo Interactive Step-by-Step 3D Golden Target Beacon Position */
+  dojoGuidePos: [number, number] | null;
+  /** v9.0 Idea #2: Environmental Trap-to-Photo Director Combo Window (12s after Bell/CO2/Electro!) */
+  envTrapSetupTimer: number;
+  /** v9.0 Idea #5: High-Risk 3D Golden Film Roll Pickup (+2 Press Film!) */
+  goldenFilmRoll: {x: number; z: number; collected: boolean} | null;
+  /** v9.0 Idea #7: Viewfinder Wall-Corner Lateral Peek active flag */
+  cornerPeekActive: boolean;
+  /** v9.0 Idea #8: Full Stage Cast Photography Sweep (+500pt) awarded flag */
+  fullCastSweepAwarded: boolean;
+  /** v9.2 Idea #4: Consecutive Love Letter Cupid Chain combo */
+  cupidChainCount: number;
+  cupidChainTimer: number;
+  /** v9.3 Idea #3: Cupid Chain ×3+ Heart-Shower Pheromone Aura (+30% Romance Scoop for 8s!) */
+  pheromoneAuraTimer: number;
+  /** v9.4 Idea #4: Guard-Overhead Parkour Vault Leap Bonus guard flag */
+  vaultLeapAwarded: boolean;
+  /** v9.5 Idea #7: 10s Golden Lens Fever after collecting 3D Golden Film Roll (×1.35 Photo Score!) */
+  goldenLensTimer: number;
+  /** Commercial Polish #4: Milestone Stage Boss Phase 2 (Overdrive) */
+  bossPhase: 1 | 2;
+  bossPhaseBannerTimer: number;
+  bossPhaseName: string;
+  /** Dopamine Polish #2: 360° Stealth Detection Danger Arc & Close-Call Escape Reward */
+  dangerArcAngle: number | null;
+  dangerArcIntensity: number;
+  peakDangerGauge: number;
+  peakDangerHoldTimer: number;
+  closeCallCooldown: number;
+  closeCallBannerTimer: number;
+  closeCallCount: number;
+  usingGamepad: boolean;
+  /** v8.0 Reiwa SNS Viral Buzz Fever & Shuraba Domino Chain */
+  viralLikes: number;
+  viralTrendTag: string;
+  viralFeverTimer: number;
+  shurabaChainCount: number;
+  shurabaChainTimer: number;
   leanPitch: number;
   bankRoll: number;
   skidTimer: number;
@@ -651,7 +812,10 @@ export interface SimEventSink {
       | 'sunglasses'
       | 'baton'
       | 'memo_paper'
-      | 'banquet_goblet';
+      | 'love_letter'
+      | 'gossip_letter'
+      | 'banquet_goblet'
+      | 'press_camera';
     color?: string;
     x: number;
     y: number;
@@ -680,6 +844,18 @@ export interface SimEventSink {
   ) => void;
   onRelationEvent: (from: string, to: string, kind: RelationLink['kind']) => void;
   onLiveComment: (text: string, tone: ScoopTone) => void;
+  onKimeKoma?: (params: {
+    title: string;
+    subtitle: string;
+    badge: string;
+    tone: 'romance' | 'bowling' | 'viral' | 'boss';
+  }) => void;
+  onSpeedlineFlash?: (tone: 'romance' | 'ambush' | 'viral') => void;
+  onLiveWipe?: (params: {
+    camLabel: string;
+    caption: string;
+    tone: 'romance' | 'bowling' | 'electric' | 'gold';
+  }) => void;
   onRadioBroadcast: (text: string) => void;
   onBingoMark: (cell: BingoCellId) => void;
   onAchievementEvent: (kind: AchievementTriggerKind) => void;
@@ -766,6 +942,10 @@ export interface PlayerLocomotionRig {
   rollProgress: number;
   actionProgress: number;
   hitReactProgress: number;
+  /** Idea #8: -1 = descending stairs, 0 = flat, +1 = ascending stairs (drives foot-lift IK!) */
+  stairIncline: number;
+  /** Idea #8: Upper-body Aim Offset yaw twist (-0.45..+0.45 rad) toward active target/camera */
+  aimYawOffset: number;
   hipDropY: number;
   lastFootSide: -1 | 0 | 1;
 }
@@ -785,6 +965,8 @@ export function createPlayerLocomotionRig(): PlayerLocomotionRig {
     rollProgress: 0,
     actionProgress: 0,
     hitReactProgress: 0,
+    stairIncline: 0,
+    aimYawOffset: 0,
     hipDropY: 0,
     lastFootSide: 0,
   };

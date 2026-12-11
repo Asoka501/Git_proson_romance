@@ -17,10 +17,12 @@ import type {
   DungeonDoorSpec,
   DungeonKeySpec,
   EnclosedRoomSpec,
+  HangingSignTrapSpec,
   KeyColorId,
   SecurityShutterSpec,
   StairRampSpec,
   StageDungeonArch,
+  ZiplineSpec,
 } from '../engine/dungeonArch';
 import {getPropPbrSet} from '../engine/pbrMaterialFactory';
 import type {Lang, WallBox} from '../types';
@@ -158,16 +160,15 @@ const SecurityControlRoomMesh = React.memo(function SecurityControlRoomMesh({
                 <meshStandardMaterial color="#0f172a" metalness={0.78} roughness={0.3} />
               </mesh>
             ))}
-            {/* Tinted Bulletproof Observation Glass Window (lets players peek inside!) */}
+            {/* Tinted Bulletproof Observation Glass Window (lightweight StandardMaterial!) */}
             <mesh position={[0, 1.82, 0]}>
               <boxGeometry args={[0.06, 1.16, d - 0.65]} />
-              <meshPhysicalMaterial
+              <meshStandardMaterial
                 color={overridden ? '#10b981' : '#38bdf8'}
                 transparent
-                opacity={0.28}
-                roughness={0.08}
-                metalness={0.2}
-                clearcoat={1}
+                opacity={0.3}
+                roughness={0.12}
+                metalness={0.35}
               />
             </mesh>
           </group>
@@ -815,6 +816,245 @@ function DungeonKeyPickupMesh({
   );
 }
 
+/** Wave 3 #8: 2F High-Ground Hanging Neon Sign Drop Trap! */
+function HangingSignTrapVisual({
+  sign,
+  dropped,
+  nearLatch,
+  showLabels,
+  usingTouch,
+  lang,
+  isPaused,
+}: {
+  sign: HangingSignTrapSpec;
+  dropped: boolean;
+  nearLatch: boolean;
+  showLabels: boolean;
+  usingTouch: boolean;
+  lang: Lang;
+  isPaused: boolean;
+}) {
+  const signRef = useRef<THREE.Group>(null);
+  const armDx = sign.x - sign.latchX;
+  const armDz = sign.z - sign.latchZ;
+  const armLen = Math.hypot(armDx, armDz);
+  const armMidX = (sign.x + sign.latchX) * 0.5;
+  const armMidZ = (sign.z + sign.latchZ) * 0.5;
+  const armYaw = Math.atan2(armDx, armDz);
+
+  useFrame(({clock}, rawDelta) => {
+    if (isPaused || !signRef.current) return;
+    const dt = Math.min(rawDelta, 0.05);
+    const targetY = dropped ? 0.42 : sign.latchY + 0.95;
+    signRef.current.position.y +=
+      (targetY - signRef.current.position.y) * Math.min(1, (dropped ? 16 : 6) * dt);
+    signRef.current.rotation.z = dropped
+      ? 0.24
+      : Math.sin(clock.getElapsedTime() * 2.2) * 0.055;
+  });
+
+  return (
+    <group>
+      {/* 2F Release Lever Pedestal */}
+      <group position={[sign.latchX, sign.latchY, sign.latchZ]}>
+        <mesh position={[0, 0.48, 0]}>
+          <boxGeometry args={[0.32, 0.96, 0.24]} />
+          <meshStandardMaterial color="#1e293b" metalness={0.78} roughness={0.32} />
+        </mesh>
+        <mesh
+          position={[0, 0.92, 0.14]}
+          rotation={[dropped ? 0.65 : -0.55, 0, 0]}>
+          <cylinderGeometry args={[0.025, 0.025, 0.42, 8]} />
+          <meshStandardMaterial
+            color={dropped ? '#64748b' : '#facc15'}
+            emissive={dropped ? '#000000' : '#ca8a04'}
+            emissiveIntensity={0.45}
+            metalness={0.8}
+          />
+        </mesh>
+        {!dropped && nearLatch && (
+          <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.58, 0.72, 20]} />
+            <meshBasicMaterial
+              color="#facc15"
+              transparent
+              opacity={0.85}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+            />
+          </mesh>
+        )}
+        {showLabels && nearLatch && !dropped && (
+          <Html position={[0, 1.65, 0]} center zIndexRange={[10, 0]}>
+            <div className="px-2.5 py-0.5 rounded border-2 text-[10px] font-black whitespace-nowrap shadow-lg pointer-events-none select-none bg-amber-400 text-stone-950 border-white animate-bounce">
+              {lang === 'en'
+                ? usingTouch
+                  ? '🏗️ DROP HANGING SIGN (+290pt)!'
+                  : '[Space] 🏗️ DROP SIGN TRAP!'
+                : usingTouch
+                  ? '🏗️ 吊り看板を落として一網打尽!'
+                  : '[Space] 🏗️ 吊り看板を落とす!'}
+            </div>
+          </Html>
+        )}
+      </group>
+
+      {/* Overhead Steel Cantilever Gantry Boom */}
+      <mesh
+        position={[armMidX, sign.latchY + 2.05, armMidZ]}
+        rotation={[0, armYaw, 0]}>
+        <boxGeometry args={[0.18, 0.18, Math.max(0.5, armLen + 0.5)]} />
+        <meshStandardMaterial color="#334155" metalness={0.82} roughness={0.28} />
+      </mesh>
+      <mesh position={[sign.latchX, sign.latchY + 1.05, sign.latchZ]}>
+        <cylinderGeometry args={[0.07, 0.09, 2.1, 8]} />
+        <meshStandardMaterial color="#1e293b" metalness={0.8} roughness={0.3} />
+      </mesh>
+
+      {/* 1F Ground Impact Hazard Target Ring */}
+      {!dropped && (
+        <mesh position={[sign.x, 0.032, sign.z]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[1.35, 1.52, 24]} />
+          <meshBasicMaterial
+            color="#f59e0b"
+            transparent
+            opacity={0.48}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+
+      {/* Heavy Illuminated Neon Prison Sign Box */}
+      <group ref={signRef} position={[sign.x, sign.latchY + 0.95, sign.z]}>
+        {!dropped && (
+          <mesh position={[0, 0.66, 0]}>
+            <cylinderGeometry args={[0.022, 0.022, 0.92, 6]} />
+            <meshStandardMaterial color="#facc15" metalness={0.88} roughness={0.2} />
+          </mesh>
+        )}
+        <mesh castShadow receiveShadow>
+          <boxGeometry args={[2.1, 0.72, 0.34]} />
+          <meshStandardMaterial
+            color="#9f1239"
+            emissive="#be123c"
+            emissiveIntensity={dropped ? 0.12 : 0.62}
+            metalness={0.45}
+            roughness={0.32}
+          />
+        </mesh>
+        <mesh position={[0, 0, 0.18]}>
+          <boxGeometry args={[1.92, 0.52, 0.04]} />
+          <meshStandardMaterial
+            color="#fef08a"
+            emissive="#facc15"
+            emissiveIntensity={dropped ? 0.1 : 0.78}
+            roughness={0.24}
+          />
+        </mesh>
+        <mesh position={[0, 0, -0.18]}>
+          <boxGeometry args={[1.92, 0.52, 0.04]} />
+          <meshStandardMaterial
+            color="#fef08a"
+            emissive="#facc15"
+            emissiveIntensity={dropped ? 0.1 : 0.78}
+            roughness={0.24}
+          />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+/** Wave 3 #8: 2F High-Ground Zipline Cable & Twin Anchor Pylons! */
+const ZiplineVisual = React.memo(function ZiplineVisual({
+  zipline,
+  nearEnd,
+  showLabels,
+  usingTouch,
+  lang,
+}: {
+  zipline: ZiplineSpec;
+  nearEnd: 'a' | 'b' | null;
+  showLabels: boolean;
+  usingTouch: boolean;
+  lang: Lang;
+}) {
+  const dx = zipline.bx - zipline.ax;
+  const dy = zipline.by - zipline.ay;
+  const dz = zipline.bz - zipline.az;
+  const cableLen = Math.hypot(dx, dy, dz);
+  const midX = (zipline.ax + zipline.bx) * 0.5;
+  const midY = (zipline.ay + zipline.by) * 0.5 + 1.92;
+  const midZ = (zipline.az + zipline.bz) * 0.5;
+  const yaw = Math.atan2(dx, dz);
+
+  return (
+    <group>
+      {/* Twin 2F Steel Zipline Anchor Pylons */}
+      {[
+        {key: 'a' as const, x: zipline.ax, y: zipline.ay, z: zipline.az},
+        {key: 'b' as const, x: zipline.bx, y: zipline.by, z: zipline.bz},
+      ].map((pt) => {
+        const isNear = nearEnd === pt.key;
+        return (
+          <group key={pt.key} position={[pt.x, pt.y, pt.z]}>
+            <mesh position={[0, 1.0, 0]}>
+              <cylinderGeometry args={[0.065, 0.085, 2.0, 8]} />
+              <meshStandardMaterial color="#0f172a" metalness={0.85} roughness={0.24} />
+            </mesh>
+            <mesh position={[0, 1.95, 0]}>
+              <sphereGeometry args={[0.13, 10, 8]} />
+              <meshStandardMaterial
+                color="#38bdf8"
+                emissive="#0284c7"
+                emissiveIntensity={0.85}
+                metalness={0.5}
+              />
+            </mesh>
+            <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <ringGeometry args={[0.52, 0.66, 18]} />
+              <meshBasicMaterial
+                color={isNear ? '#38bdf8' : '#0ea5e9'}
+                transparent
+                opacity={isNear ? 0.9 : 0.42}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+              />
+            </mesh>
+            {showLabels && isNear && (
+              <Html position={[0, 2.35, 0]} center zIndexRange={[10, 0]}>
+                <div className="px-2.5 py-0.5 rounded border-2 text-[10px] font-black whitespace-nowrap shadow-lg pointer-events-none select-none bg-cyan-400 text-slate-950 border-white animate-bounce">
+                  {lang === 'en'
+                    ? usingTouch
+                      ? '🚡 ZIPLINE GLIDE (+120pt)!'
+                      : '[Space] 🚡 ZIPLINE GLIDE!'
+                    : usingTouch
+                      ? '🚡 ジップライン滑走!'
+                      : '[Space] 🚡 ジップライン滑走!'}
+                </div>
+              </Html>
+            )}
+          </group>
+        );
+      })}
+      {/* Taut Glowing High-Tensile Steel Zipline Cable */}
+      <mesh
+        position={[midX, midY, midZ]}
+        rotation={[Math.PI / 2, yaw, 0]}>
+        <cylinderGeometry args={[0.024, 0.024, Math.max(0.5, cableLen), 6]} />
+        <meshStandardMaterial
+          color="#7dd3fc"
+          emissive="#38bdf8"
+          emissiveIntensity={0.7}
+          metalness={0.85}
+          roughness={0.2}
+        />
+      </mesh>
+    </group>
+  );
+});
+
 export const DungeonArchitecture3D = React.memo(function DungeonArchitecture3D({
   arch,
   openDoorIds,
@@ -826,6 +1066,9 @@ export const DungeonArchitecture3D = React.memo(function DungeonArchitecture3D({
   nearDoorId,
   nearShutterId,
   nearControlTerminal,
+  hangingSignDropped = false,
+  nearSignLatch = false,
+  nearZiplineEnd = null,
   showLabels,
   usingTouch,
   lang,
@@ -841,6 +1084,9 @@ export const DungeonArchitecture3D = React.memo(function DungeonArchitecture3D({
   nearDoorId: string | null;
   nearShutterId: string | null;
   nearControlTerminal: boolean;
+  hangingSignDropped?: boolean;
+  nearSignLatch?: boolean;
+  nearZiplineEnd?: 'a' | 'b' | null;
   showLabels: boolean;
   usingTouch: boolean;
   lang: Lang;
@@ -913,6 +1159,26 @@ export const DungeonArchitecture3D = React.memo(function DungeonArchitecture3D({
           isPaused={isPaused}
         />
       ))}
+      {arch.hangingSign && (
+        <HangingSignTrapVisual
+          sign={arch.hangingSign}
+          dropped={hangingSignDropped}
+          nearLatch={nearSignLatch}
+          showLabels={showLabels}
+          usingTouch={usingTouch}
+          lang={lang}
+          isPaused={isPaused}
+        />
+      )}
+      {arch.zipline && (
+        <ZiplineVisual
+          zipline={arch.zipline}
+          nearEnd={nearZiplineEnd}
+          showLabels={showLabels}
+          usingTouch={usingTouch}
+          lang={lang}
+        />
+      )}
     </group>
   );
 });

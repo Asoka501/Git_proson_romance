@@ -544,6 +544,7 @@ export interface NavAgent {
   navGoalX: number;
   navGoalZ: number;
   activeStairId?: string | null;
+  stuckTimer?: number;
 }
 
 /**
@@ -637,6 +638,9 @@ export function stepAgentAlongNavPath(params: {
     stage.arenaHalfSize - 1.0,
   );
 
+  const prevX = agent.x;
+  const prevZ = agent.z;
+
   const hitsCart = (px: number, pz: number) =>
     cartX !== undefined &&
     cartZ !== undefined &&
@@ -666,8 +670,16 @@ export function stepAgentAlongNavPath(params: {
     moved = true;
     agent.navTimer = Math.min(agent.navTimer, 0.12);
   } else {
-    // Force immediate repath around unexpected obstacle
+    // Force immediate repath around unexpected obstacle / closed door / shutter
     agent.navTimer = 0;
+  }
+
+  // v8.4 Dead-End & Blocked-Path Stall Detector: track real progress vs. expected step!
+  const actualMove = Math.hypot(agent.x - prevX, agent.z - prevZ);
+  if (!moved || actualMove < Math.max(0.008, stepDist * 0.25)) {
+    agent.stuckTimer = (agent.stuckTimer ?? 0) + dt;
+  } else {
+    agent.stuckTimer = Math.max(0, (agent.stuckTimer ?? 0) - dt * 2.4);
   }
 
   agent.rotY = stepAngleTowards(

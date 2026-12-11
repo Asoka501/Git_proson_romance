@@ -35,6 +35,8 @@ import type {
 import {
   distToWallSurface,
   dogDisplayName,
+  hasLineOfSight,
+  isFriendlyNpcRole,
   npcDisplayName,
 } from './spatialMath';
 
@@ -63,6 +65,15 @@ export interface ProximityContext {
   playerInSmoke: boolean;
   nearestNpc: RuntimeNpc | null;
   nearestNpcDist: number;
+  /** v8.1 Mid-Range Love Letter Snipe target (up to 7.4m clear LOS, 10.0m from 2F High Ground, OR v8.7 Wall-Bounce!) */
+  snipeNpc: RuntimeNpc | null;
+  snipeNpcDist: number;
+  snipeViaWallBounce: boolean;
+  snipeBouncePos: [number, number] | null;
+  /** v9.4 Idea #7: 2F Catwalk High-Ground Sniper Perk (+35% Love-Letter Snipe Range & +90pt!) */
+  snipeFromHighGround: boolean;
+  nearestStunnedNpc: RuntimeNpc | null;
+  bluffTargetNpc: RuntimeNpc | null;
   nearestDog: RuntimeDog | null;
   isNearBreaker: boolean;
   isNearMic: boolean;
@@ -82,6 +93,8 @@ export interface ProximityContext {
   nearDoor: DungeonDoorSpec | null;
   nearShutter: SecurityShutterSpec | null;
   nearControlTerminal: ControlRoomTerminalSpec | null;
+  nearSignLatch: boolean;
+  nearZiplineEnd: 'a' | 'b' | null;
   liveSnapTargetNpc: RuntimeNpc | null;
   liveSnapTargetDog: RuntimeDog | null;
   liveSnapCardId: ScoopCardId | null;
@@ -149,15 +162,150 @@ export function resolveProximityContext(params: {
 
   let nearestNpc: RuntimeNpc | null = null;
   let nearestNpcDist = effectiveRange;
+  const onHighGround = s.py > 1.25;
+  const maxSnipeRange = onHighGround ? 10.0 : 7.4;
+  let snipeNpc: RuntimeNpc | null = null;
+  let snipeNpcDist = maxSnipeRange;
+  let snipeBestScore = -1;
+  let snipeViaWallBounce = false;
+  let snipeBouncePos: [number, number] | null = null;
+  let snipeFromHighGround = false;
+  let nearestStunnedNpc: RuntimeNpc | null = null;
+  let nearestStunnedDist = 2.45;
+  let bluffTargetNpc: RuntimeNpc | null = null;
+  let bluffTargetDist = 3.95;
+  const isDisguisedNow =
+    (s.disguiseRank >= 1 && s.disguiseTimer > 0) ||
+    s.comedyDisguise !== 'none';
+  const pFwdX = -Math.sin(s.rotY);
+  const pFwdZ = -Math.cos(s.rotY);
+
   if (!s.isHiding) {
     for (let i = 0; i < npcs.length; i++) {
       const npc = npcs[i];
-      if (npc.mood === 'stunned') continue;
-      if (Math.abs(npc.y - s.py) > 1.45) continue;
+      if (npc.hiddenInLocker) continue;
+      const elevDiff = Math.abs(npc.y - s.py);
       const dist = Math.hypot(npc.x - s.px, npc.z - s.pz);
+      // v9.4 Idea #7: Allow 2F Catwalk Sniper to toss Love Letters down onto 1F targets up to 10.0m!
+      if (elevDiff > 1.45) {
+        if (
+          onHighGround &&
+          npc.mood !== 'stunned' &&
+          dist >= 1.8 &&
+          dist < maxSnipeRange &&
+          !isFriendlyNpcRole(npc.spec.role) &&
+          npc.spec.role !== 'clean_bot'
+        ) {
+          const dx = npc.x - s.px;
+          const dz = npc.z - s.pz;
+          const aimDot = (dx * pFwdX + dz * pFwdZ) / Math.max(0.01, dist);
+          if (aimDot > 0.3) {
+            const score = aimDot * 2.1 - dist * 0.09;
+            if (score > snipeBestScore) {
+              snipeBestScore = score;
+              snipeNpc = npc;
+              snipeNpcDist = dist;
+              snipeViaWallBounce = false;
+              snipeBouncePos = null;
+              snipeFromHighGround = true;
+            }
+          }
+        }
+        continue;
+      }
+      if (npc.mood === 'stunned') {
+        if (!s.draggingNpcId && dist < nearestStunnedDist) {
+          nearestStunnedDist = dist;
+          nearestStunnedNpc = npc;
+        }
+        continue;
+      }
       if (dist < nearestNpcDist) {
         nearestNpcDist = dist;
         nearestNpc = npc;
+      } else if (
+        dist < maxSnipeRange &&
+        !isFriendlyNpcRole(npc.spec.role) &&
+        npc.spec.role !== 'clean_bot'
+      ) {
+        const dx = npc.x - s.px;
+        const dz = npc.z - s.pz;
+        const aimDot = (dx * pFwdX + dz * pFwdZ) / Math.max(0.01, dist);
+        if (
+          aimDot > 0.35 &&
+          (onHighGround || hasLineOfSight(s.px, s.pz, npc.x, npc.z, stage.walls, false))
+        ) {
+          const score = aimDot * 2.0 - dist * 0.12;
+          if (score > snipeBestScore) {
+            snipeBestScore = score;
+            snipeNpc = npc;
+            snipeNpcDist = dist;
+            snipeViaWallBounce = false;
+            snipeBouncePos = null;
+            snipeFromHighGround = onHighGround;
+          }
+        }
+      }
+      // v8.7 Idea #1: Wall-Bounce Trick-Shot Love Letter (Billiards ricochet off nearby wall/pillar into blind-spot guard!)
+      if (
+        !snipeNpc &&
+        dist >= effectiveRange &&
+        dist < 8.4 &&
+        !isFriendlyNpcRole(npc.spec.role) &&
+        npc.spec.role !== 'clean_bot'
+      ) {
+        const dx = npc.x - s.px;
+        const dz = npc.z - s.pz;
+        const aimDot = (dx * pFwdX + dz * pFwdZ) / Math.max(0.01, dist);
+        if (aimDot > 0.12 && !hasLineOfSight(s.px, s.pz, npc.x, npc.z, stage.walls, false)) {
+          for (let wi = 0; wi < stage.walls.length; wi++) {
+            const w = stage.walls[wi];
+            if (w.kind === 'table' || w.kind === 'desk') continue;
+            if (Math.hypot(w.x - s.px, w.z - s.pz) > 5.6) continue;
+            // Test 4 exterior offset bounce faces of this wall/pillar
+            const cands: Array<[number, number]> = [
+              [w.x - w.w * 0.5 - 0.38, w.z],
+              [w.x + w.w * 0.5 + 0.38, w.z],
+              [w.x, w.z - w.d * 0.5 - 0.38],
+              [w.x, w.z + w.d * 0.5 + 0.38],
+            ];
+            for (let ci = 0; ci < cands.length; ci++) {
+              const [bx, bz] = cands[ci];
+              const d1 = Math.hypot(bx - s.px, bz - s.pz);
+              const d2 = Math.hypot(npc.x - bx, npc.z - bz);
+              if (d1 < 1.1 || d1 > 5.4 || d2 < 1.1 || d2 > 6.2) continue;
+              const bDot = ((bx - s.px) * pFwdX + (bz - s.pz) * pFwdZ) / d1;
+              if (bDot < 0.25) continue;
+              if (
+                hasLineOfSight(s.px, s.pz, bx, bz, stage.walls, false) &&
+                hasLineOfSight(bx, bz, npc.x, npc.z, stage.walls, false)
+              ) {
+                const score = bDot * 1.4 - (d1 + d2) * 0.1;
+                if (score > snipeBestScore) {
+                  snipeBestScore = score;
+                  snipeNpc = npc;
+                  snipeNpcDist = d1 + d2;
+                  snipeViaWallBounce = true;
+                  snipeBouncePos = [bx, bz];
+                }
+              }
+            }
+          }
+        }
+      }
+      if (
+        isDisguisedNow &&
+        !s.saluteCheckActive &&
+        !s.draggingNpcId &&
+        npc.bluffCooldown <= 0 &&
+        (npc.spec.role === 'guard' ||
+          npc.spec.role === 'warden' ||
+          npc.spec.role === 'sleepy_guard') &&
+        (npc.mood === 'patrol' || npc.mood === 'suspicious') &&
+        dist < bluffTargetDist
+      ) {
+        bluffTargetDist = dist;
+        bluffTargetNpc = npc;
       }
     }
   }
@@ -301,6 +449,32 @@ export function resolveProximityContext(params: {
   let nearDoor: DungeonDoorSpec | null = null;
   let nearShutter: SecurityShutterSpec | null = null;
   let nearControlTerminal: ControlRoomTerminalSpec | null = null;
+  let nearSignLatch = false;
+  let nearZiplineEnd: 'a' | 'b' | null = null;
+  if (!s.isHiding && !s.ziplineActive && s.py > 1.75 && dungeonArch) {
+    if (
+      dungeonArch.hangingSign &&
+      !s.hangingSignDropped &&
+      Math.hypot(
+        dungeonArch.hangingSign.latchX - s.px,
+        dungeonArch.hangingSign.latchZ - s.pz,
+      ) < 2.15
+    ) {
+      nearSignLatch = true;
+    }
+    if (dungeonArch.zipline) {
+      const dA = Math.hypot(
+        dungeonArch.zipline.ax - s.px,
+        dungeonArch.zipline.az - s.pz,
+      );
+      const dB = Math.hypot(
+        dungeonArch.zipline.bx - s.px,
+        dungeonArch.zipline.bz - s.pz,
+      );
+      if (dA < 2.2) nearZiplineEnd = 'a';
+      else if (dB < 2.2) nearZiplineEnd = 'b';
+    }
+  }
   if (!s.isHiding && s.py < 1.2 && dungeonArch) {
     if (
       dungeonArch.controlTerminal &&
@@ -413,6 +587,13 @@ export function resolveProximityContext(params: {
     playerInSmoke,
     nearestNpc,
     nearestNpcDist,
+    snipeNpc,
+    snipeNpcDist,
+    snipeViaWallBounce,
+    snipeBouncePos,
+    snipeFromHighGround,
+    nearestStunnedNpc,
+    bluffTargetNpc,
     nearestDog,
     isNearBreaker,
     isNearMic,
@@ -432,6 +613,8 @@ export function resolveProximityContext(params: {
     nearDoor,
     nearShutter,
     nearControlTerminal,
+    nearSignLatch,
+    nearZiplineEnd,
     liveSnapTargetNpc,
     liveSnapTargetDog,
     liveSnapCardId,
@@ -451,6 +634,15 @@ export function buildNearbyPromptText(
       ? '📦 Hiding in Locker! (Space / Move to exit)'
       : '📦 ロッカー潜伏中！（Space/移動で出る）';
   }
+  if (s.draggingNpcId) {
+    return prox.nearestHideWall
+      ? isEn
+        ? '📦 Space/J: STASH KO GUARD IN LOCKER! (+180pt Clean Stealth!)'
+        : '📦 Space/Jで気絶看守をロッカーに隠す！（+180pt完全犯罪!!）'
+      : isEn
+        ? '🤚 Dragging KO Guard… Carry to a Locker or press Space/J to drop'
+        : '🤚 気絶看守を引きずり中… ロッカーへ運ぶか Space/J で降ろす';
+  }
   if (prox.liveSnapCardId) return getText(lang).liveSnapHud;
   if (prox.nearestDog && s.snacks > 0) {
     return isEn
@@ -464,9 +656,20 @@ export function buildNearbyPromptText(
         ? `${nm}: ♡ E/K for Intel & Snacks`
         : `${nm}: ♡恋文でネタ＆お菓子獲得`;
     }
+    const bluffHint = prox.bluffTargetNpc
+      ? isEn
+        ? ' / [G]🗣️Fake Order'
+        : ' / [G]🗣️ウソ指示'
+      : '';
     return isEn
-      ? `${nm}: ★Bonk / ♡Love${s.snacks > 0 ? '・Bribe' : ''}`
-      : `${nm}: ★不意打ち / ♡恋文${s.snacks > 0 ? '・買収' : ''}`;
+      ? `${nm}: ★Bonk / ♡Love${s.snacks > 0 ? '・Bribe' : ''}${bluffHint}`
+      : `${nm}: ★不意打ち / ♡恋文${s.snacks > 0 ? '・買収' : ''}${bluffHint}`;
+  }
+  if (prox.nearestStunnedNpc) {
+    const nm = npcDisplayName(prox.nearestStunnedNpc.spec, lang);
+    return isEn
+      ? `🤚 Space/J: Drag KO’d ${nm} to a Locker to hide!`
+      : `🤚 Space/Jで気絶中の${nm}を引きずってロッカーへ隠す！`;
   }
   if (s.inCardboardBox) {
     return isEn
@@ -512,6 +715,16 @@ export function buildNearbyPromptText(
       ? '🌀 Space/J: Dive into Air Vent Warp!'
       : '🌀 Space/Jで通気口ダクトへ瞬間ワープ！';
   }
+  if (prox.nearSignLatch) {
+    return isEn
+      ? '🏗️ Space/J: DROP HANGING SIGN TRAP onto 1F Guards (+290pt!!)'
+      : '🏗️ Space/Jで2F吊り看板を落として1Fの看守を一網打尽 (+290pt!!)';
+  }
+  if (prox.nearZiplineEnd) {
+    return isEn
+      ? '🚡 Space/J: RIDE 2F ZIPLINE across the hall (+120pt!)'
+      : '🚡 Space/Jで2Fジップラインを滑走して対岸へ一気に移動 (+120pt!)';
+  }
   if (prox.nearControlTerminal) {
     return isEn
       ? '🖥️ Space/J: HACK SECURITY CONTROL ROOM (Kill ALL Cameras & Lasers +350pt!!)'
@@ -529,6 +742,22 @@ export function buildNearbyPromptText(
   }
   if (prox.nearestHideWall) {
     return isEn ? '📦 Space/J: Hide in Locker!' : '📦 Space/Jでロッカー潜伏！';
+  }
+  if (prox.snipeNpc) {
+    const nm = npcDisplayName(prox.snipeNpc.spec, lang);
+    if (prox.snipeViaWallBounce) {
+      return isEn
+        ? `🎱 E/K: WALL-BOUNCE LOVE SHOT → ${nm} (+120pt TRICK!)`
+        : `🎱 E/Kで壁反射バウンド恋文 → ${nm} (+120ptトリック!!)`;
+    }
+    if (prox.snipeFromHighGround) {
+      return isEn
+        ? `🦅 E/K: 2F HIGH-GROUND LOVE SNIPE → ${nm} (${prox.snipeNpcDist.toFixed(1)}m +90pt!)`
+        : `🦅 E/Kで2F高所ラブレター狙撃 → ${nm} (${prox.snipeNpcDist.toFixed(1)}m +90pt!)`;
+    }
+    return isEn
+      ? `💌 E/K: LOVE LETTER SNIPE → ${nm} (${prox.snipeNpcDist.toFixed(1)}m +40pt!)`
+      : `💌 E/Kで遠距離恋文スナイプ → ${nm} (${prox.snipeNpcDist.toFixed(1)}m +40pt!)`;
   }
   if (s.mailboxUnlocked) {
     return isEn
@@ -577,4 +806,176 @@ export function computeOffscreenArrow(
     }
   }
   return {angle: null, label: ''};
+}
+
+/**
+ * Commercial Polish #2 — 3D Space Primary Action Lock-On Target Synchronizer (`v7.34`).
+ * Mirrors the exact `[Space]/[A]` interaction resolution order 1:1 and writes directly
+ * to `SimRuntime` (zero allocations, zero React re-renders) so a crisp 3D reticle marks
+ * the exact world object/character that pressing `[Space]` or `[A]` will trigger!
+ */
+export function syncPrimaryLockOn(
+  s: SimRuntime,
+  prox: ProximityContext,
+  stage: StageDefinition,
+  dungeonArch?: StageDungeonArch,
+): void {
+  // v8.4 Sync 3D Parabolic Love-Letter Snipe Aim Arc target (+ v8.7 Wall-Bounce Ricochet Apex!)
+  if (!s.isHiding && !s.ziplineActive && !prox.nearestNpc && prox.snipeNpc) {
+    s.snipeArcActive = true;
+    s.snipeTargetX = prox.snipeNpc.x;
+    s.snipeTargetY = prox.snipeNpc.y + 1.25;
+    s.snipeTargetZ = prox.snipeNpc.z;
+    if (prox.snipeViaWallBounce && prox.snipeBouncePos) {
+      s.snipeBounceActive = true;
+      s.snipeBounceX = prox.snipeBouncePos[0];
+      s.snipeBounceZ = prox.snipeBouncePos[1];
+    } else {
+      s.snipeBounceActive = false;
+    }
+  } else {
+    s.snipeArcActive = false;
+    s.snipeBounceActive = false;
+  }
+
+  if (s.isHiding || s.ziplineActive) {
+    s.lockOnActive = false;
+    return;
+  }
+  if (prox.nearSignLatch && dungeonArch?.hangingSign) {
+    s.lockOnActive = true;
+    s.lockOnX = dungeonArch.hangingSign.latchX;
+    s.lockOnY = dungeonArch.hangingSign.latchY + 0.05;
+    s.lockOnZ = dungeonArch.hangingSign.latchZ;
+    s.lockOnColor = '#facc15';
+    return;
+  }
+  if (prox.nearZiplineEnd && dungeonArch?.zipline) {
+    const zp = dungeonArch.zipline;
+    s.lockOnActive = true;
+    s.lockOnX = prox.nearZiplineEnd === 'a' ? zp.ax : zp.bx;
+    s.lockOnY = (prox.nearZiplineEnd === 'a' ? zp.ay : zp.by) + 0.05;
+    s.lockOnZ = prox.nearZiplineEnd === 'a' ? zp.az : zp.bz;
+    s.lockOnColor = '#38bdf8';
+    return;
+  }
+  if (s.draggingNpcId && prox.nearestHideWall) {
+    s.lockOnActive = true;
+    s.lockOnX = prox.nearestHideWall.x;
+    s.lockOnY = 0.06;
+    s.lockOnZ = prox.nearestHideWall.z;
+    s.lockOnColor = '#34d399';
+    return;
+  }
+  if (!prox.nearestNpc && prox.nearestStunnedNpc) {
+    s.lockOnActive = true;
+    s.lockOnX = prox.nearestStunnedNpc.x;
+    s.lockOnY = prox.nearestStunnedNpc.y + 0.05;
+    s.lockOnZ = prox.nearestStunnedNpc.z;
+    s.lockOnColor = '#34d399';
+    return;
+  }
+  if (prox.nearestNpc) {
+    s.lockOnActive = true;
+    s.lockOnX = prox.nearestNpc.x;
+    s.lockOnY = prox.nearestNpc.y + 0.05;
+    s.lockOnZ = prox.nearestNpc.z;
+    s.lockOnColor =
+      prox.nearestNpc.spec.role === 'informant'
+        ? '#f472b6'
+        : prox.nearestNpc.spec.role === 'director'
+          ? '#facc15'
+          : '#fb7185';
+    return;
+  }
+  if (prox.nearControlTerminal) {
+    s.lockOnActive = true;
+    s.lockOnX = prox.nearControlTerminal.x;
+    s.lockOnY = 0.06;
+    s.lockOnZ = prox.nearControlTerminal.z;
+    s.lockOnColor = '#22d3ee';
+    return;
+  }
+  if (prox.nearDoor) {
+    s.lockOnActive = true;
+    s.lockOnX = prox.nearDoor.x;
+    s.lockOnY = 0.06;
+    s.lockOnZ = prox.nearDoor.z;
+    s.lockOnColor = prox.nearDoor.locked ? '#f59e0b' : '#38bdf8';
+    return;
+  }
+  if (prox.nearShutter) {
+    s.lockOnActive = true;
+    s.lockOnX = prox.nearShutter.switchX;
+    s.lockOnY = 0.06;
+    s.lockOnZ = prox.nearShutter.switchZ;
+    s.lockOnColor = '#38bdf8';
+    return;
+  }
+  if (prox.isNearSafe) {
+    s.lockOnActive = true;
+    s.lockOnX = stage.safePos[0];
+    s.lockOnY = 0.06;
+    s.lockOnZ = stage.safePos[1];
+    s.lockOnColor = '#facc15';
+    return;
+  }
+  if (prox.isNearBreaker) {
+    s.lockOnActive = true;
+    s.lockOnX = stage.breakerPos[0];
+    s.lockOnY = 0.06;
+    s.lockOnZ = stage.breakerPos[1];
+    s.lockOnColor = '#fde047';
+    return;
+  }
+  if (prox.isNearMic) {
+    s.lockOnActive = true;
+    s.lockOnX = stage.micPos[0];
+    s.lockOnY = 0.06;
+    s.lockOnZ = stage.micPos[1];
+    s.lockOnColor = '#38bdf8';
+    return;
+  }
+  if (prox.nearDuctIdx >= 0 && stage.ducts[prox.nearDuctIdx]) {
+    s.lockOnActive = true;
+    s.lockOnX = stage.ducts[prox.nearDuctIdx][0];
+    s.lockOnY = 0.06;
+    s.lockOnZ = stage.ducts[prox.nearDuctIdx][1];
+    s.lockOnColor = '#2dd4bf';
+    return;
+  }
+  if (prox.isNearTunnel) {
+    s.lockOnActive = true;
+    s.lockOnX = stage.tunnelPos[0];
+    s.lockOnY = 0.06;
+    s.lockOnZ = stage.tunnelPos[1];
+    s.lockOnColor = '#f59e0b';
+    return;
+  }
+  if (prox.isNearBox) {
+    s.lockOnActive = true;
+    s.lockOnX = s.boxX;
+    s.lockOnY = 0.06;
+    s.lockOnZ = s.boxZ;
+    s.lockOnColor = '#fbbf24';
+    return;
+  }
+  if (prox.nearestHideWall) {
+    s.lockOnActive = true;
+    s.lockOnX = prox.nearestHideWall.x;
+    s.lockOnY = 0.06;
+    s.lockOnZ = prox.nearestHideWall.z;
+    s.lockOnColor = '#34d399';
+    return;
+  }
+  // v8.1 Mid-Range Love Letter Snipe 3D Pink Lock-On!
+  if (prox.snipeNpc) {
+    s.lockOnActive = true;
+    s.lockOnX = prox.snipeNpc.x;
+    s.lockOnY = prox.snipeNpc.y + 0.06;
+    s.lockOnZ = prox.snipeNpc.z;
+    s.lockOnColor = '#f472b6';
+    return;
+  }
+  s.lockOnActive = false;
 }

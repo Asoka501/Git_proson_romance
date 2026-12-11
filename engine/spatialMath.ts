@@ -321,6 +321,198 @@ export function isBlockedByWalls(
   return false;
 }
 
+const solidResolveOut = {x: 0, z: 0, pushed: false};
+
+function pushCircleOutOfAabb(
+  cx: number,
+  cz: number,
+  r: number,
+  bx: number,
+  bz: number,
+  halfW: number,
+  halfD: number,
+): boolean {
+  const closestX = THREE.MathUtils.clamp(cx, bx - halfW, bx + halfW);
+  const closestZ = THREE.MathUtils.clamp(cz, bz - halfD, bz + halfD);
+  const dx = cx - closestX;
+  const dz = cz - closestZ;
+  const distSq = dx * dx + dz * dz;
+  if (distSq >= r * r) return false;
+
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    const push = r - dist;
+    solidResolveOut.x = cx + (dx / dist) * push;
+    solidResolveOut.z = cz + (dz / dist) * push;
+    return true;
+  }
+  // Center is deeply inside the AABB -> eject along shallowest penetration axis!
+  const penX = halfW + r - Math.abs(cx - bx);
+  const penZ = halfD + r - Math.abs(cz - bz);
+  if (penX < penZ) {
+    solidResolveOut.x = bx + (cx >= bx ? 1 : -1) * (halfW + r);
+    solidResolveOut.z = cz;
+  } else {
+    solidResolveOut.x = cx;
+    solidResolveOut.z = bz + (cz >= bz ? 1 : -1) * (halfD + r);
+  }
+  return true;
+}
+
+/**
+ * v8.2 Authoritative Zero-Penetration Circle-vs-World XZ Collision Resolver!
+ * Runs 2 iterative exact push-out passes against:
+ *   1. All interior walls, bars, pillars, lockers, crates (plus solid desk pedestals & crawl-duct piers!)
+ *   2. All dungeon architecture partition walls, closed doors & closed shutters (`extraWalls`)
+ *   3. All 4 corner security watchtowers (`[±half, ±half]`, 2.24m solid masonry bases)
+ *   4. Stage Grand Piano (`pianoPos`) if present
+ *   5. Arena perimeter boundary clamp
+ * Respects `allowCrawlUnder`: crawling players glide through open table/desk kneeholes & crawl_duct
+ * tunnels while still colliding solidly with desk pedestals & duct masonry side piers!
+ */
+export function resolveSolidWorldCollisionXZ(params: {
+  x: number;
+  z: number;
+  radius: number;
+  stage: StageDefinition;
+  extraWalls?: WallBox[];
+  allowCrawlUnder?: boolean;
+}): {x: number; z: number; pushed: boolean} {
+  const {radius, stage, extraWalls, allowCrawlUnder = false} = params;
+  const half = stage.arenaHalfSize;
+  const bound = Math.max(3, half - radius - 0.1);
+  let rx = THREE.MathUtils.clamp(params.x, -bound, bound);
+  let rz = THREE.MathUtils.clamp(params.z, -bound, bound);
+  let pushed = rx !== params.x || rz !== params.z;
+
+  const walls = stage.walls;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < walls.length; i++) {
+      const w = walls[i];
+      if (allowCrawlUnder && w.kind === 'table') {
+        continue;
+      }
+      if (allowCrawlUnder && w.kind === 'desk') {
+        const deskPedW = Math.min(0.82, w.w * 0.23);
+        const offsetX = w.w * 0.5 - deskPedW * 0.5;
+        if (pushCircleOutOfAabb(rx, rz, radius, w.x - offsetX, w.z, deskPedW * 0.5, w.d * 0.5)) {
+          rx = solidResolveOut.x;
+          rz = solidResolveOut.z;
+          pushed = true;
+        }
+        if (pushCircleOutOfAabb(rx, rz, radius, w.x + offsetX, w.z, deskPedW * 0.5, w.d * 0.5)) {
+          rx = solidResolveOut.x;
+          rz = solidResolveOut.z;
+          pushed = true;
+        }
+        continue;
+      }
+      if (allowCrawlUnder && w.kind === 'crawl_duct') {
+        const ductAlongZ = w.w >= w.d;
+        const ductSpan = ductAlongZ ? w.w : w.d;
+        const ductOpenW = Math.min(1.9, Math.max(1.42, ductSpan * 0.45));
+        const ductPierLen = Math.max(0.35, (ductSpan - ductOpenW) * 0.5);
+        if (ductAlongZ) {
+          const ox = w.w * 0.5 - ductPierLen * 0.5;
+          if (pushCircleOutOfAabb(rx, rz, radius, w.x - ox, w.z, ductPierLen * 0.5, w.d * 0.5)) {
+            rx = solidResolveOut.x;
+            rz = solidResolveOut.z;
+            pushed = true;
+          }
+          if (pushCircleOutOfAabb(rx, rz, radius, w.x + ox, w.z, ductPierLen * 0.5, w.d * 0.5)) {
+            rx = solidResolveOut.x;
+            rz = solidResolveOut.z;
+            pushed = true;
+          }
+        } else {
+          const oz = w.d * 0.5 - ductPierLen * 0.5;
+          if (pushCircleOutOfAabb(rx, rz, radius, w.x, w.z - oz, w.w * 0.5, ductPierLen * 0.5)) {
+            rx = solidResolveOut.x;
+            rz = solidResolveOut.z;
+            pushed = true;
+          }
+          if (pushCircleOutOfAabb(rx, rz, radius, w.x, w.z + oz, w.w * 0.5, ductPierLen * 0.5)) {
+            rx = solidResolveOut.x;
+            rz = solidResolveOut.z;
+            pushed = true;
+          }
+        }
+        continue;
+      }
+      if (pushCircleOutOfAabb(rx, rz, radius, w.x, w.z, w.w * 0.5, w.d * 0.5)) {
+        rx = solidResolveOut.x;
+        rz = solidResolveOut.z;
+        pushed = true;
+      }
+    }
+
+    if (extraWalls && extraWalls.length > 0) {
+      for (let i = 0; i < extraWalls.length; i++) {
+        const ew = extraWalls[i];
+        if (pushCircleOutOfAabb(rx, rz, radius, ew.x, ew.z, ew.w * 0.5, ew.d * 0.5)) {
+          rx = solidResolveOut.x;
+          rz = solidResolveOut.z;
+          pushed = true;
+        }
+      }
+    }
+
+    // 4 Corner Security Watchtowers (2.24m masonry bases)
+    if (pushCircleOutOfAabb(rx, rz, radius, -half, -half, 1.15, 1.15)) {
+      rx = solidResolveOut.x;
+      rz = solidResolveOut.z;
+      pushed = true;
+    }
+    if (pushCircleOutOfAabb(rx, rz, radius, half, -half, 1.15, 1.15)) {
+      rx = solidResolveOut.x;
+      rz = solidResolveOut.z;
+      pushed = true;
+    }
+    if (pushCircleOutOfAabb(rx, rz, radius, -half, half, 1.15, 1.15)) {
+      rx = solidResolveOut.x;
+      rz = solidResolveOut.z;
+      pushed = true;
+    }
+    if (pushCircleOutOfAabb(rx, rz, radius, half, half, 1.15, 1.15)) {
+      rx = solidResolveOut.x;
+      rz = solidResolveOut.z;
+      pushed = true;
+    }
+
+    // Stage Grand Piano solid body
+    if (stage.pianoPos) {
+      if (
+        pushCircleOutOfAabb(
+          rx,
+          rz,
+          radius,
+          stage.pianoPos[0],
+          stage.pianoPos[1],
+          1.1,
+          0.85,
+        )
+      ) {
+        rx = solidResolveOut.x;
+        rz = solidResolveOut.z;
+        pushed = true;
+      }
+    }
+
+    const clampedX = THREE.MathUtils.clamp(rx, -bound, bound);
+    const clampedZ = THREE.MathUtils.clamp(rz, -bound, bound);
+    if (clampedX !== rx || clampedZ !== rz) {
+      rx = clampedX;
+      rz = clampedZ;
+      pushed = true;
+    }
+  }
+
+  solidResolveOut.x = rx;
+  solidResolveOut.z = rz;
+  solidResolveOut.pushed = pushed;
+  return solidResolveOut;
+}
+
 export function distToWallSurface(px: number, pz: number, w: WallBox): number {
   const dx = Math.max(0, Math.abs(px - w.x) - w.w * 0.5);
   const dz = Math.max(0, Math.abs(pz - w.z) - w.d * 0.5);

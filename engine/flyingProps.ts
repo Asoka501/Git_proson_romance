@@ -18,7 +18,10 @@ export type FlyingPropKind =
   | 'sunglasses'
   | 'baton'
   | 'memo_paper'
-  | 'banquet_goblet';
+  | 'love_letter'
+  | 'gossip_letter'
+  | 'banquet_goblet'
+  | 'press_camera';
 
 export interface FlyingPropRuntime {
   id: number;
@@ -51,7 +54,10 @@ const FLOOR_REST_Y: Record<FlyingPropKind, number> = {
   sunglasses: 0.04,
   baton: 0.045,
   memo_paper: 0.025,
+  love_letter: 0.03,
+  gossip_letter: 0.03,
   banquet_goblet: 0.11,
+  press_camera: 0.11,
 };
 
 const MAX_FLYING_PROPS = 28;
@@ -85,9 +91,20 @@ export function spawnFlyingPropInList(
   const nx = dLen > 0.01 ? dirX / dLen : Math.cos(Math.random() * Math.PI * 2);
   const nz = dLen > 0.01 ? dirZ / dLen : Math.sin(Math.random() * Math.PI * 2);
 
-  const isPaper = kind === 'memo_paper';
-  const horizSpd = (isPaper ? 1.8 + Math.random() * 1.8 : 2.8 + Math.random() * 2.4) * power;
-  const upSpd = (isPaper ? 3.2 + Math.random() * 1.4 : 5.4 + Math.random() * 2.4) * power;
+  const isPaper =
+    kind === 'memo_paper' || kind === 'love_letter' || kind === 'gossip_letter';
+  const horizSpd =
+    (kind === 'love_letter' || kind === 'gossip_letter'
+      ? 4.6
+      : isPaper
+        ? 1.8 + Math.random() * 1.8
+        : 2.8 + Math.random() * 2.4) * power;
+  const upSpd =
+    (kind === 'love_letter' || kind === 'gossip_letter'
+      ? 3.1
+      : isPaper
+        ? 3.2 + Math.random() * 1.4
+        : 5.4 + Math.random() * 2.4) * power;
 
   if (list.length >= MAX_FLYING_PROPS) {
     list.shift();
@@ -183,7 +200,10 @@ export function stepFlyingProps(
     }
 
     if (!p.resting) {
-      const isPaper = p.kind === 'memo_paper';
+      const isPaper =
+        p.kind === 'memo_paper' ||
+        p.kind === 'love_letter' ||
+        p.kind === 'gossip_letter';
       const grav = isPaper ? GRAVITY * 0.24 : GRAVITY;
       p.vy += grav * dt;
       if (isPaper) {

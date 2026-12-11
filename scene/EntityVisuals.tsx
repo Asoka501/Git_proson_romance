@@ -43,6 +43,7 @@ import {
   DetailedPressCamera,
   getCardboardBoxTexture,
   getCurledBananaPeelPetalGeometry,
+  getEnvelopeTexture,
   getSculptedBananaGeometry,
 } from '../engine/propAssets';
 import {isFriendlyNpcRole} from '../engine/spatialMath';
@@ -677,36 +678,37 @@ export const NpcVisual = React.memo(function NpcVisual({
             <meshStandardMaterial color="#c084fc" emissive="#7e22ce" emissiveIntensity={0.55} roughness={0.12} />
           </mesh>
         )}
-        {(isBlackout || isPeekSearching) &&
-          (spec.role === 'guard' ||
-            spec.role === 'warden' ||
-            spec.role === 'director' ||
-            spec.role === 'inspector_boss') && (
-            <group
-              position={[0.3, isPeekSearching ? 0.84 : 1.18, isPeekSearching ? -0.52 : -0.3]}
-              rotation={[Math.PI / 2 + (isPeekSearching ? 0.24 : 0), 0, 0]}>
-              <mesh>
-                <cylinderGeometry args={[0.04, 0.048, 0.26, 8]} />
-                <meshStandardMaterial color="#1e293b" metalness={0.8} />
-              </mesh>
-              <mesh position={[0, -0.15, 0]}>
-                <sphereGeometry args={[0.06, 8, 8]} />
-                <meshBasicMaterial color="#fef08a" />
-              </mesh>
-              {isPeekSearching && (
-                <mesh position={[0, -0.78, 0]} rotation={[Math.PI, 0, 0]}>
-                  <coneGeometry args={[0.42, 1.25, 12, 1, true]} />
-                  <meshBasicMaterial
-                    color="#fde047"
-                    transparent
-                    opacity={0.28}
-                    side={THREE.DoubleSide}
-                    depthWrite={false}
-                  />
-                </mesh>
-              )}
-            </group>
-          )}
+        {(spec.role === 'guard' ||
+          spec.role === 'warden' ||
+          spec.role === 'director' ||
+          spec.role === 'inspector_boss') && (
+          <group
+            visible={isBlackout || isPeekSearching}
+            position={[0.3, isPeekSearching ? 0.84 : 1.18, isPeekSearching ? -0.52 : -0.3]}
+            rotation={[Math.PI / 2 + (isPeekSearching ? 0.24 : 0), 0, 0]}>
+            <mesh>
+              <cylinderGeometry args={[0.04, 0.048, 0.26, 8]} />
+              <meshStandardMaterial color="#1e293b" metalness={0.8} />
+            </mesh>
+            <mesh position={[0, -0.15, 0]}>
+              <sphereGeometry args={[0.06, 8, 8]} />
+              <meshBasicMaterial color="#fef08a" />
+            </mesh>
+            <mesh
+              visible={isPeekSearching}
+              position={[0, -0.78, 0]}
+              rotation={[Math.PI, 0, 0]}>
+              <coneGeometry args={[0.42, 1.25, 10, 1, true]} />
+              <meshBasicMaterial
+                color="#fde047"
+                transparent
+                opacity={0.28}
+                side={THREE.DoubleSide}
+                depthWrite={false}
+              />
+            </mesh>
+          </group>
+        )}
         {spec.role === 'junior_reporter' && (
           <group position={[0, 1.24, -0.24]}>
             <DetailedPressCamera
@@ -1216,29 +1218,35 @@ export const PickupMesh = React.memo(function PickupMesh({
           </mesh>
         </group>
       ) : pickup.kind === 'platinum_letter' ? (
-        <group rotation={[0.25, 0, 0]}>
-          {/* Platinum Luxury Foil Envelope with Triangular V-Flap, Gold Trim & Ruby Gem Wax Seal */}
-          <mesh castShadow>
-            <boxGeometry args={[0.64, 0.42, 0.075]} />
-            <meshStandardMaterial color="#e0f2fe" emissive="#38bdf8" emissiveIntensity={0.75} metalness={0.82} roughness={0.16} />
+        <group rotation={[0.22, 0, 0]}>
+          {/* Sleek Flat Platinum Foil Envelope (Canvas V-flap & seal — ZERO 3-sided cone!) */}
+          <mesh>
+            <boxGeometry args={[0.64, 0.42, 0.036]} />
+            <meshStandardMaterial color="#bae6fd" emissive="#38bdf8" emissiveIntensity={0.55} metalness={0.78} roughness={0.2} />
           </mesh>
-          <mesh position={[0, 0.08, 0.044]} rotation={[0, 0, Math.PI]}>
-            <coneGeometry args={[0.31, 0.24, 3]} />
-            <meshStandardMaterial color="#bae6fd" metalness={0.85} roughness={0.18} />
+          <mesh position={[0, 0, 0.02]}>
+            <planeGeometry args={[0.62, 0.4]} />
+            <meshStandardMaterial
+              map={getEnvelopeTexture('promo') ?? undefined}
+              emissive="#38bdf8"
+              emissiveIntensity={0.22}
+              roughness={0.35}
+            />
           </mesh>
-          <mesh position={[0, 0, 0.058]}>
-            <octahedronGeometry args={[0.115, 0]} />
-            <meshStandardMaterial color="#f472b6" emissive="#ec4899" emissiveIntensity={1.25} metalness={0.4} roughness={0.15} />
-          </mesh>
-          <mesh position={[0, 0, 0.052]}>
-            <torusGeometry args={[0.125, 0.018, 8, 18]} />
-            <meshStandardMaterial color="#facc15" metalness={0.92} roughness={0.18} />
+          <mesh position={[0, 0, -0.02]} rotation={[0, Math.PI, 0]}>
+            <planeGeometry args={[0.62, 0.4]} />
+            <meshStandardMaterial
+              map={getEnvelopeTexture('promo') ?? undefined}
+              emissive="#38bdf8"
+              emissiveIntensity={0.22}
+              roughness={0.35}
+            />
           </mesh>
         </group>
       ) : pickup.kind === 'banana' ? (
         <group scale={[1.95, 1.95, 1.95]} rotation={[0.18, 0.25, 0.18]}>
           {/* True Tapered Curved Sculpted Banana with Brown Crown Stem & Tip */}
-          <mesh geometry={bananaGeo} castShadow>
+          <mesh geometry={bananaGeo}>
             <meshStandardMaterial color="#fde047" emissive="#eab308" emissiveIntensity={0.42} roughness={0.34} />
           </mesh>
           <mesh position={[-0.14, 0.09, 0]} rotation={[0, 0, 0.45]}>
@@ -1251,23 +1259,24 @@ export const PickupMesh = React.memo(function PickupMesh({
           </mesh>
         </group>
       ) : (
-        <group rotation={[0.22, 0, 0]}>
-          {/* Classic Wax-Sealed Love Letter Envelope with V-Flap & Heart Seal */}
-          <mesh castShadow>
-            <boxGeometry args={[0.56, 0.36, 0.068]} />
-            <meshStandardMaterial color="#fdf2f8" emissive="#ec4899" emissiveIntensity={0.35} roughness={0.4} />
-          </mesh>
-          <mesh position={[0, 0.06, 0.04]} rotation={[0, 0, Math.PI]}>
-            <coneGeometry args={[0.27, 0.2, 3]} />
-            <meshStandardMaterial color="#fbcfe8" roughness={0.42} />
-          </mesh>
-          <mesh position={[0, -0.01, 0.05]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.08, 0.085, 0.025, 14]} />
-            <meshStandardMaterial color="#e11d48" emissive="#f43f5e" emissiveIntensity={0.85} roughness={0.25} />
-          </mesh>
-          <mesh position={[0, -0.01, 0.062]}>
-            <torusGeometry args={[0.072, 0.012, 6, 14]} />
-            <meshStandardMaterial color="#facc15" metalness={0.88} roughness={0.2} />
+        <group rotation={[0.12, 0, 0]}>
+          {/* Unified High-Detail 3D DSLR Press Camera Pickup (exact match with handheld camera! Refills +1 Film & +1 Safe Clue!) */}
+          <DetailedPressCamera
+            bodyColor="#18181b"
+            topPlateColor="#e2e8f0"
+            accentRingColor="#facc15"
+            lensGlassColor="#38bdf8"
+            scale={2.25}
+          />
+          <mesh position={[0, -0.34, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.36, 0.46, 20]} />
+            <meshBasicMaterial
+              color="#facc15"
+              transparent
+              opacity={0.7}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+            />
           </mesh>
         </group>
       )}
@@ -2198,9 +2207,11 @@ export const MealCartVisual = React.memo(function MealCartVisual({
 export const SunLight = React.memo(function SunLight({
   isBlackout,
   castShadow = true,
+  highResShadow = false,
 }: {
   isBlackout: boolean;
   castShadow?: boolean;
+  highResShadow?: boolean;
 }) {
   const lightRef = useRef<THREE.DirectionalLight>(null);
   const lastFocusRef = useRef<{x: number; z: number}>({x: 9999, z: 9999});
@@ -2229,21 +2240,24 @@ export const SunLight = React.memo(function SunLight({
     light.target.updateMatrixWorld();
   });
 
+  const mapDim = highResShadow ? 1536 : 512;
+
   return (
     <directionalLight
+      key={`sun_${mapDim}`}
       ref={lightRef}
       intensity={getConfig('sunIntensity')}
       color={isBlackout ? '#d8b4fe' : getConfig('sunColor')}
       castShadow={castShadow}
-      shadow-mapSize={[512, 512]}
+      shadow-mapSize={[mapDim, mapDim]}
       shadow-camera-near={0.5}
       shadow-camera-far={72}
       shadow-camera-left={-FEEL_TUNING.sunShadowExtent}
       shadow-camera-right={FEEL_TUNING.sunShadowExtent}
       shadow-camera-top={FEEL_TUNING.sunShadowExtent}
       shadow-camera-bottom={-FEEL_TUNING.sunShadowExtent}
-      shadow-bias={-0.0008}
-      shadow-normalBias={0.03}
+      shadow-bias={-0.0006}
+      shadow-normalBias={0.025}
     />
   );
 });

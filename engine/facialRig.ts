@@ -20,6 +20,7 @@ import type {
   CharacterStyle,
 } from '../components/HumanoidCharacter';
 import {getCharacterGeometryBank} from './characterGeometries';
+import {LruDisposeCache} from './lruTextureCache';
 
 export const MORPH_SMILE = 0;
 export const MORPH_OPEN_MOUTH = 1;
@@ -543,7 +544,7 @@ export function getEyeSparkleOverlayTexture(): THREE.CanvasTexture | null {
 // HIGH-DPI PROCEDURAL CANVAS TEXTURES FOR LIVE 3D EYES, LIDS, BROWS & MOUTHS
 // ============================================================================
 
-const facialTexCache = new Map<string, THREE.CanvasTexture>();
+const facialTexCache = new LruDisposeCache<THREE.CanvasTexture>(64, (t) => t.dispose());
 
 function adjustHex(hex: string, factor: number): string {
   const c = new THREE.Color(hex);

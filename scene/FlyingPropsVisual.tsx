@@ -5,6 +5,7 @@
 import React, {useEffect, useRef} from 'react';
 import type * as THREE from 'three';
 import type {FlyingPropRuntime} from '../engine/flyingProps';
+import {DetailedPressCamera, getEnvelopeTexture} from '../engine/propAssets';
 
 const SingleFlyingProp = React.memo(function SingleFlyingProp({
   prop,
@@ -115,6 +116,55 @@ const SingleFlyingProp = React.memo(function SingleFlyingProp({
           <boxGeometry args={[0.24, 0.012, 0.32]} />
           <meshStandardMaterial color="#fef3c7" roughness={0.8} />
         </mesh>
+      )}
+
+      {/* v8.0 Unmistakable Glossy Spinning 3D Wax-Sealed Love Letter & Gossip Envelope! */}
+      {(prop.kind === 'love_letter' || prop.kind === 'gossip_letter') && (
+        <group scale={[1.45, 1.45, 1.45]}>
+          <mesh castShadow>
+            <boxGeometry args={[0.32, 0.022, 0.22]} />
+            <meshStandardMaterial
+              color={prop.kind === 'love_letter' ? '#fbcfe8' : '#fde68a'}
+              emissive={prop.kind === 'love_letter' ? '#f43f5e' : '#f59e0b'}
+              emissiveIntensity={0.48}
+              roughness={0.35}
+            />
+          </mesh>
+          <mesh position={[0, 0.014, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[0.31, 0.21]} />
+            <meshStandardMaterial
+              map={
+                getEnvelopeTexture(
+                  prop.kind === 'love_letter' ? 'love' : 'gossip',
+                ) ?? undefined
+              }
+              color="#ffffff"
+              emissive={prop.kind === 'love_letter' ? '#f472b6' : '#facc15'}
+              emissiveIntensity={0.28}
+              roughness={0.4}
+            />
+          </mesh>
+          {/* Glowing Crimson Wax Heart Seal on top of envelope */}
+          <mesh position={[0, 0.024, 0.01]}>
+            <octahedronGeometry args={[0.045, 0]} />
+            <meshStandardMaterial
+              color={prop.kind === 'love_letter' ? '#e11d48' : '#ea580c'}
+              emissive={prop.kind === 'love_letter' ? '#fb7185' : '#f97316'}
+              emissiveIntensity={0.95}
+              roughness={0.18}
+            />
+          </mesh>
+        </group>
+      )}
+
+      {prop.kind === 'press_camera' && (
+        <DetailedPressCamera
+          bodyColor="#18181b"
+          topPlateColor="#cbd5e1"
+          accentRingColor="#10b981"
+          lensGlassColor="#38bdf8"
+          scale={1.25}
+        />
       )}
 
       {prop.kind === 'banquet_goblet' && (
